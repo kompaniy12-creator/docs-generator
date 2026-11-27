@@ -15,14 +15,13 @@
 // MAX_ODCZYT_DZIEN readings a day per user (table klienci_limity) -> 429 kod "limit".
 
 import { mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
+import { digits, isDate, MAX_BYTES, odczytaj, ranking } from "./odczyt.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const ANTHROPIC_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
-const MODEL = "claude-opus-4-8";
 const BUCKET = "akta-osobowe";
-const MAX_BYTES = 24 * 1024 * 1024;
 const MAX_ODCZYT_DZIEN = 150; // readings a day per user — each one is a paid request
 async function limit(klucz: string, max: number): Promise<boolean> {
   const r = await db("rpc/klienci_limit", { method: "POST", body: JSON.stringify({ p_klucz: klucz, p_max: max, p_ile: 1 }) });
@@ -51,49 +50,8 @@ async function portalKadry(req: Request): Promise<{ email: string; admin: boolea
   return m.portal === true && kadry ? { email: String(u.email ?? ""), admin: m.portal_admin === true, wyl: wylaczone(m) } : null;
 }
 
-const SCHEMA = {
-  type: "object", additionalProperties: false,
-  required: ["analiza", "pracownik", "pracodawca", "dokumenty", "rodzaj", "czesc", "data", "strony", "pewnosc", "uwagi"],
-  properties: {
-    analiza: { type: "string", description: "Krótko: co widać w skanie i po czym rozpoznano osobę i pracodawcę." },
-    pracownik: {
-      type: "object", additionalProperties: false, required: ["imie", "nazwisko", "pesel", "data_urodzenia"],
-      properties: { imie: { type: "string" }, nazwisko: { type: "string" }, pesel: { type: "string" }, data_urodzenia: { type: "string", description: "RRRR-MM-DD albo pusty" } },
-    },
-    pracodawca: { type: "object", additionalProperties: false, required: ["nazwa", "nip"], properties: { nazwa: { type: "string" }, nip: { type: "string" } } },
-    dokumenty: {
-      type: "array", description: "Każdy odrębny dokument w skanie, w kolejności stron.",
-      items: {
-        type: "object", additionalProperties: false, required: ["strony", "rodzaj", "czesc", "data"],
-        properties: { strony: { type: "string", description: "np. 1 albo 2-4" }, rodzaj: { type: "string" }, czesc: { type: "string", enum: ["A", "B", "C", "D", "E", "Z"] }, data: { type: "string", description: "data dokumentu RRRR-MM-DD albo pusty" } },
-      },
-    },
-    rodzaj: { type: "string", description: "Rodzaj głównego dokumentu albo „teczka — N dokumentów”." },
-    czesc: { type: "string", enum: ["A", "B", "C", "D", "E", "Z"], description: "Część akt głównego dokumentu." },
-    data: { type: "string", description: "Data głównego dokumentu RRRR-MM-DD albo pusty." },
-    strony: { type: "integer" },
-    pewnosc: { type: "string", enum: ["wysoka", "srednia", "niska"] },
-    uwagi: { type: "string", description: "Wątpliwości: nieczytelne fragmenty, kilka osób w jednym skanie, brak podpisu itp. Pusty, gdy brak." },
-  },
-};
-const PROMPT = `To skan dokumentu (albo kilku dokumentów) z papierowych akt osobowych prowadzonych przez biuro kadrowe w Polsce.
-Ustal: 1) kogo dotyczy — pracownika / zleceniobiorcę (imię, nazwisko, PESEL i data urodzenia, jeśli są widoczne), 2) pracodawcę / zleceniodawcę (nazwa, NIP), 3) jakie dokumenty są w skanie, na których stronach i do której części akt osobowych należą.
-
-Części akt osobowych (§ 3 rozporządzenia w sprawie dokumentacji pracowniczej):
-A — ubieganie się o zatrudnienie: kwestionariusz osobowy kandydata, świadectwa pracy z poprzednich miejsc, dyplomy i świadectwa, skierowania na badania lekarskie i orzeczenia lekarskie (badania wstępne, okresowe, kontrolne).
-B — nawiązanie i przebieg zatrudnienia: kwestionariusz osobowy pracownika, umowa o pracę i aneksy, zakres czynności, informacja o warunkach zatrudnienia, potwierdzenia zapoznania się (regulamin pracy, BHP, ryzyko zawodowe, RODO, monitoring), szkolenia BHP, wypowiedzenia zmieniające, odpowiedzialność materialna, urlopy rodzicielskie / wychowawcze / bezpłatne, oświadczenia rodzica, PIT-2, PPK, praca zdalna, nagrody, podnoszenie kwalifikacji, dokumenty legalizujące pobyt i pracę cudzoziemca.
-C — ustanie zatrudnienia: wypowiedzenie lub porozumienie o rozwiązaniu umowy, kopia świadectwa pracy, wnioski o świadectwo pracy, zajęcia komornicze, umowa o zakazie konkurencji po ustaniu zatrudnienia.
-D — kary porządkowe i odpowiedzialność porządkowa.
-E — kontrola trzeźwości lub środków działających podobnie do alkoholu.
-Z — dokumenty zleceniobiorcy lub wykonawcy dzieła (umowa zlecenie / o dzieło, rachunki, oświadczenia zleceniobiorcy) — to nie są akta osobowe pracownika.
-
-Zasady: niczego nie zgaduj. Jeśli pole nie jest widoczne — zostaw puste. Imię i nazwisko przepisz dokładnie tak, jak w dokumencie (łacińskimi literami). PESEL tylko gdy jest czytelny w całości (11 cyfr). Gdy skan dotyczy kilku osób albo nie da się ustalić osoby, napisz to w „uwagi” i ustaw pewność „niska”.`;
-
 // deno-lint-ignore no-explicit-any
 type Any = any;
-const norm = (s: unknown) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/ł/gi, "l").toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
-const digits = (s: unknown) => String(s ?? "").replace(/\D/g, "");
-const isDate = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
 async function workers(): Promise<Any[]> {
   const out: Any[] = [];
@@ -107,33 +65,6 @@ async function workers(): Promise<Any[]> {
   return out;
 }
 const TOO_BIG = "Plik jest za duży do automatycznego odczytu (ponad 24 MB) — zeskanuj w niższej rozdzielczości albo podziel na części.";
-// how well a worker fits what was read: PESEL decides, otherwise the name plus the employer or the birth date
-function score(w: Any, a: Any): number {
-  const pesel = digits(a.pracownik.pesel);
-  if (pesel.length === 11 && digits(w.p_pesel) === pesel) {
-    // a PESEL alone is not enough to file without a person: the surname read from the scan must agree too
-    const sur = norm(a.pracownik.nazwisko ?? "");
-    return sur && norm(w.worker_name || `${w.p_imiona} ${w.p_nazwisko}`).split(" ").includes(sur) ? 100 : 70;
-  }
-  const want = norm(`${a.pracownik.imie} ${a.pracownik.nazwisko}`).split(" ").filter(Boolean).sort().join(" ");
-  const have = norm(w.worker_name || `${w.p_imiona} ${w.p_nazwisko}`).split(" ").filter(Boolean).sort().join(" ");
-  if (!want || !have) return 0;
-  let s = 0;
-  if (want === have) s = 60;
-  else {
-    const A = want.split(" "), B = have.split(" ");
-    const common = A.filter((x) => B.includes(x)).length;
-    // the surname and at least one given name, e.g. a second name missing on one side
-    if (common >= 2 && norm(a.pracownik.nazwisko).split(" ").every((x) => B.includes(x))) s = 45;
-    else return 0;
-  }
-  const nip = digits(a.pracodawca.nip);
-  if (nip.length === 10 && digits(w.z_nip) === nip) s += 30;
-  else { const fn = norm(a.pracodawca.nazwa).replace(/\b(spolka|z|o|ograniczona|odpowiedzialnoscia|sp|sa)\b/g, "").trim(), wn = norm(w.z_nazwa); if (fn.length > 3 && (wn.includes(fn) || fn.includes(wn.replace(/\b(sp|z|o)\b/g, "").trim()))) s += 22; }
-  if (isDate(a.pracownik.data_urodzenia) && w.p_dataur === a.pracownik.data_urodzenia) s += 20;
-  return s;
-}
-
 Deno.serve(async (req) => {
   const origin = req.headers.get("Origin");
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(origin) });
@@ -179,32 +110,14 @@ Deno.serve(async (req) => {
     if (Number(f.headers.get("content-length") ?? 0) > MAX_BYTES) return await fail(TOO_BIG);
     const bytes = new Uint8Array(await f.arrayBuffer());
     if (bytes.length > MAX_BYTES) return await fail(TOO_BIG);
-    let bin = "";
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     const mime = row.mime || (row.nazwa.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/jpeg");
-    const block = mime === "application/pdf"
-      ? { type: "document", source: { type: "base64", media_type: mime, data: btoa(bin) } }
-      : { type: "image", source: { type: "base64", media_type: /^image\/(jpeg|png|webp|gif)$/.test(mime) ? mime : "image/jpeg", data: btoa(bin) } };
-
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-api-key": ANTHROPIC_KEY, "anthropic-version": "2023-06-01" },
-      body: JSON.stringify({ model: MODEL, max_tokens: 4096, messages: [{ role: "user", content: [block, { type: "text", text: PROMPT }] }], output_config: { format: { type: "json_schema", schema: SCHEMA } } }),
-    });
-    if (!res.ok) { console.error("model", res.status, (await res.text()).slice(0, 300)); return await fail("Odczyt nie powiódł się (" + res.status + ") — spróbuj ponownie albo przypisz ręcznie."); }
-    const out = await res.json();
-    const text = (out.content ?? []).find((b: Any) => b.type === "text")?.text;
-    let a: Any;
-    try { a = JSON.parse(text); } catch { return await fail("Odczyt zwrócił nieczytelną odpowiedź — spróbuj ponownie albo przypisz ręcznie."); }
+    const o = await odczytaj(bytes, mime, ANTHROPIC_KEY);
+    if (!o.ok) return await fail(o.powod === "model" ? "Odczyt nie powiódł się (" + o.http + ") — spróbuj ponownie albo przypisz ręcznie." : "Odczyt zwrócił nieczytelną odpowiedź — spróbuj ponownie albo przypisz ręcznie.");
+    const a: Any = o.a;
 
     // the uploader may have said which firm the scans belong to: then only its workers are considered
     const hint = digits(row.nip);
-    const all = (await workers()).filter((w) => hint.length !== 10 || digits(w.z_nip) === hint);
-    const ranked = all.map((w) => ({ w, s: score(w, a) })).filter((x) => x.s >= 45).sort((x, y) => y.s - x.s);
-    const best = ranked[0], second = ranked[1];
-    // filed automatically only when the match is strong, unique, and the model was not in doubt
-    const sure = !!best && best.s >= 80 && (!second || best.s - second.s >= 15) && a.pewnosc !== "niska";
-    const kandydaci = ranked.slice(0, 5).map((x) => ({ id: x.w.id, nazwa: x.w.worker_name, firma: x.w.z_nazwa, nip: x.w.z_nip, status: x.w.status, wynik: x.s }));
+    const { best, sure, kandydaci } = ranking(a, await workers(), hint);
     if (chroniony) {
       // a person has decided about this document: the new reading is kept beside it, nothing else changes
       const odczyt = {
@@ -222,7 +135,7 @@ Deno.serve(async (req) => {
       uwagi: String(a.uwagi ?? "").slice(0, 600) || null,
       ai: { pracownik: a.pracownik, pracodawca: a.pracodawca, pewnosc: a.pewnosc, analiza: String(a.analiza ?? "").slice(0, 600), kandydaci },
     };
-    if (sure) Object.assign(patch, { worker_id: best.w.id, worker_name: best.w.worker_name, nip: digits(best.w.z_nip) || null, firma: best.w.z_nazwa ?? null });
+    if (sure && best) Object.assign(patch, { worker_id: best.w.id, worker_name: best.w.worker_name, nip: digits(best.w.z_nip) || null, firma: best.w.z_nazwa ?? null });
     else {
       // at least the firm, when the employer on the paper is one of our clients
       const nip = digits(a.pracodawca.nip) || hint;

@@ -98,10 +98,14 @@
   function render() {
     var spr = rows.filter(function (r) { return r.status !== 'przypisany'; });
     var ok = rows.filter(function (r) { return r.status === 'przypisany'; });
-    $('tabs').innerHTML = [['spr', 'Do sprawdzenia', spr.length], ['firmy', 'Według firm i pracowników', ok.length], ['all', 'Wszystkie', rows.length]].map(function (t) {
+    // scans sent through an upload link and the completeness of the files live in akta-skany.js
+    var S = window.AktaSkany;
+    $('tabs').innerHTML = [['spr', 'Do sprawdzenia', spr.length], ['firmy', 'Według firm i pracowników', ok.length], ['all', 'Wszystkie', rows.length]].concat(S ? S.zakladki() : []).map(function (t) {
       return '<button type="button" data-t="' + t[0] + '" class="' + (tab === t[0] ? 'on' : '') + '">' + t[1] + '<b>' + t[2] + '</b></button>';
     }).join('');
     var el = $('list');
+    $('q').hidden = !!(S && S.moja(tab));
+    if (S && S.moja(tab)) { S.rysuj(tab, el); return; }
     if (tab === 'spr' || tab === 'all') {
       var l = (tab === 'spr' ? spr : rows).filter(match);
       el.innerHTML = l.length ? '<div class="box">' + l.slice(0, 300).map(function (r) { return docRow(r, true); }).join('') + '</div>'
@@ -196,6 +200,7 @@
     rows = r.data || [];
     if (!rows.some(function (x) { return x.status !== 'przypisany'; }) && rows.length) tab = 'firmy';
     render();
+    if (window.AktaSkany) window.AktaSkany.start();
     // workers for manual assignment (all, also the archive)
     for (var from = 0; ; from += 1000) {
       var w = await window.sb.from('zatrudnienie_zgloszenia').select('id,worker_name,status,nip:payload->>z_nip,firma:payload->>z_nazwa').range(from, from + 999);
@@ -209,6 +214,13 @@
       $('hintFirm').innerHTML = '<option value="">— rozpoznaj automatycznie —</option>' + (k.clients || []).filter(function (c) { return c.nip; }).sort(function (a, b) { return a.nazwa.localeCompare(b.nazwa, 'pl'); }).map(function (c) { return '<option value="' + esc(c.nip) + '">' + esc(c.nazwa) + '</option>'; }).join('');
     } catch (e) {}
   }
+  // what akta-skany.js needs from this page: the workers, a redraw, a reload of the filed documents, the session token
+  window.AktaStrona = {
+    pracownicy: function () { return workers; }, rysuj: render, token: token,
+    zakladka: function (t) { tab = t; render(); },
+    odswiez: async function () { var r = await window.sb.from(T).select('*').order('created_at', { ascending: false }).limit(2000); if (!r.error) rows = r.data || []; render(); },
+    dodajPracownika: function (w) { workers.push(w); },
+  };
   document.addEventListener('portal:access', function () { me = (window.PortalUser && window.PortalUser.email) || me; });
   load();
 })();

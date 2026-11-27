@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<link rel="preconnect" href="https://dpfxwkxpzqqjtmgqwozw.supabase.co" crossorigin />
+<meta name="robots" content="noindex, nofollow" />
+<meta name="referrer" content="no-referrer" />
+<title>Skany akt — TD Consulting Group</title>
+<style>
+  :root{--navy:#1B3F7F;--navy-d:#15315F;--green:#1FA84B;--tint:#EEF3F9;--line:#e1e7f0}
+  *,*::before,*::after{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#f6f8fb;color:#111;line-height:1.5}
+  header{background:#fff;border-bottom:1px solid var(--line)}
+  .bar{max-width:760px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;gap:12px}
+  .bar img{height:38px}
+  .bar strong{color:var(--navy);font-size:15px}
+  main{max-width:760px;margin:0 auto;padding:20px 16px 90px}
+  h1{font-size:22px;color:var(--navy);margin:0 0 4px}
+  .lead{color:#5a6577;font-size:14.5px;margin:0 0 16px}
+  .box{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px;margin:0 0 14px}
+  .box h2{font-size:16.5px;color:var(--navy);margin:0 0 4px}
+  .hint{color:#7a8699;font-size:13.5px;margin:0 0 10px}
+  .drop{border:2px dashed #b8c4d8;border-radius:12px;padding:22px 14px;text-align:center;color:#5a6577;font-size:14.5px;transition:border-color .15s,background .15s}
+  .drop.over{border-color:var(--navy);background:var(--tint)}
+  .drop b{display:block;font-size:16.5px;color:var(--navy);margin-bottom:4px}
+  .acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:12px 0 0}
+  .btn{display:inline-block;border:none;border-radius:10px;background:var(--navy);color:#fff;font:inherit;font-size:15.5px;font-weight:600;padding:13px 18px;cursor:pointer;text-align:center}
+  .btn:hover{background:var(--navy-d)}.btn:disabled{opacity:.55;cursor:not-allowed}
+  .btn.green{background:var(--green)}
+  .mini{border:1px solid #d4dbe6;background:#fff;color:var(--navy);border-radius:9px;padding:8px 12px;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
+  .mini:hover{border-color:var(--navy)}
+  label{display:block;font-size:12.5px;font-weight:600;color:#5a6577;margin:12px 0 4px}
+  input[type=text],textarea{width:100%;padding:11px 12px;border:1px solid #d4dbe6;border-radius:9px;font:inherit;font-size:15px;background:#fff;color:#111}
+  textarea{min-height:58px;resize:vertical}
+  .sum{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px}
+  .pill{display:inline-block;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;white-space:nowrap}
+  .p-red{background:#fee2e2;color:#991b1b}.p-amber{background:#fef3c7;color:#92400e}.p-ok{background:#dcfce7;color:#166534}.p-grey{background:#eef1f6;color:#5a6577}.p-navy{background:var(--tint);color:var(--navy)}
+  .q{padding:9px 0;border-top:1px solid #eef1f6;font-size:14px}
+  .q:first-child{border-top:none}
+  .qh{display:flex;gap:10px;justify-content:space-between;align-items:center}
+  .qh span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .qr{display:flex;gap:8px;align-items:center;flex:none}
+  .prog{height:5px;background:#eef1f6;border-radius:99px;margin-top:6px;overflow:hidden}
+  .prog i{display:block;height:100%;background:var(--navy);width:0;transition:width .2s}
+  .q small{display:block;color:#991b1b;font-size:12.5px;margin-top:3px}
+  .msg{margin-top:12px;font-size:14.5px;border-radius:10px;padding:11px 13px}
+  .msg.ok{background:#f0fdf4;color:#166534}.msg.err{background:#fef2f2;color:#991b1b}
+  ul.how{margin:6px 0 0;padding-left:20px;font-size:14.5px}
+  ul.how li{margin:0 0 4px}
+  footer{max-width:760px;margin:0 auto;padding:0 16px 30px;color:#8a97ab;font-size:12px}
+  footer a{color:#8a97ab}
+  [hidden]{display:none!important}
+</style>
+<script>if (top !== self) top.location = self.location; // never inside somebody else's frame</script>
+<script src="portal-theme.js"></script>
+</head>
+<body class="pt-page">
+<header><div class="bar"><img src="logo.png" alt="TD Consulting Group" /><strong>Skany akt osobowych</strong></div></header>
+<main>
+  <h1 id="title">Przesyłanie skanów</h1>
+  <p class="lead" id="lead">Sprawdzam link…</p>
+  <div id="gate" class="box" hidden><h2>Link nie działa</h2><p class="hint" id="gateMsg" style="margin:0"></p></div>
+
+  <div id="app" hidden>
+    <div class="box">
+      <h2>Dodaj skany</h2>
+      <p class="hint">PDF (także wielostronicowy) albo zdjęcia JPG, PNG, WEBP, HEIC, TIFF — do 24 MB na plik. Najlepiej: jeden plik = dokumenty jednej osoby.</p>
+      <div class="drop" id="drop">
+        <b>Przeciągnij pliki tutaj</b>albo wybierz je z urządzenia
+        <div class="acts">
+          <button type="button" class="btn" id="pick">Wybierz pliki</button>
+          <button type="button" class="btn green" id="shot">Zrób zdjęcie</button>
+        </div>
+        <input type="file" id="file" accept="application/pdf,image/*,.pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.tif,.tiff" multiple hidden />
+        <input type="file" id="cam" accept="image/*" capture="environment" hidden />
+      </div>
+      <label for="firma">Firma, której dotyczą te dokumenty (opcjonalnie)</label>
+      <input type="text" id="firma" maxlength="200" autocomplete="off" placeholder="np. nazwa firmy z teczki albo jej NIP" />
+      <label for="notatka">Uwaga do tej partii (opcjonalnie)</label>
+      <textarea id="notatka" maxlength="500" placeholder="np. segregator 3, teczki A–K"></textarea>
+    </div>
+
+    <div class="box" id="qbox" hidden>
+      <h2>Ta sesja</h2>
+      <div class="sum" id="sum"></div>
+      <div id="queue"></div>
+      <div class="msg ok" id="done" hidden></div>
+    </div>
+
+    <div class="box">
+      <h2>Jak skanować</h2>
+      <ul class="how">
+        <li>Skanuj całe strony, prosto, bez obciętych brzegów; dokument wielostronicowy — jako jeden PDF.</li>
+        <li>Nie łącz w jednym pliku dokumentów różnych osób.</li>
+        <li>Wpisz firmę, gdy skanujesz teczki jednego pracodawcy — dokumenty trafią szybciej na miejsce.</li>
+        <li>Nie zamykaj strony, dopóki przy plikach widać „wysyłam”. Plik „przyjęty” jest już w biurze.</li>
+      </ul>
+    </div>
+  </div>
+</main>
+<footer>Strona służy wyłącznie do przesyłania skanów do biura TD Consulting Group. Przesłanych plików nie można tu przeglądać ani pobierać. Pliki są wysyłane szyfrowanym połączeniem. <a href="rodo.html">Informacja o przetwarzaniu danych osobowych</a></footer>
+<script src="skany.js?v=1"></script>
+</body>
+</html>

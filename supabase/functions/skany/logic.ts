@@ -1,0 +1,264 @@
+// Skany akt — the rules, free of any I/O (tests: logic_test.ts).
+//   upload link: token, its hash, what a file must look like, limits
+//   intake: which firm, which worker, file at once or leave to HR (and why)
+//   completeness: what a personnel file should hold (table akta_wymagania) against what is filed
+import { digits, isDate, norm, ranking, TYPY } from "../akta/odczyt.ts";
+
+// deno-lint-ignore no-explicit-any
+type Any = any;
+
+// ---------------------------------------------------------------- link and upload
+export const MAX_PLIK = 24 * 1024 * 1024;
+export const MIME: Record<string, string> = {
+  pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp",
+  heic: "image/heic", heif: "image/heif", tif: "image/tiff", tiff: "image/tiff",
+};
+const DOZWOLONE = new Set(Object.values(MIME));
+/** What the reader (and the akta-osobowe bucket) can take as it is; HEIC and TIFF wait for a conversion. */
+export const CZYTELNE = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]);
+
+export function nowyToken(): string {
+  const b = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+export const tokenOk = (t: unknown): t is string => typeof t === "string" && /^[A-Za-z0-9_-]{43}$/.test(t);
+export async function sha256Hex(d: string | Uint8Array): Promise<string> {
+  const bytes = typeof d === "string" ? new TextEncoder().encode(d) : d;
+  const h = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
+  return [...new Uint8Array(h)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+export type Link = { id: string; nazwa: string; expires_at: string; revoked_at: string | null };
+export function linkStan(l: Link | null | undefined, teraz = Date.now()): "ok" | "brak" | "uniewazniony" | "wygasl" {
+  if (!l) return "brak";
+  if (l.revoked_at) return "uniewazniony";
+  return Date.parse(l.expires_at) > teraz ? "ok" : "wygasl";
+}
+/** A file name safe for a storage path: ASCII, no folders, at most 80 characters, never empty. */
+export function bezpiecznaNazwa(nazwa: unknown): string {
+  const s = String(nazwa ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/ł/g, "l").replace(/Ł/g, "L").split(/[\\/]/).pop() ?? "";
+  return s.replace(/[^A-Za-z0-9_.-]+/g, "_").replace(/\.{2,}/g, ".").replace(/^[._]+/, "").slice(-80) || "skan";
+}
+export type Zgloszenie = { nazwa: string; rozmiar: number; mime: string; sha256: string };
+/** The file as the browser announces it: name, size, kind (by declared type and by extension), hash. */
+export function sprawdzPlik(b: Any): { ok: true; plik: Zgloszenie } | { ok: false; error: string; kod: string } {
+  const nazwa = String(b?.nazwa ?? "").trim().slice(0, 200), rozmiar = Number(b?.rozmiar), sha = String(b?.sha256 ?? "").toLowerCase();
+  if (!nazwa) return { ok: false, error: "Brak nazwy pliku.", kod: "nazwa" };
+  if (!Number.isInteger(rozmiar) || rozmiar <= 0) return { ok: false, error: "Plik jest pusty.", kod: "pusty" };
+  if (rozmiar > MAX_PLIK) return { ok: false, error: "Plik jest za duży — najwyżej 24 MB. Zeskanuj w niższej rozdzielczości albo podziel na części.", kod: "rozmiar" };
+  if (!/^[0-9a-f]{64}$/.test(sha)) return { ok: false, error: "Brak sumy kontrolnej pliku.", kod: "sha256" };
+  const ext = (/\.([A-Za-z0-9]{2,5})$/.exec(nazwa)?.[1] ?? "").toLowerCase();
+  const zExt = MIME[ext], dekl = String(b?.mime ?? "").toLowerCase();
+  // the extension decides; only a file without one (a photo straight from a phone) is taken by its declared type
+  const mime = zExt ?? (!ext && DOZWOLONE.has(dekl) ? dekl : "");
+  if (!mime) return { ok: false, error: "Tego rodzaju pliku nie przyjmujemy — tylko PDF oraz zdjęcia JPG, PNG, WEBP, HEIC i TIFF.", kod: "rodzaj" };
+  return { ok: true, plik: { nazwa, rozmiar, mime, sha256: sha } };
+}
+/** What the first bytes of the file say it is ("" = unknown). */
+export function rodzajZBajtow(b: Uint8Array): string {
+  const h = (i: number, ...v: number[]) => v.every((x, k) => b[i + k] === x);
+  if (h(0, 0x25, 0x50, 0x44, 0x46)) return "application/pdf";
+  if (h(0, 0xff, 0xd8, 0xff)) return "image/jpeg";
+  if (h(0, 0x89, 0x50, 0x4e, 0x47)) return "image/png";
+  if (h(0, 0x52, 0x49, 0x46, 0x46) && h(8, 0x57, 0x45, 0x42, 0x50)) return "image/webp";
+  if (h(0, 0x49, 0x49, 0x2a, 0x00) || h(0, 0x4d, 0x4d, 0x00, 0x2a)) return "image/tiff";
+  if (h(4, 0x66, 0x74, 0x79, 0x70)) { const m = String.fromCharCode(...b.subarray(8, 12)); if (/^(heic|heix|hevc|heim|heis|mif1|msf1|heif)$/.test(m)) return "image/heic"; }
+  return "";
+}
+export const zgodnyRodzaj = (zBajtow: string, mime: string) => !!zBajtow && (zBajtow === mime || (zBajtow === "image/heic" && mime === "image/heif"));
+
+export type Ustawienia = { odbior: "on" | "off"; auto: "on" | "off"; zadania: "on" | "off"; ai_dzien: number; na_przebieg: number; link_dzien: number; wszystkie_dzien: number; retencja_dni: number };
+export const DOMYSLNE: Ustawienia = { odbior: "on", auto: "on", zadania: "off", ai_dzien: 300, na_przebieg: 5, link_dzien: 400, wszystkie_dzien: 1500, retencja_dni: 30 };
+const GRANICE: Record<string, [number, number]> = { ai_dzien: [0, 2000], na_przebieg: [1, 10], link_dzien: [1, 2000], wszystkie_dzien: [1, 5000], retencja_dni: [7, 365] };
+/** Settings as stored -> settings that can be trusted (unknown keys dropped, numbers clamped, switches on/off only). */
+export function ustawienia(v: Any): Ustawienia {
+  const o: Any = { ...DOMYSLNE }, s = v && typeof v === "object" ? v : {};
+  for (const k of ["odbior", "auto", "zadania"]) if (s[k] === "on" || s[k] === "off") o[k] = s[k];
+  for (const [k, [min, max]] of Object.entries(GRANICE)) { const n = Number(s[k]); if (Number.isFinite(n)) o[k] = Math.max(min, Math.min(max, Math.round(n))); }
+  return o;
+}
+
+// ---------------------------------------------------------------- firm and worker
+export type Klient = { nip: string; nazwa: string };
+const FORMY = /\b(spolka|sp|z|o|oo|ograniczona|odpowiedzialnoscia|akcyjna|sa|komandytowa|sk|jawna|sj|cywilna|sc|psa|prosta|w|organizacji|likwidacji|przedsiebiorstwo|firma|phu|ppuh|fhu)\b/g;
+export const rdzenNazwy = (s: unknown) => norm(s).replace(FORMY, " ").replace(/\s+/g, " ").trim();
+export function nipOk(v: unknown): boolean {
+  const d = digits(v);
+  if (d.length !== 10 || /^(\d)\1{9}$/.test(d)) return false;
+  const w = [6, 5, 7, 2, 3, 4, 5, 6, 7];
+  return w.reduce((s, x, i) => s + x * Number(d[i]), 0) % 11 === Number(d[9]);
+}
+export type Firma = { nip: string; nazwa: string; zrodlo: "nip" | "nazwa" | "podpowiedz" } | null;
+/** The firm of a scan: the NIP on the paper, else the exact name on the paper, else what the uploader wrote.
+ *  `konflikt`: the paper names one client and the uploader's hint another. */
+export function znajdzFirme(pracodawca: { nazwa?: string; nip?: string } | null | undefined, hint: unknown, klienci: Klient[]): { firma: Firma; konflikt: boolean; nieznana: boolean } {
+  const poNip = (n: string) => klienci.find((k) => digits(k.nip) === n);
+  const poNazwie = (txt: unknown, zawiera: boolean): Klient | null => {
+    const r = rdzenNazwy(txt);
+    if (r.length < 3) return null;
+    let m = klienci.filter((k) => rdzenNazwy(k.nazwa) === r);
+    // the hint is typed by hand: a unique client whose name contains it (or is contained in it) is enough
+    if (!m.length && zawiera && r.length >= 4) m = klienci.filter((k) => { const kn = rdzenNazwy(k.nazwa); return kn.length >= 4 && (kn.includes(r) || r.includes(kn)); });
+    return m.length === 1 ? m[0] : null;
+  };
+  const nipDok = digits(pracodawca?.nip);
+  const zDok: Firma = nipDok.length === 10 && poNip(nipDok) ? { nip: nipDok, nazwa: poNip(nipDok)!.nazwa, zrodlo: "nip" }
+    : (() => { const k = poNazwie(pracodawca?.nazwa, false); return k ? { nip: digits(k.nip), nazwa: k.nazwa, zrodlo: "nazwa" as const } : null; })();
+  const nipHint = (String(hint ?? "").match(/\d[\d -]{8,12}\d/g) ?? []).map(digits).find((d) => d.length === 10 && poNip(d));
+  const kHint = nipHint ? poNip(nipHint)! : poNazwie(hint, true);
+  const zHint: Firma = kHint ? { nip: digits(kHint.nip), nazwa: kHint.nazwa, zrodlo: "podpowiedz" } : null;
+  const konflikt = !!zDok && !!zHint && zDok.nip !== zHint.nip;
+  // an employer is written on the paper, but it is not one of the office's clients
+  const nieznana = !zDok && (nipDok.length === 10 || rdzenNazwy(pracodawca?.nazwa).length >= 3);
+  return { firma: zDok ?? (nieznana ? null : zHint), konflikt, nieznana };
+}
+
+export type Decyzja = {
+  status: "przyjety" | "do_przypisania" | "do_podzialu" | "nieczytelne";
+  powody: string[];
+  propozycja: Any;
+};
+/** What to do with a scan that was read. Filed at once only when everything is beyond doubt:
+ *  readable, one person, a strong and unique worker match, and the firm on the paper is the worker's firm. */
+export function zdecyduj(a: Any, workers: Any[], klienci: Klient[], hint: unknown, auto = true): Decyzja {
+  const dokumenty = Array.isArray(a?.dokumenty) ? a.dokumenty.slice(0, 80) : [];
+  const { firma, konflikt, nieznana } = znajdzFirme(a?.pracodawca, hint, klienci);
+  const osoba = [a?.pracownik?.imie, a?.pracownik?.nazwisko].filter(Boolean).join(" ").trim();
+  const baza = {
+    rodzaj: String(a?.rodzaj ?? "").slice(0, 200) || null, czesc: /^[A-EZ]$/.test(a?.czesc ?? "") ? a.czesc : null, data_dok: isDate(a?.data) ? a.data : null,
+    strony: Number(a?.strony) || null, spis: dokumenty, uwagi: String(a?.uwagi ?? "").slice(0, 600) || null,
+    nip: firma?.nip ?? null, firma: firma?.nazwa ?? null, firma_zrodlo: firma?.zrodlo ?? null, osoba: osoba || null,
+  };
+  if (a?.czytelny === "nie" || (!dokumenty.length && !osoba)) {
+    return { status: "nieczytelne", powody: ["Skan jest pusty albo nieczytelny — nie udało się odczytać dokumentu."], propozycja: { ...baza, worker_id: null, worker_name: null, kandydaci: [] } };
+  }
+  const { best, second, sure, kandydaci } = ranking(a, workers, firma?.nip ?? "");
+  const prop: Any = { ...baza, worker_id: best?.w.id ?? null, worker_name: best?.w.worker_name ?? null, kandydaci };
+  const innaOsoba = dokumenty.some((d: Any) => String(d?.osoba ?? "").trim() && norm(d.osoba) !== norm(osoba));
+  if (a?.wiele_osob === true || innaOsoba) {
+    return { status: "do_podzialu", powody: ["W jednym pliku są dokumenty kilku osób — trzeba go podzielić."], propozycja: { ...prop, worker_id: null, worker_name: null } };
+  }
+  const powody: string[] = [];
+  if (!auto) powody.push("Automatyczne przypisywanie jest wyłączone w ustawieniach.");
+  if (konflikt) powody.push("Pracodawca na dokumencie jest inny niż firma wskazana przez osobę skanującą.");
+  if (nieznana) powody.push("Pracodawcy z dokumentu nie ma w bazie klientów.");
+  if (!best) {
+    powody.push(firma ? "Nie znaleziono takiej osoby wśród pracowników tej firmy." : "Nie udało się ustalić osoby ani firmy.");
+    // a known firm and a name on the paper: HR may want to add the person to the register
+    if (firma && a?.pracownik?.nazwisko) prop.nowy_pracownik = { imie: String(a.pracownik.imie ?? ""), nazwisko: String(a.pracownik.nazwisko), pesel: digits(a.pracownik.pesel).length === 11 ? digits(a.pracownik.pesel) : "", data_urodzenia: isDate(a.pracownik.data_urodzenia) ? a.pracownik.data_urodzenia : "", nip: firma.nip, firma: firma.nazwa };
+  } else if (!sure) {
+    if (a?.pewnosc === "niska") powody.push("Odczyt jest niepewny (słaba jakość skanu albo brak danych osoby).");
+    if (best.s < 80) powody.push("Dopasowanie osoby jest zbyt słabe — zgadza się tylko część danych.");
+    if (second && best.s - second.s < 15) powody.push("Pasuje więcej niż jedna osoba.");
+  }
+  if (best && firma && digits(best.w.z_nip) !== firma.nip) powody.push("Firma z dokumentu nie zgadza się z firmą tej osoby w rejestrze.");
+  if (!baza.czesc) powody.push("Nie ustalono części akt.");
+  if (!dokumenty.length) powody.push("Nie rozpoznano rodzaju dokumentu.");
+  if (a?.czytelny === "czesciowo" && a?.pewnosc !== "wysoka") powody.push("Część skanu jest nieczytelna.");
+  if (powody.length || !best) return { status: "do_przypisania", powody, propozycja: prop };
+  return { status: "przyjety", powody: [], propozycja: { ...prop, nip: digits(best.w.z_nip) || prop.nip, firma: best.w.z_nazwa ?? prop.firma } };
+}
+
+/** "1-2, 3, 5-7" -> page ranges (1-based, inclusive), within 1..stron, in order, not overlapping. */
+export function zakresyStron(txt: unknown, stron: number): { ok: true; zakresy: [number, number][] } | { ok: false; error: string } {
+  const czesci = (Array.isArray(txt) ? txt : String(txt ?? "").split(/[,;]/)).map((x) => String(x).trim()).filter(Boolean);
+  if (czesci.length < 2 || czesci.length > 40) return { ok: false, error: "Podaj co najmniej dwie części, np. 1-2, 3-5." };
+  const out: [number, number][] = [];
+  for (const c of czesci) {
+    const m = /^(\d{1,4})(?:\s*[-–]\s*(\d{1,4}))?$/.exec(c);
+    if (!m) return { ok: false, error: `Nie rozumiem zakresu „${c.slice(0, 20)}” — wpisz np. 1-2 albo 3.` };
+    const od = Number(m[1]), d = Number(m[2] ?? m[1]);
+    if (od < 1 || d < od || d > stron) return { ok: false, error: `Zakres „${c}” wychodzi poza plik (stron: ${stron}).` };
+    if (out.length && od <= out[out.length - 1][1]) return { ok: false, error: "Zakresy stron muszą iść po kolei i nie mogą się nakładać." };
+    out.push([od, d]);
+  }
+  return { ok: true, zakresy: out };
+}
+
+// ---------------------------------------------------------------- completeness
+// Citizenship typed as free text: the same list as obywatelstwo.js of the pages (and zadania/index.ts).
+const BEZ = /^(pl$|pol|niem|franc|wlos|hiszp|portug|holend|niderl|belg|luksemb|austriac|irland|dun|szwed|fin|eston|lotew|lotw|litew|czes|slowac|slowen|wegier|rumun|bulgar|chorwac|grec|cypr|malt|island|norwe|liechtenst|lichtenszt|szwajcar)/;
+export function cudzoziemiec(v: unknown): boolean {
+  const o = String(v ?? "").trim().toLowerCase().replace(/ł/g, "l").normalize("NFD").replace(/[̀-ͯ]/g, "");
+  return !!o && !BEZ.test(o);
+}
+/** The kind of a document from its free-text description — for scans described by hand or before kinds existed. */
+export function typZRodzaju(rodzaj: unknown): string {
+  const r = norm(rodzaj);
+  if (!r) return "inny";
+  const R: [RegExp, string][] = [
+    [/swiadectw\w* pracy/, "swiadectwo_pracy"],
+    [/aneks|porozumienie zmieniajace|wypowiedzenie zmieniajace|wypowiedzenie warunkow/, "aneks"],
+    [/wypowiedzenie|rozwiazani\w* umowy|porozumienie stron/, "rozwiazanie_umowy"],
+    [/informacj\w* o warunkach/, "informacja_warunki"],
+    [/umow\w* o prace/, "umowa_o_prace"],
+    [/umow\w* (zleceni|o dzielo)/, "umowa_zlecenie"],
+    [/rachunek/, "rachunek_zlecenie"],
+    [/oswiadczenie zleceniobiorcy/, "oswiadczenie_zleceniobiorcy"],
+    [/skierowanie/, "skierowanie_badania"],
+    [/orzeczenie lekarskie|zaswiadczenie lekarskie|badani\w* (wstepn|okresow|kontroln)/, "orzeczenie_lekarskie"],
+    [/szkoleni\w* .*bhp|karta szkolenia|szkolenie wstepne|szkolenie okresowe/, "szkolenie_bhp"],
+    [/ryzyk\w* zawodow/, "ryzyko_zawodowe"],
+    [/zapoznani\w* .*(bhp|bezpieczenstw)/, "zapoznanie_bhp"],
+    [/regulamin\w* pracy|obwieszczeni/, "regulamin"],
+    [/kwestionariusz|dane osobowe/, "kwestionariusz"],
+    [/karta pobytu|wiza|zezwolenie na pobyt|ochron\w* czasow|dokument pobytowy/, "dokument_pobytowy"],
+    [/zezwolenie na prace|oswiadczenie o powierzeniu|powiadomienie .*urzed/, "podstawa_pracy"],
+    [/paszport|dowod osobisty/, "paszport"],
+    [/pit 2/, "pit2"], [/ppk/, "ppk"], [/rodo|klauzula informacyjna|upowaznienie do przetwarzania/, "rodo"],
+  ];
+  return R.find(([re]) => re.test(r))?.[1] ?? "inny";
+}
+export type DokTyp = { typ: string; data: string | null; wazny_do: string | null; akta_id: string };
+const znanyTyp = (t: unknown): t is string => typeof t === "string" && (TYPY as readonly string[]).includes(t);
+/** The kinds of documents inside one filed scan. What a person wrote in "rodzaj" wins over what was read. */
+export function typyDokumentu(row: Any): DokTyp[] {
+  const spis = Array.isArray(row?.spis) ? row.spis : [];
+  if (spis.length > 1) return spis.map((d: Any) => ({ typ: znanyTyp(d?.typ) && d.typ !== "inny" ? d.typ : typZRodzaju(d?.rodzaj), data: isDate(d?.data) ? d.data : null, wazny_do: isDate(d?.wazny_do) ? d.wazny_do : null, akta_id: row.id }));
+  const d = spis[0] ?? {}, zOpisu = typZRodzaju(row?.rodzaj);
+  // a person may have corrected the description: then it decides, and a validity date read for another kind is dropped
+  const typ = row?.sprawdzil && zOpisu !== "inny" ? zOpisu : znanyTyp(d.typ) && d.typ !== "inny" ? d.typ : zOpisu;
+  return [{ typ, data: isDate(row?.data_dok) ? row.data_dok : isDate(d.data) ? d.data : null, wazny_do: isDate(d.wazny_do) && (typ === d.typ || !znanyTyp(d.typ)) ? d.wazny_do : null, akta_id: row?.id }];
+}
+export type Wymaganie = { kod: string; nazwa: string; czesc: string | null; umowa: string[]; cudzoziemiec: boolean; po_ustaniu: boolean; poziom: "wymagany" | "zalecany" | "warunkowy"; typy: string[]; waznosc: boolean; termin_pole: string | null; wiedza_id: string | null; uwaga: string | null; kolejnosc: number };
+export type Pozycja = { kod: string; nazwa: string; czesc: string | null; poziom: Wymaganie["poziom"]; stan: "jest" | "brak" | "niewazny" | "konczy_sie"; wazny_do: string | null; w_rejestrze: string | null; ze_skanu?: string | null; pole?: string | null; rozni_sie: boolean; dokumentow: number; wiedza_id: string | null; uwaga: string | null };
+const dni = (a: string, b: string) => Math.round((Date.parse(a) - Date.parse(b)) / 86400000);
+export const OSTRZEZ_DNI = 30;
+/** One person's file against the requirements. `w` = a row of zatrudnienie_zgloszenia, `docs` = their filed scans. */
+export function kompletnosc(w: Any, docs: Any[], wym: Wymaganie[], dzis: string): { umowa: "praca" | "zlecenie" | ""; cudzoziemiec: boolean; ustalo: boolean; pozycje: Pozycja[]; brakow: number; uwagi: string[] } {
+  const p = w?.payload ?? {};
+  const umowa = p.u_typ === "praca" || p.u_typ === "zlecenie" ? p.u_typ : "";
+  const cudz = cudzoziemiec(p.p_obywatelstwo);
+  const ustalo = w?.status === "archiwum" || (isDate(p.u_do) && p.u_bezterminowo !== true && p.u_do < dzis);
+  const typy = docs.flatMap(typyDokumentu);
+  const uwagi: string[] = [];
+  if (!umowa) uwagi.push("W Rejestrze nie ma rodzaju umowy — sprawdzono tylko wymagania wspólne dla umowy o pracę i zlecenia.");
+  if (!String(p.p_obywatelstwo ?? "").trim()) uwagi.push("W Rejestrze nie ma obywatelstwa — nie sprawdzono dokumentów cudzoziemca.");
+  const pozycje: Pozycja[] = [];
+  for (const r of [...wym].sort((a, b) => a.kolejnosc - b.kolejnosc)) {
+    if (umowa ? !r.umowa.includes(umowa) : r.umowa.length < 2) continue;
+    if (r.cudzoziemiec && !cudz) continue;
+    if (r.po_ustaniu && !ustalo) continue;
+    const moje = typy.filter((t) => r.typy.includes(t.typ));
+    const zeSkanu = moje.map((t) => t.wazny_do).filter(isDate).sort().pop() ?? null;
+    const wRej = r.termin_pole && isDate(p[r.termin_pole]) ? p[r.termin_pole] as string : null;
+    let stan: Pozycja["stan"] = moje.length ? "jest" : "brak", wazny: string | null = null;
+    if (r.waznosc && moje.length && !ustalo) {
+      wazny = [zeSkanu, wRej].filter(isDate).sort().pop() ?? null;
+      if (wazny) { const d = dni(wazny, dzis); stan = d < 0 ? "niewazny" : d <= OSTRZEZ_DNI ? "konczy_sie" : "jest"; }
+    }
+    pozycje.push({ kod: r.kod, nazwa: r.nazwa, czesc: r.czesc, poziom: r.poziom, stan, wazny_do: wazny, w_rejestrze: wRej, ze_skanu: zeSkanu, pole: r.termin_pole, rozni_sie: !!zeSkanu && !!r.termin_pole && zeSkanu !== wRej && (!wRej || zeSkanu > wRej), dokumentow: moje.length, wiedza_id: r.wiedza_id, uwaga: r.uwaga });
+  }
+  return { umowa, cudzoziemiec: cudz, ustalo, pozycje, brakow: pozycje.filter((x) => x.poziom === "wymagany" && x.stan !== "jest").length, uwagi };
+}
+/** Keys of the gaps worth a task: a required document missing, expired or about to expire. */
+export function kluczeBrakow(workerId: string, pozycje: Pozycja[]): string[] {
+  return pozycje.filter((x) => x.poziom === "wymagany" && x.stan !== "jest").map((x) => `${workerId}:${x.kod}:${x.stan}${x.wazny_do ? ":" + x.wazny_do : ""}`);
+}
+export const STAN_PL: Record<Pozycja["stan"], string> = { jest: "jest", brak: "brak", niewazny: "nieważny", konczy_sie: "kończy się" };
+/** The digest task for one firm: the title names the firm only, the people are in the description. */
+export function zadanieBrakow(firma: string, nip: string, nowe: { osoba: string; pozycje: Pozycja[] }[], dzis: string): { klucz: string; tytul: string; opis: string; link: string } {
+  const n = nowe.reduce((s, o) => s + o.pozycje.length, 0);
+  const linie = nowe.slice(0, 40).map((o) => `• ${o.osoba}: ` + o.pozycje.map((x) => `${x.nazwa} — ${STAN_PL[x.stan]}${x.wazny_do ? " (" + x.wazny_do.split("-").reverse().join(".") + ")" : ""}`).join("; "));
+  const opis = (`Nowe braki w aktach osobowych (${n}):\n` + linie.join("\n") + (nowe.length > 40 ? `\n… i ${nowe.length - 40} kolejnych osób` : "") + "\nPełna lista: Akta osobowe → Kompletność → ta firma.").slice(0, 3900);
+  return { klucz: `akta_braki:${nip}:${dzis}`, tytul: `Braki w aktach osobowych — ${String(firma).replace(/\s+/g, " ").trim().slice(0, 120) || "firma bez nazwy"} (${n})`, opis, link: "akta.html" };
+}

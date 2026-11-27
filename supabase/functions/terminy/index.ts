@@ -391,6 +391,12 @@ async function health() {
     const j = r.ok ? await r.json() : null;
     problems.push(...(j ? (j.problems ?? []) : ["Kopia plików: funkcja nie odpowiada."]));
   } catch { problems.push("Kopia plików: funkcja nie odpowiada."); }
+  // scans of personnel files sent through an upload link (function `skany`): waiting for HR too long, or not being read
+  try {
+    const r = await fetch(`${SUPABASE_URL}/functions/v1/skany`, { method: "POST", headers: { "Content-Type": "application/json", "x-cron-key": CRON_KEY }, body: JSON.stringify({ action: "zdrowie" }), signal: AbortSignal.timeout(20000) });
+    const j = r.ok ? await r.json() : null;
+    problems.push(...(j ? (j.problems ?? []) : ["Skany akt: funkcja nie odpowiada."]));
+  } catch { problems.push("Skany akt: funkcja nie odpowiada."); }
   if (!TG) problems.push("Telegram: brak tokenu bota.");
   else { const me = await tg("getMe"); if (!me?.ok) problems.push("Telegram: bot nie odpowiada."); }
   try { const k = await loadKlienci(); if (k.size < 5) problems.push("Baza klientów: podejrzanie mało firm (" + k.size + ")."); }

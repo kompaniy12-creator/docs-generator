@@ -1,0 +1,189 @@
+// deno test supabase/functions/skany/logic_test.ts   — fictional people and firms only
+import { assert, assertEquals } from "jsr:@std/assert@1";
+import * as L from "./logic.ts";
+
+// deno-lint-ignore no-explicit-any
+type Any = any;
+const NIP_A = "5260001246", NIP_B = "1132191233"; // valid checksums, fictional firms
+const KL: L.Klient[] = [{ nip: NIP_A, nazwa: "TEST PORTALU Przykładowa Sp. z o.o." }, { nip: NIP_B, nazwa: "Inna Testowa S.A." }];
+const W = (id: string, nazwa: string, nip: string, o: Any = {}) => ({ id, worker_name: nazwa, status: "zatrudniony", z_nip: nip, z_nazwa: KL.find((k) => k.nip === nip)?.nazwa, p_pesel: "", p_dataur: "", ...o });
+const WORKERS = [W("w1", "Jan Testowy", NIP_A, { p_pesel: "90010112345", p_dataur: "1990-01-01" }), W("w2", "Anna Przykładowa", NIP_A), W("w3", "Jan Testowy", NIP_B)];
+const A = (o: Any = {}) => ({
+  pracownik: { imie: "Jan", nazwisko: "Testowy", pesel: "90010112345", data_urodzenia: "1990-01-01" }, pracodawca: { nazwa: "TEST PORTALU Przykładowa Sp. z o.o.", nip: NIP_A },
+  dokumenty: [{ strony: "1", rodzaj: "umowa o pracę", typ: "umowa_o_prace", czesc: "B", data: "2026-01-02", wazny_do: "", osoba: "" }],
+  rodzaj: "umowa o pracę", czesc: "B", data: "2026-01-02", strony: 1, pewnosc: "wysoka", czytelny: "tak", wiele_osob: false, uwagi: "", ...o,
+});
+
+Deno.test("token: 32 losowe bajty, tylko skrót trafia do bazy, kształt sprawdzany", async () => {
+  const t = L.nowyToken(), t2 = L.nowyToken();
+  assert(L.tokenOk(t) && t !== t2 && t.length === 43);
+  for (const zly of ["", "abc", t + "x", t.slice(1), t.replace(/.$/, "="), null, 5, "../" + t.slice(3)]) assert(!L.tokenOk(zly), String(zly));
+  assertEquals(await L.sha256Hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  assertEquals((await L.sha256Hex(t)).length, 64);
+});
+Deno.test("link: brak / unieważniony / wygasły / ważny", () => {
+  const teraz = Date.parse("2026-11-27T10:00:00Z");
+  assertEquals(L.linkStan(null, teraz), "brak");
+  assertEquals(L.linkStan({ id: "1", nazwa: "x", expires_at: "2026-12-01T00:00:00Z", revoked_at: null }, teraz), "ok");
+  assertEquals(L.linkStan({ id: "1", nazwa: "x", expires_at: "2026-11-27T09:59:59Z", revoked_at: null }, teraz), "wygasl");
+  assertEquals(L.linkStan({ id: "1", nazwa: "x", expires_at: "2026-12-01T00:00:00Z", revoked_at: "2026-11-26T00:00:00Z" }, teraz), "uniewazniony");
+});
+Deno.test("plik: rozmiar, rodzaj po rozszerzeniu, suma kontrolna, bezpieczna nazwa", () => {
+  const sha = "a".repeat(64), ok = (o: Any) => L.sprawdzPlik({ nazwa: "skan.pdf", rozmiar: 1000, mime: "application/pdf", sha256: sha, ...o });
+  assertEquals(ok({}), { ok: true, plik: { nazwa: "skan.pdf", rozmiar: 1000, mime: "application/pdf", sha256: sha } });
+  assertEquals((ok({ nazwa: "IMG_1.HEIC", mime: "" }) as Any).plik.mime, "image/heic");
+  assertEquals((ok({ nazwa: "zdjecie", mime: "image/jpeg" }) as Any).plik.mime, "image/jpeg");
+  // the extension decides: an executable announced as a PDF is refused, a PDF announced as something else is a PDF
+  assertEquals((ok({ nazwa: "wirus.exe", mime: "application/pdf" }) as Any).kod, "rodzaj");
+  assertEquals((ok({ nazwa: "a.pdf", mime: "text/html" }) as Any).plik.mime, "application/pdf");
+  assertEquals((ok({ rozmiar: L.MAX_PLIK + 1 }) as Any).kod, "rozmiar");
+  assertEquals((ok({ rozmiar: 0 }) as Any).kod, "pusty");
+  assertEquals((ok({ rozmiar: 1.5 }) as Any).kod, "pusty");
+  assertEquals((ok({ sha256: "xyz" }) as Any).kod, "sha256");
+  assertEquals((ok({ nazwa: " " }) as Any).kod, "nazwa");
+  assertEquals(L.bezpiecznaNazwa("../../etc/Umowa Żółć (1).pdf"), "Umowa_Zolc_1_.pdf");
+  assertEquals(L.bezpiecznaNazwa("..\\..\\x"), "x");
+  assertEquals(L.bezpiecznaNazwa("…"), "skan");
+  assert(/^[A-Za-z0-9_.-]+$/.test(L.bezpiecznaNazwa("a b/c d..e..pdf")) && !L.bezpiecznaNazwa("a..b").includes(".."));
+});
+Deno.test("rodzaj z pierwszych bajtów i zgodność z deklaracją", () => {
+  const b = (...x: number[]) => new Uint8Array([...x, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  assertEquals(L.rodzajZBajtow(b(0x25, 0x50, 0x44, 0x46)), "application/pdf");
+  assertEquals(L.rodzajZBajtow(b(0xff, 0xd8, 0xff)), "image/jpeg");
+  assertEquals(L.rodzajZBajtow(b(0x89, 0x50, 0x4e, 0x47)), "image/png");
+  assertEquals(L.rodzajZBajtow(new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63, 0, 0])), "image/heic");
+  assertEquals(L.rodzajZBajtow(b(0x4d, 0x5a)), "");
+  assert(L.zgodnyRodzaj("application/pdf", "application/pdf") && L.zgodnyRodzaj("image/heic", "image/heif"));
+  assert(!L.zgodnyRodzaj("", "application/pdf") && !L.zgodnyRodzaj("image/jpeg", "application/pdf"));
+});
+Deno.test("ustawienia: nieznane klucze odpadają, liczby w granicach, przełączniki tylko on/off", () => {
+  assertEquals(L.ustawienia(null), L.DOMYSLNE);
+  const u = L.ustawienia({ ai_dzien: 999999, na_przebieg: 0, retencja_dni: 1, zadania: "tak", auto: "off", obcy: 1 });
+  assertEquals([u.ai_dzien, u.na_przebieg, u.retencja_dni, u.zadania, u.auto, (u as Any).obcy], [2000, 1, 7, "off", "off", undefined]);
+});
+Deno.test("NIP: suma kontrolna", () => {
+  assert(L.nipOk(NIP_A) && L.nipOk("526-000-12-46"));
+  assert(!L.nipOk("5260001247") && !L.nipOk("0000000000") && !L.nipOk("123"));
+});
+Deno.test("firma: NIP z dokumentu, dokładna nazwa, podpowiedź skanującego, konflikt, firma spoza bazy", () => {
+  assertEquals(L.znajdzFirme({ nip: NIP_A, nazwa: "cokolwiek" }, "", KL).firma, { nip: NIP_A, nazwa: KL[0].nazwa, zrodlo: "nip" });
+  assertEquals(L.znajdzFirme({ nip: "", nazwa: "Test Portalu Przykładowa spółka z o.o." }, "", KL).firma?.zrodlo, "nazwa");
+  assertEquals(L.znajdzFirme({ nip: "", nazwa: "" }, "przykladowa", KL).firma, { nip: NIP_A, nazwa: KL[0].nazwa, zrodlo: "podpowiedz" });
+  assertEquals(L.znajdzFirme({ nip: "", nazwa: "" }, "NIP 113-219-12-33", KL).firma?.nip, NIP_B);
+  // "testowa" fits both clients: no firm
+  assertEquals(L.znajdzFirme({}, "test", [{ nip: NIP_A, nazwa: "Testowa Jeden" }, { nip: NIP_B, nazwa: "Testowa Dwa" }]).firma, null);
+  const k = L.znajdzFirme({ nip: NIP_A, nazwa: "" }, "Inna Testowa", KL);
+  assertEquals([k.firma?.nip, k.konflikt], [NIP_A, true]);
+  // an employer that is not a client: the hint must not paper over it
+  const n = L.znajdzFirme({ nip: "7010000001", nazwa: "Obca Firma Sp. z o.o." }, "przykladowa", KL);
+  assertEquals([n.firma, n.nieznana], [null, true]);
+});
+Deno.test("decyzja: jednoznaczny odczyt trafia do akt, reszta do kolejki z powodem", () => {
+  const d = L.zdecyduj(A(), WORKERS, KL, "");
+  assertEquals([d.status, d.powody, d.propozycja.worker_id, d.propozycja.nip, d.propozycja.czesc], ["przyjety", [], "w1", NIP_A, "B"]);
+  // automatic filing switched off: the same reading waits for a person, proposal intact
+  const off = L.zdecyduj(A(), WORKERS, KL, "", false);
+  assertEquals([off.status, off.propozycja.worker_id, off.powody.length], ["do_przypisania", "w1", 1]);
+  // the model was not sure
+  assertEquals(L.zdecyduj(A({ pewnosc: "niska" }), WORKERS, KL, "").status, "do_przypisania");
+  // name only, no PESEL, no birth date: 60 + 30 for the firm = 90, but the same name at another firm is filtered by the firm
+  const bezPesel = A({ pracownik: { imie: "Jan", nazwisko: "Testowy", pesel: "", data_urodzenia: "" } });
+  assertEquals(L.zdecyduj(bezPesel, WORKERS, KL, "").status, "przyjety");
+  // no firm on the paper and no hint: two people called Jan Testowy -> a person decides
+  const bezFirmy = L.zdecyduj({ ...bezPesel, pracodawca: { nazwa: "", nip: "" } }, WORKERS, KL, "");
+  assertEquals(bezFirmy.status, "do_przypisania");
+  assert(bezFirmy.propozycja.kandydaci.length === 2);
+  // the uploader's hint settles the firm, but a name alone (60 + 30) with the firm from a hint is still a strong match
+  assertEquals(L.zdecyduj({ ...bezPesel, pracodawca: { nazwa: "", nip: "" } }, WORKERS, KL, "Inna Testowa").propozycja.worker_id, "w3");
+  // the paper says firm A, the uploader said firm B
+  const konf = L.zdecyduj(A(), WORKERS, KL, "Inna Testowa");
+  assertEquals(konf.status, "do_przypisania");
+  assert(konf.powody.some((p) => p.includes("inny niż firma wskazana")));
+});
+Deno.test("decyzja: nieznana osoba znanej firmy -> propozycja karty; kilka osób -> do podziału; pusta strona -> nieczytelne", () => {
+  const nowa = L.zdecyduj(A({ pracownik: { imie: "Piotr", nazwisko: "Nowy-Testowy", pesel: "85050512345", data_urodzenia: "1985-05-05" } }), WORKERS, KL, "");
+  assertEquals(nowa.status, "do_przypisania");
+  assertEquals(nowa.propozycja.nowy_pracownik, { imie: "Piotr", nazwisko: "Nowy-Testowy", pesel: "85050512345", data_urodzenia: "1985-05-05", nip: NIP_A, firma: KL[0].nazwa });
+  assertEquals(nowa.propozycja.worker_id, null);
+  // unknown firm: no card is proposed
+  assertEquals(L.zdecyduj(A({ pracownik: { imie: "Piotr", nazwisko: "Nowy", pesel: "", data_urodzenia: "" }, pracodawca: { nazwa: "Obca Sp. z o.o.", nip: "" } }), WORKERS, KL, "").propozycja.nowy_pracownik, undefined);
+  const wiele = L.zdecyduj(A({ wiele_osob: true }), WORKERS, KL, "");
+  assertEquals([wiele.status, wiele.propozycja.worker_id], ["do_podzialu", null]);
+  const inna = A(); inna.dokumenty.push({ strony: "2", rodzaj: "orzeczenie lekarskie", typ: "orzeczenie_lekarskie", czesc: "A", data: "", wazny_do: "", osoba: "Anna Przykładowa" });
+  assertEquals(L.zdecyduj(inna, WORKERS, KL, "").status, "do_podzialu");
+  assertEquals(L.zdecyduj(A({ czytelny: "nie", dokumenty: [] }), WORKERS, KL, "").status, "nieczytelne");
+  assertEquals(L.zdecyduj({ pracownik: { imie: "", nazwisko: "", pesel: "", data_urodzenia: "" }, pracodawca: { nazwa: "", nip: "" }, dokumenty: [], czytelny: "tak" }, WORKERS, KL, "").status, "nieczytelne");
+  // PESEL fits but the surname on the paper is another person's: never filed alone
+  assertEquals(L.zdecyduj(A({ pracownik: { imie: "Jan", nazwisko: "Zupełnieinny", pesel: "90010112345", data_urodzenia: "" } }), WORKERS, KL, "").status, "do_przypisania");
+});
+Deno.test("zakresy stron do podziału", () => {
+  assertEquals(L.zakresyStron("1-2, 3, 4-6", 6), { ok: true, zakresy: [[1, 2], [3, 3], [4, 6]] });
+  assertEquals(L.zakresyStron(["1", "2–3"], 3), { ok: true, zakresy: [[1, 1], [2, 3]] });
+  for (const zle of ["1-3", "1-2,2-3", "2,1", "0-1,2", "1,9", "a,b", ""]) assertEquals(L.zakresyStron(zle, 4).ok, false, zle);
+});
+Deno.test("rodzaj dokumentu z opisu i z odczytu; część akt zostaje przy dokumencie", () => {
+  const T: [string, string][] = [["Umowa o pracę na czas określony", "umowa_o_prace"], ["Aneks do umowy o pracę", "aneks"], ["Orzeczenie lekarskie — badanie okresowe", "orzeczenie_lekarskie"], ["Skierowanie na badania lekarskie", "skierowanie_badania"],
+    ["Karta szkolenia wstępnego BHP", "szkolenie_bhp"], ["Informacja o warunkach zatrudnienia", "informacja_warunki"], ["Kopia świadectwa pracy", "swiadectwo_pracy"], ["Wypowiedzenie umowy o pracę", "rozwiazanie_umowy"],
+    ["Umowa zlecenie", "umowa_zlecenie"], ["Karta pobytu", "dokument_pobytowy"], ["Zezwolenie na pracę", "podstawa_pracy"], ["Oświadczenie o ryzyku zawodowym", "ryzyko_zawodowe"], ["Kwestionariusz osobowy", "kwestionariusz"], ["Notatka", "inny"], ["", "inny"]];
+  for (const [opis, typ] of T) assertEquals(L.typZRodzaju(opis), typ, opis);
+  // several documents in one scan: each with its own kind and validity
+  assertEquals(L.typyDokumentu({ id: "d1", spis: [{ rodzaj: "umowa o pracę", typ: "umowa_o_prace", data: "2026-01-02" }, { rodzaj: "orzeczenie lekarskie", typ: "inny", data: "2026-01-01", wazny_do: "2028-01-01" }] }).map((x) => [x.typ, x.wazny_do]), [["umowa_o_prace", null], ["orzeczenie_lekarskie", "2028-01-01"]]);
+  // a person corrected the description: it wins, and the validity read for another kind is dropped
+  assertEquals(L.typyDokumentu({ id: "d2", rodzaj: "Umowa o pracę", sprawdzil: "k@example.test", data_dok: "2026-02-02", spis: [{ typ: "orzeczenie_lekarskie", wazny_do: "2028-01-01" }] }), [{ typ: "umowa_o_prace", data: "2026-02-02", wazny_do: null, akta_id: "d2" }]);
+  // an old row without kinds: read from the description
+  assertEquals(L.typyDokumentu({ id: "d3", rodzaj: "Orzeczenie lekarskie", spis: [] })[0].typ, "orzeczenie_lekarskie");
+});
+const WYM: L.Wymaganie[] = [
+  { kod: "umowa_o_prace", nazwa: "Umowa o pracę", czesc: "B", umowa: ["praca"], cudzoziemiec: false, po_ustaniu: false, poziom: "wymagany", typy: ["umowa_o_prace"], waznosc: false, termin_pole: null, wiedza_id: "akta-umowa", uwaga: null, kolejnosc: 20 },
+  { kod: "orzeczenie", nazwa: "Orzeczenie lekarskie", czesc: "A", umowa: ["praca"], cudzoziemiec: false, po_ustaniu: false, poziom: "wymagany", typy: ["orzeczenie_lekarskie"], waznosc: true, termin_pole: "p_badania_do", wiedza_id: null, uwaga: null, kolejnosc: 40 },
+  { kod: "regulamin", nazwa: "Regulamin", czesc: "B", umowa: ["praca"], cudzoziemiec: false, po_ustaniu: false, poziom: "warunkowy", typy: ["regulamin"], waznosc: false, termin_pole: null, wiedza_id: null, uwaga: null, kolejnosc: 80 },
+  { kod: "swiadectwo_pracy", nazwa: "Świadectwo pracy", czesc: "C", umowa: ["praca"], cudzoziemiec: false, po_ustaniu: true, poziom: "wymagany", typy: ["swiadectwo_pracy"], waznosc: false, termin_pole: null, wiedza_id: null, uwaga: null, kolejnosc: 90 },
+  { kod: "umowa_zlecenie", nazwa: "Umowa zlecenie", czesc: "Z", umowa: ["zlecenie"], cudzoziemiec: false, po_ustaniu: false, poziom: "zalecany", typy: ["umowa_zlecenie"], waznosc: false, termin_pole: null, wiedza_id: null, uwaga: null, kolejnosc: 100 },
+  { kod: "cudz_umowa", nazwa: "Umowa pisemna z cudzoziemcem", czesc: null, umowa: ["praca", "zlecenie"], cudzoziemiec: true, po_ustaniu: false, poziom: "wymagany", typy: ["umowa_o_prace", "umowa_zlecenie"], waznosc: false, termin_pole: null, wiedza_id: null, uwaga: null, kolejnosc: 110 },
+  { kod: "cudz_pobyt", nazwa: "Dokument pobytowy", czesc: "B", umowa: ["praca", "zlecenie"], cudzoziemiec: true, po_ustaniu: false, poziom: "wymagany", typy: ["dokument_pobytowy"], waznosc: true, termin_pole: "p_karta_do", wiedza_id: null, uwaga: null, kolejnosc: 120 },
+];
+const DZIS = "2026-11-27";
+const stany = (k: ReturnType<typeof L.kompletnosc>) => Object.fromEntries(k.pozycje.map((p) => [p.kod, p.stan]));
+Deno.test("kompletność: umowa o pracę, obywatel Polski", () => {
+  const w = { id: "w1", status: "zatrudniony", payload: { u_typ: "praca", p_obywatelstwo: "polskie", p_badania_do: "2026-12-10" } };
+  const pusto = L.kompletnosc(w, [], WYM, DZIS);
+  assertEquals(stany(pusto), { umowa_o_prace: "brak", orzeczenie: "brak", regulamin: "brak" });
+  assertEquals(pusto.brakow, 2); // the conditional one is shown but not counted
+  const docs = [{ id: "d1", rodzaj: "umowa o pracę", spis: [{ typ: "umowa_o_prace" }] }, { id: "d2", rodzaj: "orzeczenie lekarskie", spis: [{ typ: "orzeczenie_lekarskie", wazny_do: "2026-12-10" }] }];
+  const k = L.kompletnosc(w, docs, WYM, DZIS);
+  assertEquals(stany(k), { umowa_o_prace: "jest", orzeczenie: "konczy_sie", regulamin: "brak" });
+  assertEquals(k.brakow, 1);
+  assertEquals(L.kluczeBrakow("w1", k.pozycje), ["w1:orzeczenie:konczy_sie:2026-12-10"]);
+  // the later of the two dates counts; a newer date on the scan than in the Rejestr is pointed out
+  const nowsze = L.kompletnosc(w, [docs[0], { id: "d3", rodzaj: "orzeczenie lekarskie", spis: [{ typ: "orzeczenie_lekarskie", wazny_do: "2028-11-01" }] }], WYM, DZIS);
+  const o = nowsze.pozycje.find((p) => p.kod === "orzeczenie")!;
+  assertEquals([o.stan, o.wazny_do, o.w_rejestrze, o.rozni_sie], ["jest", "2028-11-01", "2026-12-10", true]);
+  // expired
+  const stare = L.kompletnosc({ ...w, payload: { ...w.payload, p_badania_do: "2026-11-01" } }, [docs[0], { id: "d4", rodzaj: "orzeczenie lekarskie", spis: [{ typ: "orzeczenie_lekarskie", wazny_do: "2026-11-01" }] }], WYM, DZIS);
+  assertEquals(stany(stare).orzeczenie, "niewazny");
+});
+Deno.test("kompletność: cudzoziemiec, zlecenie, ustanie zatrudnienia, brak danych w Rejestrze", () => {
+  const ua = L.kompletnosc({ id: "w2", status: "zatrudniony", payload: { u_typ: "zlecenie", p_obywatelstwo: "ukraińskie", p_karta_do: "2026-11-20" } }, [{ id: "d1", rodzaj: "umowa zlecenie", spis: [{ typ: "umowa_zlecenie" }] }, { id: "d2", rodzaj: "karta pobytu", spis: [{ typ: "dokument_pobytowy" }] }], WYM, DZIS);
+  assertEquals([ua.cudzoziemiec, stany(ua)], [true, { umowa_zlecenie: "jest", cudz_umowa: "jest", cudz_pobyt: "niewazny" }]);
+  // EU citizen: no residence papers asked
+  const de = L.kompletnosc({ id: "w3", status: "zatrudniony", payload: { u_typ: "zlecenie", p_obywatelstwo: "niemieckie" } }, [], WYM, DZIS);
+  assertEquals([de.cudzoziemiec, stany(de), de.brakow], [false, { umowa_zlecenie: "brak" }, 0]);
+  // employment ended: the copy of the certificate is asked for, an old medical certificate is no longer "expired"
+  const arch = L.kompletnosc({ id: "w4", status: "archiwum", payload: { u_typ: "praca", p_obywatelstwo: "polskie" } }, [{ id: "d1", rodzaj: "orzeczenie lekarskie", spis: [{ typ: "orzeczenie_lekarskie", wazny_do: "2020-01-01" }] }], WYM, DZIS);
+  assertEquals([stany(arch).swiadectwo_pracy, stany(arch).orzeczenie], ["brak", "jest"]);
+  const doDaty = L.kompletnosc({ id: "w5", status: "zatrudniony", payload: { u_typ: "praca", p_obywatelstwo: "polskie", u_do: "2026-10-31" } }, [], WYM, DZIS);
+  assert("swiadectwo_pracy" in stany(doDaty));
+  // nothing known about the contract: only the requirements common to both kinds, and it says so
+  const nic = L.kompletnosc({ id: "w6", status: "zatrudniony", payload: {} }, [], WYM, DZIS);
+  assertEquals([Object.keys(stany(nic)), nic.uwagi.length], [[], 2]);
+});
+Deno.test("zadanie o brakach: tytuł bez nazwisk, osoby w opisie, klucz na firmę i dzień", () => {
+  const poz: L.Pozycja = { kod: "orzeczenie", nazwa: "Orzeczenie lekarskie", czesc: "A", poziom: "wymagany", stan: "niewazny", wazny_do: "2026-11-01", w_rejestrze: null, rozni_sie: false, dokumentow: 1, wiedza_id: null, uwaga: null };
+  const z = L.zadanieBrakow("TEST PORTALU Przykładowa Sp. z o.o.", NIP_A, [{ osoba: "Jan Testowy", pozycje: [poz, { ...poz, kod: "umowa_o_prace", nazwa: "Umowa o pracę", stan: "brak", wazny_do: null }] }], DZIS);
+  assertEquals(z.klucz, `akta_braki:${NIP_A}:${DZIS}`);
+  assertEquals(z.tytul, "Braki w aktach osobowych — TEST PORTALU Przykładowa Sp. z o.o. (2)");
+  assert(!z.tytul.includes("Testowy") && z.opis.includes("Jan Testowy: Orzeczenie lekarskie — nieważny (01.11.2026); Umowa o pracę — brak"));
+  assert(/^[a-z0-9-]+\.html/.test(z.link) && z.tytul.length <= 300 && z.opis.length <= 4000);
+  const duzo = L.zadanieBrakow("F", NIP_A, Array.from({ length: 300 }, (_, i) => ({ osoba: "Osoba Testowa " + i, pozycje: [poz] })), DZIS);
+  assert(duzo.opis.length <= 4000 && duzo.opis.includes("kolejnych osób"));
+});
