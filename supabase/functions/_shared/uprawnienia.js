@@ -56,6 +56,7 @@
     ['kadry.akta.ai', 'Rozpoznawanie skanu (AI)', { e: 'F1' }],
     ['kadry.akta.skany', 'Skany z linku — przegląd, przypisywanie i odrzucanie', { e: 'F3' }],
     ['kadry.akta.linki', 'Linki do skanowania i ustawienia odbioru', { a: 1 }],
+    ['kadry.akta.raport', 'Raport skanowania — kto, ile, koszt odczytów AI, praca kadr', { a: 1 }],
     ['kadry.podpisy', 'Podpisy elektroniczne', { p: 'podpisy.html', e: 'G1 F1 R3' }],
     ['kadry.podpisy.wyslij', 'Tworzenie pakietu i wydanie do podpisu', { e: 'F1' }],
     ['kadry.podpisy.link', 'Link dla pracownika (wydanie i unieważnienie)', { e: 'F2' }],

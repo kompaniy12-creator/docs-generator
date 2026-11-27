@@ -187,3 +187,17 @@ Deno.test("zadanie o brakach: tytuł bez nazwisk, osoby w opisie, klucz na firm�
   const duzo = L.zadanieBrakow("F", NIP_A, Array.from({ length: 300 }, (_, i) => ({ osoba: "Osoba Testowa " + i, pozycje: [poz] })), DZIS);
   assert(duzo.opis.length <= 4000 && duzo.opis.includes("kolejnych osób"));
 });
+
+Deno.test("raport: zgodność decyzji z propozycją, liczba stron PDF, nowe ustawienia (budżet, kurs, klienci ze skanów)", async () => {
+  const p = { worker_id: "w1", czesc: "B", rodzaj: "Umowa o pracę", data_dok: "2026-01-02" };
+  assertEquals(L.zgodnaZPropozycja(p, { worker_id: "w1", czesc: "B", rodzaj: "umowa o prace", data_dok: "2026-01-02" }), { zgodnie: true, bez_propozycji: false, zmienione: [] });
+  assertEquals(L.zgodnaZPropozycja(p, { worker_id: "w2", czesc: "A", rodzaj: "Umowa o pracę", data_dok: null }).zmienione, ["pracownik", "czesc", "data"]);
+  assertEquals(L.zgodnaZPropozycja({ worker_id: null }, { worker_id: "w1", czesc: "B", rodzaj: null, data_dok: null }).bez_propozycji, true);
+  const { PDFDocument } = await import("npm:pdf-lib@1.17.1");
+  const pdf = await PDFDocument.create(); for (let i = 0; i < 3; i++) pdf.addPage([100, 100]);
+  assertEquals(L.stronyPdf(await pdf.save({ useObjectStreams: false })), 3);
+  assertEquals(L.stronyPdf(new TextEncoder().encode("%PDF-1.4 /Type /Pages /Count 2")), null); // only the page tree: unknown
+  const u = L.ustawienia({ budzet_usd_dzien: "2,5", kurs_usd_pln: 99, klienci_auto: "nie", klienci_dzien: 999 });
+  assertEquals([u.budzet_usd_dzien, u.kurs_usd_pln, u.klienci_auto, u.klienci_dzien], [2.5, 20, "on", 200]);
+  assertEquals([L.DOMYSLNE.klienci_auto, L.DOMYSLNE.klienci_dzien, L.DOMYSLNE.budzet_usd_dzien], ["on", 20, 0]);
+});

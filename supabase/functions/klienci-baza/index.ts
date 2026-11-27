@@ -521,6 +521,8 @@ function wstepne(t?: Stoper) {
     odpisy: m("odpisy", all("portal_odpisy_cache?select=krs,fetched_at")),
     pk: m("portal_klienci", listaKlientow()),
     tgWyniki: m("telegram", all("klienci_telegram?select=*")),
+    // clients added automatically from personnel-file scans (function `skany`): "do ustalenia" until settled
+    zeSkanow: m("ze_skanow", all("klienci_ze_skanow?stan=eq.utworzony&select=nip,created_at,uzupelniono_at").catch(() => [] as Any[])),
   };
 }
 async function lista(ja: Ja, t?: Stoper) {
@@ -534,10 +536,11 @@ async function lista(ja: Ja, t?: Stoper) {
   ])) : null;
   dlaAdmina?.catch(() => {});
   const { proba, ...s } = await m("sync", sync(false, pre));
-  const [klienci, rej, jdgDane, odpisy, pk, tgWyniki] = await Promise.all([
+  const [klienci, rej, jdgDane, odpisy, pk, tgWyniki, zeSkanow] = await Promise.all([
     proba === false ? pre.klienci : m("klienci_baza_po_sync", all("klienci_baza?select=*&order=nazwa")), // the sync may have changed these rows: read again
-    pre.rej, pre.jdgDane, pre.odpisy, pre.pk, pre.tgWyniki,
+    pre.rej, pre.jdgDane, pre.odpisy, pre.pk, pre.tgWyniki, pre.zeSkanow,
   ]);
+  const zeSkanowBy = new Map<string, Any>(zeSkanow.map((x: Any) => [x.nip, x]));
   const dane = new Map<string, Any>(pk.map((x) => [x.id, x.dane ?? {}]));
   const jdgBy = new Map<string, Any>(jdgDane.map((x) => [x.id, x.dane ?? {}]));
   // what the page shows of a sole trader beyond the common columns; the address for service — as the address itself
@@ -572,6 +575,9 @@ async function lista(ja: Ja, t?: Stoper) {
       ostrzezenia: ostrzezeniaRejestru(k, r, teraz, ja.admin),
       odpis: r?.krs && odpis.has(String(r.krs).padStart(10, "0")) ? odpis.get(String(r.krs).padStart(10, "0")) : null,
     };
+    // added from scans and nobody has said yet who looks after it: the scope is "to be settled", not "not served"
+    const zs = zeSkanowBy.get(k.id);
+    if (zs) o.ze_skanow = { dodano: zs.created_at, do_ustalenia: !zs.uzupelniono_at && !zk.ksiegowosc && !zk.kadry };
     const d = dane.get(k.id) ?? {};
     if (kontakty(ja)) o.kontakt = { telefon: d.telefon ?? "", email: d.email ?? "", kontakt: d.kontakt ?? "", jezyk: d.jezyk ?? "", telegram: d.telegram ?? "" };
     // Telegram: everybody sees the status; the group's title, id and bots — administrators only

@@ -53,6 +53,12 @@ export function sprawdzPlik(b: Any): { ok: true; plik: Zgloszenie } | { ok: fals
   if (!mime) return { ok: false, error: "Tego rodzaju pliku nie przyjmujemy — tylko PDF oraz zdjęcia JPG, PNG, WEBP, HEIC i TIFF.", kod: "rodzaj" };
   return { ok: true, plik: { nazwa, rozmiar, mime, sha256: sha } };
 }
+/** Pages of a PDF counted from its page objects (null when they are hidden in compressed object streams). */
+export function stronyPdf(b: Uint8Array): number | null {
+  const t = new TextDecoder("latin1").decode(b);
+  const n = (t.match(/\/Type\s*\/Page(?![A-Za-z])/g) ?? []).length;
+  return n > 0 ? n : null;
+}
 /** What the first bytes of the file say it is ("" = unknown). */
 export function rodzajZBajtow(b: Uint8Array): string {
   const h = (i: number, ...v: number[]) => v.every((x, k) => b[i + k] === x);
@@ -66,15 +72,32 @@ export function rodzajZBajtow(b: Uint8Array): string {
 }
 export const zgodnyRodzaj = (zBajtow: string, mime: string) => !!zBajtow && (zBajtow === mime || (zBajtow === "image/heic" && mime === "image/heif"));
 
-export type Ustawienia = { odbior: "on" | "off"; auto: "on" | "off"; zadania: "on" | "off"; ai_dzien: number; na_przebieg: number; link_dzien: number; wszystkie_dzien: number; retencja_dni: number };
-export const DOMYSLNE: Ustawienia = { odbior: "on", auto: "on", zadania: "off", ai_dzien: 300, na_przebieg: 5, link_dzien: 400, wszystkie_dzien: 1500, retencja_dni: 30 };
-const GRANICE: Record<string, [number, number]> = { ai_dzien: [0, 2000], na_przebieg: [1, 10], link_dzien: [1, 2000], wszystkie_dzien: [1, 5000], retencja_dni: [7, 365] };
+export type Ustawienia = { odbior: "on" | "off"; auto: "on" | "off"; zadania: "on" | "off"; ai_dzien: number; na_przebieg: number; link_dzien: number; wszystkie_dzien: number; retencja_dni: number; budzet_usd_dzien: number; kurs_usd_pln: number; klienci_auto: "on" | "off"; klienci_dzien: number };
+// budzet_usd_dzien: the day's money cap for readings by the scheduler (0 = none, only the count cap ai_dzien);
+// kurs_usd_pln: the rate the report uses to show the cost in PLN (NBP table A of 2026-11-27, edited by the administrator);
+// klienci_auto: an employer read from a scan that is not a client is added to the clients base (owner's decision: on),
+// at most klienci_dzien a day
+export const DOMYSLNE: Ustawienia = { odbior: "on", auto: "on", zadania: "off", ai_dzien: 300, na_przebieg: 5, link_dzien: 400, wszystkie_dzien: 1500, retencja_dni: 30, budzet_usd_dzien: 0, kurs_usd_pln: 4.0754, klienci_auto: "on", klienci_dzien: 20 };
+const GRANICE: Record<string, [number, number]> = { ai_dzien: [0, 2000], na_przebieg: [1, 10], link_dzien: [1, 2000], wszystkie_dzien: [1, 5000], retencja_dni: [7, 365], klienci_dzien: [0, 200] };
+const GRANICE_UL: Record<string, [number, number, number]> = { budzet_usd_dzien: [0, 1000, 2], kurs_usd_pln: [1, 20, 4] }; // min, max, decimals
 /** Settings as stored -> settings that can be trusted (unknown keys dropped, numbers clamped, switches on/off only). */
 export function ustawienia(v: Any): Ustawienia {
   const o: Any = { ...DOMYSLNE }, s = v && typeof v === "object" ? v : {};
-  for (const k of ["odbior", "auto", "zadania"]) if (s[k] === "on" || s[k] === "off") o[k] = s[k];
+  for (const k of ["odbior", "auto", "zadania", "klienci_auto"]) if (s[k] === "on" || s[k] === "off") o[k] = s[k];
   for (const [k, [min, max]] of Object.entries(GRANICE)) { const n = Number(s[k]); if (Number.isFinite(n)) o[k] = Math.max(min, Math.min(max, Math.round(n))); }
+  for (const [k, [min, max, m]] of Object.entries(GRANICE_UL)) { const n = Number(typeof s[k] === "string" ? s[k].replace(",", ".") : s[k]); if (s[k] !== "" && s[k] != null && Number.isFinite(n)) o[k] = Math.max(min, Math.min(max, Math.round(n * 10 ** m) / 10 ** m)); }
   return o;
+}
+
+/** HR filed a scan: as proposed, corrected (which fields), or without a proposed person. */
+export function zgodnaZPropozycja(p: Any, wybor: { worker_id: string; czesc: string; rodzaj: string | null; data_dok: string | null }): { zgodnie: boolean; bez_propozycji: boolean; zmienione: string[] } {
+  if (!p?.worker_id) return { zgodnie: false, bez_propozycji: true, zmienione: [] };
+  const zmienione: string[] = [];
+  if (p.worker_id !== wybor.worker_id) zmienione.push("pracownik");
+  if ((p.czesc ?? null) !== wybor.czesc) zmienione.push("czesc");
+  if (norm(p.rodzaj ?? "") !== norm(wybor.rodzaj ?? "")) zmienione.push("rodzaj");
+  if ((p.data_dok ?? null) !== (wybor.data_dok ?? null)) zmienione.push("data");
+  return { zgodnie: !zmienione.length, bez_propozycji: false, zmienione };
 }
 
 // ---------------------------------------------------------------- firm and worker

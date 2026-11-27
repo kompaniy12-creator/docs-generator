@@ -14,14 +14,25 @@
 // Portal (JWT, Kadry; key kadry.akta.skany, reading the completeness: kadry.akta):
 //   podglad {id} · przyjmij {id, worker_id, czesc, rodzaj, data_dok} · odrzuc {id, powod} · przywroc {id} · ponow {id}
 //   podziel {id, zakresy} · kompletnosc {nip?} · stan
+//   zdarzenie {typ: "karta_pracownika" | "data_do_rejestru", id?}  the page notes what HR did in the Rejestr from a scan
+//   klienci_nowi   clients added automatically from scans, and which of them still wait for their caretakers
 // Administrator only: linki · link_nowy {nazwa, dni, zastap?} · link_uniewaznij {id} · ustawienia {zapisz?} · zadania_podglad
+//   raport {od?, do?, link?, nip?}   Raport skanowania: who scanned what, what it cost, what HR did, per firm — numbers
+//        only, no worker data (raport.ts)
+//   klient_ustalony {nip}           an automatically added client is settled (caretakers set, or the office does not serve it)
+//   klient_sprawdz {nip}            dry run of the automatic adding: what the register says, nothing is saved
 //
 // Nothing is filed on a guess and nothing is deleted on its own, except the quarantine copy of a rejected, duplicate
 // or split file after the retention period (the row and its trail stay).
 
 import { kluczAkcji, mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
-import { digits, isDate, MAX_BYTES, MAX_OBRAZ, odczytaj } from "../akta/odczyt.ts";
+import { firmaConfigured, getFirma, searchFirmy } from "../_shared/firma.ts";
+import { BladJdg, doZapisu, pobierzJdg } from "../_shared/jdg.ts";
+import { digits, isDate, MAX_BYTES, MAX_OBRAZ, odczytaj, wierszKosztu } from "../akta/odczyt.ts";
+import { MF_DZIENNIE_POJEDYNCZE, MF_KLUCZ, wyciagJdg, wyciagKrs } from "../klienci-baza/logic.ts";
+import * as K from "./klient_auto.ts";
 import * as L from "./logic.ts";
+import * as R from "./raport.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -31,7 +42,9 @@ const CRON_KEY = Deno.env.get("CRON_KEY") ?? "";
 const KWARANTANNA = "akta-skany", AKTA = "akta-osobowe";
 const BAZA = "kadry.akta.skany";
 const AKCJE: Record<string, string> = { kompletnosc: "kadry.akta" };
-const ADMIN = new Set(["linki", "link_nowy", "link_uniewaznij", "ustawienia", "zadania_podglad"]);
+const ZDARZENIA = new Set(["karta_pracownika", "data_do_rejestru"]);
+const ADMIN = new Set(["linki", "link_nowy", "link_uniewaznij", "ustawienia", "zadania_podglad", "raport", "klient_ustalony", "klient_sprawdz"]);
+const MAX_REJESTR_DZIEN = 300; // the same daily cap of paid register requests as Baza klientów (key "rejestr")
 const KOLEJKA = ["do_przypisania", "do_podzialu", "nieczytelne", "do_konwersji", "blad"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const enc = encodeURIComponent;
@@ -80,6 +93,65 @@ async function ust(): Promise<L.Ustawienia> {
   const r = await rows("portal_ustawienia?key=eq.akta_skany&select=value").catch(() => []);
   return L.ustawienia(r[0]?.value);
 }
+async function zapiszKoszt(w: unknown) {
+  const r = await db("akta_skany_koszty", { method: "POST", body: JSON.stringify(w) }).catch(() => null);
+  if (r && !r.ok) console.error("koszt", r.status);
+  await r?.body?.cancel();
+}
+/** What the readings cost since Warsaw midnight (USD). */
+async function usdDzis(): Promise<number> {
+  const od = new Date(R.polnocW(R.dzienW(Date.now()))).toISOString();
+  return (await wszystkie(`akta_skany_koszty?at=gte.${enc(od)}&select=usd&order=id`).catch(() => [])).reduce((a: number, k: Any) => a + (Number(k.usd) || 0), 0);
+}
+// the register for one NIP: KRS first (rejestr.io, our cache before a paid request), then the sole traders' chain
+async function zRejestru(nip: string): Promise<K.ZRejestru> {
+  if (firmaConfigured()) {
+    if (!(await limit("rejestr", MAX_REJESTR_DZIEN))) return { stan: "blad", blad: "dzienny limit zapytań do rejestrów" };
+    const f = await getFirma(nip, false);
+    if (f.found !== false) return { stan: "ok", rejestr: "krs", wyciag: wyciagKrs(f), dane: f };
+  }
+  if (!(await limit("rejestr", MAX_REJESTR_DZIEN))) return { stan: "blad", blad: "dzienny limit zapytań do rejestrów" };
+  try {
+    const j = await pobierzJdg(nip, { mfWolno: () => limit(MF_KLUCZ, MF_DZIENNIE_POJEDYNCZE) });
+    if (!j.znaleziono) return { stan: "brak", powod: j.powod ?? "brak w rejestrach" };
+    return { stan: "ok", rejestr: j.zrodlo, wyciag: wyciagJdg(j), dane: { ...doZapisu(j), proby: j.proby } };
+  } catch (e) {
+    if (e instanceof BladJdg) return { stan: "blad", blad: e.message };
+    throw e;
+  }
+}
+const ZALEZNOSCI: K.Zaleznosci = { db, limit: (k, m) => limit(k, m), rejestr: zRejestru };
+// firms we already know by name (Rejestr of workers, register caches) — for a scan that shows a name but no NIP
+async function firmyZnane(): Promise<{ nip: string; nazwa: string }[]> {
+  const [z, f, g] = await Promise.all([
+    wszystkie("zatrudnienie_zgloszenia?select=payload->>z_nip,payload->>z_nazwa&order=id").catch(() => []),
+    wszystkie("portal_firmy_cache?select=nip,data->>nazwa&order=nip").catch(() => []),
+    wszystkie("portal_gus_cache?znaleziono=is.true&select=nip,dane->>nazwa&order=nip").catch(() => []),
+  ]);
+  return [...z.map((x: Any) => ({ nip: x.z_nip, nazwa: x.z_nazwa })), ...f, ...g].filter((x: Any) => x.nip && x.nazwa);
+}
+/** The NIP of an employer that is not a client: from the document, else one firm by its KRS number or its name. */
+async function nipPracodawcy(a: Any, znane: () => Promise<{ nip: string; nazwa: string }[]>): Promise<{ nip: string; zrodlo: "dokument" | "nazwa" | "krs" } | null> {
+  const zDok = K.nipZDokumentu(a);
+  if (zDok) return { nip: zDok, zrodlo: "dokument" };
+  if (digits(a?.pracodawca?.nip).length || a?.pewnosc === "niska" || a?.czytelny === "nie") return null; // a NIP was read but is wrong: no guessing
+  const krs = digits(a?.pracodawca?.krs);
+  if (krs.length >= 1 && krs.length <= 10 && firmaConfigured() && (await limit("rejestr", MAX_REJESTR_DZIEN))) {
+    const f = await getFirma("", false, krs.padStart(10, "0")).catch(() => null);
+    const n = digits(f?.nip);
+    if (f?.found !== false && L.nipOk(n) && n !== K.BIURO_NIP) return { nip: n, zrodlo: "krs" };
+  }
+  const nazwa = a?.pracodawca?.nazwa;
+  const zNazwy = K.nipZNazwy(nazwa, await znane());
+  if (zNazwy) return { nip: zNazwy, zrodlo: "nazwa" };
+  // the register searched by name: only one firm with exactly this name, not struck off
+  if (L.rdzenNazwy(nazwa).length >= 4 && firmaConfigured() && (await limit("rejestr", MAX_REJESTR_DZIEN))) {
+    const hity = (await searchFirmy(String(nazwa)).catch(() => [])).filter((h: Any) => !h.wykreslona);
+    const n = K.nipZNazwy(nazwa, hity);
+    if (n) return { nip: n, zrodlo: "nazwa" };
+  }
+  return null;
+}
 function isCron(req: Request) {
   const k = req.headers.get("x-cron-key") ?? "";
   if (!CRON_KEY || k.length !== CRON_KEY.length) return false;
@@ -115,7 +187,7 @@ async function usunPlik(bucket: string, path: string) {
 }
 
 /** Files a quarantined scan: the file goes to akta-osobowe, a row to akta_dokumenty (same id), the scan is closed. */
-async function zloz(s: Any, pola: Any, kto: string, decyzja: "auto" | "osoba"): Promise<{ ok: true } | { ok: false; error: string }> {
+async function zloz(s: Any, pola: Any, kto: string, decyzja: "auto" | "osoba", dopisz: Any = {}): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!L.CZYTELNE.has(s.mime)) return { ok: false, error: "Tego formatu (HEIC / TIFF) nie można złożyć w aktach — otwórz plik, zapisz jako PDF albo JPG i dodaj na stronie Akta osobowe, a ten skan odrzuć." };
   const kopia = await st("object/copy", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bucketId: KWARANTANNA, sourceKey: s.path, destinationBucket: AKTA, destinationKey: s.path }) });
   if (!kopia.ok) { console.error("kopia", kopia.status, (await kopia.text()).slice(0, 200)); return { ok: false, error: "Nie udało się przenieść pliku do akt — spróbuj ponownie." }; }
@@ -135,14 +207,14 @@ async function zloz(s: Any, pola: Any, kto: string, decyzja: "auto" | "osoba"): 
   await (await patch(`akta_skany?id=eq.${s.id}`, { status: "przyjety", akta_id: s.id, decyzja, decyzja_przez: kto, decyzja_at: teraz })).body?.cancel();
   // the document now lives in akta-osobowe; the quarantine copy is not kept twice
   await usunPlik(KWARANTANNA, s.path);
-  await wpis("przyjeto", kto, s.id, { decyzja, worker_id: pola.worker_id, nip: pola.nip ?? null, czesc: pola.czesc, rodzaj: pola.rodzaj ?? null });
+  await wpis("przyjeto", kto, s.id, { decyzja, worker_id: pola.worker_id, nip: pola.nip ?? null, czesc: pola.czesc, rodzaj: pola.rodzaj ?? null, ...dopisz });
   return { ok: true };
 }
 
 // ---------------------------------------------------------------- the scheduler: read and file
 async function przetworz() {
   const u = await ust();
-  const info = { wzietych: 0, przyjete: 0, kolejka: 0, bledy: 0, limit: false, wylaczone: u.odbior !== "on" };
+  const info = { wzietych: 0, przyjete: 0, kolejka: 0, bledy: 0, limit: false, wylaczone: u.odbior !== "on", klienci: 0 };
   if (u.odbior !== "on") return info;
   const start = Date.now();
   // a reading that died half-way is taken again (three tries, then it is HR's)
@@ -153,7 +225,7 @@ async function przetworz() {
   const kolejka = await rows(`akta_skany?status=eq.nowy&order=created_at.asc&limit=${u.na_przebieg}&select=*`);
   if (!kolejka.length) return info;
   if (!ANTHROPIC_KEY) throw new Error("Brak konfiguracji odczytu dokumentów.");
-  let workers: Any[] | null = null, kl: L.Klient[] | null = null;
+  let workers: Any[] | null = null, kl: L.Klient[] | null = null, wydane: number | null = null, znane: Promise<{ nip: string; nazwa: string }[]> | null = null;
   for (const s of kolejka) {
     if (Date.now() - start > 75000) break; // the rest waits for the next run
     const lock = await patch(`akta_skany?id=eq.${s.id}&status=eq.nowy`, { status: "analiza", analiza_at: new Date().toISOString(), proby: (s.proby ?? 0) + 1 }, true);
@@ -170,6 +242,9 @@ async function przetworz() {
       const bytes = new Uint8Array(await f.arrayBuffer());
       const sha = await L.sha256Hex(bytes);
       const pola: Any = { sha256_plik: sha, rozmiar: bytes.length };
+      // pages, for the report: an image is one page; a PDF counted from its page objects (else later from the reading)
+      const stron = s.mime === "application/pdf" ? L.stronyPdf(bytes) : 1;
+      if (stron) Object.assign(pola, { stron, stron_zrodlo: "plik" });
       // the same file sent twice (also under another name) is not read twice
       const blizniak = (await rows(`akta_skany?or=(sha256_plik.eq.${sha},sha256.eq.${sha})&id=neq.${s.id}&status=not.in.(wysylanie,odrzucony,duplikat)&select=id&limit=1`))[0];
       if (blizniak && blizniak.id !== s.rodzic) {
@@ -181,13 +256,19 @@ async function przetworz() {
       if (!L.zgodnyRodzaj(rodzaj, s.mime)) { await odloz("do_przypisania", ["Zawartość pliku nie odpowiada jego rodzajowi (" + s.mime + ") — otwórz go i sprawdź."], { pola }); continue; }
       if (!L.CZYTELNE.has(s.mime)) { await odloz("do_konwersji", ["Zdjęcia w formacie HEIC / TIFF nie da się odczytać automatycznie — zapisz je jako JPG albo PDF."], { pola }); continue; }
       if (bytes.length > MAX_BYTES || (s.mime !== "application/pdf" && bytes.length > MAX_OBRAZ)) { await odloz("do_przypisania", ["Plik jest za duży do automatycznego odczytu — przypisz ręcznie."], { pola }); continue; }
-      if (!(await limit("skany-ai", u.ai_dzien))) {
+      // the day's money cap (when set) is checked before the count cap, so a refused reading is not counted
+      if (u.budzet_usd_dzien > 0) wydane ??= await usdDzis();
+      if ((u.budzet_usd_dzien > 0 && wydane! >= u.budzet_usd_dzien) || !(await limit("skany-ai", u.ai_dzien))) {
         // the day's budget of paid readings is used up: the scan goes back and waits for tomorrow
         await (await patch(`akta_skany?id=eq.${s.id}`, { ...pola, status: "nowy", proby: s.proby ?? 0 })).body?.cancel();
         info.limit = true; info.wzietych--;
         break;
       }
       const o = await odczytaj(bytes, s.mime, ANTHROPIC_KEY);
+      // every paid reading goes to the ledger; "Odczytaj ponownie" is put on the person who asked for it
+      const koszt = wierszKosztu(o.zuzycie, { zrodlo: "skany", kto: s.ponow_przez ? String(s.ponow_przez) : "auto", powod: s.ponow_przez ? "ponowny" : s.rodzic ? "czesc" : "pierwszy", ok: o.ok, skan_id: s.id, link_id: s.link_id });
+      await zapiszKoszt(koszt);
+      if (wydane != null) wydane += Number(koszt.usd) || 0;
       if (!o.ok) {
         // a refusal of the model is tried again on a later run; after three tries it is HR's
         await (await patch(`akta_skany?id=eq.${s.id}`, (s.proby ?? 0) + 1 >= 3 ? { ...pola, status: "blad", propozycja: { powody: ["Odczyt nie powiódł się (" + o.http + ") — przypisz ręcznie albo odczytaj ponownie."] } } : { ...pola, status: "nowy" })).body?.cancel();
@@ -196,7 +277,28 @@ async function przetworz() {
       }
       workers ??= await wszystkie(WORKERS); kl ??= await klienci();
       const a = o.a;
+      pola.ponow_przez = null;
+      if (!pola.stron && Number(a.strony) > 0) Object.assign(pola, { stron: Math.min(100000, Math.round(Number(a.strony))), stron_zrodlo: "odczyt" });
+      // an employer that is not a client yet: added to the clients base from the register (klient_auto.ts)
+      const dodatkowe: string[] = [];
+      if (u.klienci_auto === "on") {
+        const zf = L.znajdzFirme(a.pracodawca, null, kl);
+        const kand = !zf.firma && zf.nieznana ? await nipPracodawcy(a, () => (znane ??= firmyZnane())) : null;
+        if (kand) {
+          const w = await K.zalozKlienta(kand.nip, { skan_id: s.id, link_id: s.link_id, zrodlo_nip: kand.zrodlo, maxDzien: u.klienci_dzien }, ZALEZNOSCI);
+          if (w.stan === "utworzony" || w.stan === "istnieje") {
+            if (!kl.some((k) => digits(k.nip) === w.nip)) kl.push({ nip: w.nip, nazwa: w.nazwa });
+            if (w.stan === "utworzony") { info.klienci++; await wpis("klient_utworzony", "system", s.id, { nip: w.nip, rejestr: w.rejestr, zrodlo_nip: kand.zrodlo }, s.link_id); }
+            // found by KRS number or by name: that firm is the employer the decision works with
+            if (kand.zrodlo !== "dokument") a.pracodawca = { ...(a.pracodawca ?? {}), nip: w.nip };
+          } else {
+            dodatkowe.push(w.powod);
+            if (w.stan !== "w_toku") await wpis("klient_nie_dodany", "system", s.id, { nip: w.nip, stan: w.stan }, s.link_id);
+          }
+        }
+      }
       const d = L.zdecyduj(a, workers, kl, s.firma_hint, u.auto === "on");
+      if (dodatkowe.length) d.powody = [...d.powody.filter((x) => !x.startsWith("Pracodawcy z dokumentu nie ma")), ...dodatkowe];
       const odczyt = { pracownik: a.pracownik, pracodawca: a.pracodawca, pewnosc: a.pewnosc, czytelny: a.czytelny, wiele_osob: a.wiele_osob === true, analiza: String(a.analiza ?? "").slice(0, 600) };
       Object.assign(pola, { odczyt, zuzycie: o.zuzycie });
       if (d.status === "przyjety") {
@@ -292,6 +394,8 @@ async function dzien(dry: boolean) {
       if (!r.ok) { console.error("zadanie", r.status, (await r.text()).slice(0, 200)); continue; }
       await r.body?.cancel();
     }
+    // completeness of the day, for the trend in the report (numbers only)
+    if (!dry) await (await db("akta_kompletnosc_hist?on_conflict=dzien,nip", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify({ dzien: dzis, nip: f.nip, ...R.kompletnoscFirmy(kartaFirmy(f, wym, dzis)) }) })).body?.cancel();
     // what is known now replaces what was known: a gap that came back after being closed is reported again
     if (!dry && u.zadania === "on") await (await db("akta_braki_stan?on_conflict=nip", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify({ nip: f.nip, braki: teraz, updated_at: new Date().toISOString() }) })).body?.cancel();
   }
@@ -305,6 +409,59 @@ async function zdrowie(): Promise<string[]> {
   if (czeka) problems.push(`Akta osobowe: ${czeka} skan(ów) czeka na przejrzenie dłużej niż 3 dni.`);
   if ((await ust()).odbior === "on") { const stoi = await licz(`status=in.(nowy,analiza)&created_at=lt.${enc(szesc)}`); if (stoi) problems.push(`Akta osobowe: ${stoi} skan(ów) nie zostało odczytanych od ponad 6 godzin (limit dzienny albo zatrzymany odczyt).`); }
   return problems;
+}
+
+// ---------------------------------------------------------------- Raport skanowania (administrator)
+// The rows are read here with the service key (only the columns the counting needs) and reduced in raport.ts;
+// the answer carries numbers, names of the scanning people (links), e-mails of the staff and firms — no worker data.
+const KOLUMNY_SKANU = "id,created_at,link_id,link_nazwa,firma_hint,rozmiar,mime,status,decyzja,decyzja_przez,decyzja_at,powod,rodzic,stron,akta_id,propozycja";
+async function poId(tabela: string, ids: string[], select: string): Promise<Any[]> {
+  const out: Any[] = [], u = [...new Set(ids.filter((x) => UUID.test(x)))];
+  for (let i = 0; i < u.length; i += 100) out.push(...await rows(`${tabela}?id=in.(${u.slice(i, i + 100).join(",")})&select=${select}`));
+  return out;
+}
+async function raport(body: Any) {
+  const okres = R.okres(body.od, body.do), od = enc(new Date(okres.start).toISOString());
+  const link = UUID.test(body.link ?? "") ? body.link : null, nip = digits(body.nip).length === 10 ? digits(body.nip) : null;
+  const [linki, skanyOkresu, log, koszty, akta, kosztyAkt, kolejka, klienci, historia, u, dzisN, dzisUsd, kompl] = await Promise.all([
+    rows("akta_skany_linki?select=id,nazwa,created_at,expires_at,revoked_at&order=created_at.desc&limit=500"),
+    wszystkie(`akta_skany?created_at=gte.${od}&status=neq.wysylanie&select=${KOLUMNY_SKANU}&order=created_at`),
+    wszystkie(`akta_skany_log?at=gte.${od}&select=at,skan_id,link_id,akcja,kto,info&order=id`),
+    wszystkie(`akta_skany_koszty?at=gte.${od}&select=at,zrodlo,skan_id,dokument_id,link_id,kto,powod,model,wejscie,wyjscie,usd,ok,odtworzone&order=id`),
+    wszystkie(`akta_dokumenty?or=(created_at.gte.${od},sprawdzono_at.gte.${od})&select=id,created_at,uploaded_by,sprawdzil,sprawdzono_at,nip,ai->>pewnosc&order=id`),
+    wszystkie("akta_skany_koszty?dokument_id=not.is.null&select=dokument_id&order=id"),
+    rows(`akta_skany?status=in.(nowy,analiza,${KOLEJKA.join(",")})&select=id,created_at,status,link_id,propozycja&limit=5000`),
+    wszystkie<Any>("klienci_baza?select=nip,nazwa,kadrowy&nip=not.is.null&order=id"),
+    wszystkie(`akta_kompletnosc_hist?dzien=gte.${okres.od}&select=dzien,nip,wymaganych,jest&order=dzien`),
+    ust(),
+    rows(`klienci_limity?dzien=eq.${new Date().toISOString().slice(0, 10)}&klucz=eq.skany-ai&select=n`).catch(() => []),
+    usdDzis(),
+    daneKompletnosci(),
+  ]);
+  // scans the period's trail or costs speak of, sent before the period (for the waiting time and the firm)
+  const znane = new Set(skanyOkresu.map((x) => x.id));
+  const brak = [...log.map((w) => w.skan_id), ...koszty.map((k) => k.skan_id)].filter((x) => x && !znane.has(x));
+  const skany = [...skanyOkresu, ...(brak.length ? await poId("akta_skany", brak, KOLUMNY_SKANU) : [])];
+  // the firm of a filed scan is the one in the files; else the proposal's
+  const dokNip: Record<string, string | null> = {};
+  for (const d of await poId("akta_dokumenty", [...skany.map((x) => x.akta_id), ...koszty.map((k) => k.dokument_id)], "id,nip")) dokNip[d.id] = d.nip ?? null;
+  const zKosztem = new Set(kosztyAkt.map((k) => k.dokument_id));
+  const dzis = today();
+  const kompletnosc = [...kompl.firmy.values()].filter((f) => f.dokumentow).map((f) => ({ nip: f.nip, firma: f.nazwa, ...R.kompletnoscFirmy(kartaFirmy(f, kompl.wym, dzis)) }));
+  const wynik = R.raport({
+    okres, filtr: { link, nip }, teraz: Date.now(), linki,
+    skany: skany.map((x) => ({ ...x, nip: (x.akta_id && dokNip[x.akta_id]) || digits(x.propozycja?.nip) || null, firma: x.propozycja?.firma ?? null, propozycja: undefined })),
+    log, koszty: koszty.map((k) => ({ ...k, usd: k.usd == null ? null : Number(k.usd) })), dokNip,
+    akta: akta.filter((a) => !String(a.uploaded_by ?? "").startsWith("skan:")).map((a) => ({ created_at: a.created_at, uploaded_by: a.uploaded_by ?? "", sprawdzil: a.sprawdzil, sprawdzono_at: a.sprawdzono_at, nip: a.nip, odczytany: a.pewnosc != null, ma_koszt: zKosztem.has(a.id) })),
+    kolejka: kolejka.map((q) => ({ id: q.id, created_at: q.created_at, status: q.status, link_id: q.link_id, nip: digits(q.propozycja?.nip) || null })),
+    klienci, kompletnosc, historia: historia.map((h) => ({ ...h, dzien: String(h.dzien).slice(0, 10) })),
+    ust: { ai_dzien: u.ai_dzien, budzet_usd_dzien: u.budzet_usd_dzien, kurs_usd_pln: u.kurs_usd_pln }, dzis: { odczytow: Number(dzisN[0]?.n) || 0, usd: dzisUsd },
+  });
+  // what the filters can offer: every link, and the firms that appear in the scans or have files here
+  const firmy = new Map<string, string>();
+  for (const f of wynik.firmy) if (f.nip) firmy.set(f.nip, f.firma);
+  for (const k of kompletnosc) firmy.set(k.nip, k.firma);
+  return { ...wynik, wybor: { linki: linki.map((l) => ({ id: l.id, nazwa: l.nazwa })), firmy: [...firmy].map(([nip, nazwa]) => ({ nip, nazwa })).sort((a, b) => a.nazwa.localeCompare(b.nazwa, "pl")) } };
 }
 
 // ---------------------------------------------------------------- the upload link
@@ -324,11 +481,18 @@ async function zLinku(req: Request, body: Any, origin: string | null): Promise<R
 
   if (body.action === "start") {
     const v = L.sprawdzPlik(body);
-    if (!v.ok) return json({ error: v.error, kod: v.kod }, 400, origin);
+    if (!v.ok) {
+      // for the report: what the link was refused (kind and size only — the file name may be a worker's name)
+      await wpis("odmowa", "link", null, { kod: v.kod, mime: String(body.mime ?? "").slice(0, 60), rozmiar: Number(body.rozmiar) || null }, link.id);
+      return json({ error: v.error, kod: v.kod }, 400, origin);
+    }
     const p = v.plik;
     const juz = await rows(`akta_skany?or=(sha256.eq.${p.sha256},sha256_plik.eq.${p.sha256})&status=not.in.(wysylanie,odrzucony)&select=id&limit=1`);
     if (juz.length) { await wpis("duplikat_przy_wysylce", "link", null, { sha256: p.sha256 }, link.id); return json({ ok: true, duplikat: true }, 200, origin); }
-    if (!(await limit("skany-pliki:" + link.id, u.link_dzien)) || !(await limit("skany-pliki", u.wszystkie_dzien))) return json({ error: "Dzienny limit plików dla tego linku jest wyczerpany. Dokończ jutro.", kod: "limit" }, 429, origin);
+    if (!(await limit("skany-pliki:" + link.id, u.link_dzien)) || !(await limit("skany-pliki", u.wszystkie_dzien))) {
+      await wpis("odmowa", "link", null, { kod: "limit" }, link.id);
+      return json({ error: "Dzienny limit plików dla tego linku jest wyczerpany. Dokończ jutro.", kod: "limit" }, 429, origin);
+    }
     const id = crypto.randomUUID(), path = id + "/" + L.bezpiecznaNazwa(p.nazwa);
     const ins = await db("akta_skany", { method: "POST", body: JSON.stringify({
       id, path, link_id: link.id, link_nazwa: link.nazwa, partia: UUID.test(body.partia ?? "") ? body.partia : null,
@@ -435,9 +599,42 @@ Deno.serve(async (req) => {
         await wpis("ustawienia", me, null, nowe);
       }
       const dzisAi = (await rows(`klienci_limity?dzien=eq.${new Date().toISOString().slice(0, 10)}&klucz=eq.skany-ai&select=n`).catch(() => []))[0]?.n ?? 0;
-      return json({ ustawienia: await ust(), odczytow_dzis: dzisAi }, 200, origin);
+      return json({ ustawienia: await ust(), odczytow_dzis: dzisAi, usd_dzis: Math.round((await usdDzis()) * 1e4) / 1e4 }, 200, origin);
     }
     if (akcja === "zadania_podglad") return json({ ok: true, ...(await dzien(true)) }, 200, origin);
+    if (akcja === "raport") return json(await raport(body), 200, origin);
+    if (akcja === "klient_ustalony") {
+      const nip = digits(body.nip);
+      if (!L.nipOk(nip)) return json({ error: "Nieprawidłowy NIP." }, 400, origin);
+      const r = await patch(`klienci_ze_skanow?nip=eq.${nip}&stan=eq.utworzony&uzupelniono_at=is.null`, { uzupelniono_at: new Date().toISOString(), uzupelnil: me }, true);
+      const n = r.ok ? (await r.json()).length : 0;
+      if (n) await wpis("klient_ustalony", me, null, { nip });
+      return json({ ok: true, zmieniono: n }, 200, origin);
+    }
+    if (akcja === "klient_sprawdz") {
+      // the registers asked as for an automatic adding, nothing saved (the register cache may keep the answer)
+      const nip = digits(body.nip);
+      if (!L.nipOk(nip)) return json({ error: "Nieprawidłowy NIP." }, 400, origin);
+      return json({ ok: true, dry: true, ...(await K.zalozKlienta(nip, { zrodlo_nip: "dokument", maxDzien: 0, dry: true }, ZALEZNOSCI)) }, 200, origin);
+    }
+    if (akcja === "zdarzenie") {
+      if (!ZDARZENIA.has(body.typ)) return json({ error: "Nieznane zdarzenie." }, 400, origin);
+      if (body.id != null && !UUID.test(body.id)) return json({ error: "Nieprawidłowe żądanie." }, 400, origin);
+      await wpis(body.typ, me, body.typ === "karta_pracownika" ? body.id ?? null : null, null);
+      return json({ ok: true }, 200, origin);
+    }
+    if (akcja === "klienci_nowi") {
+      const z = await rows("klienci_ze_skanow?select=nip,created_at,updated_at,stan,rejestr,nazwa,powod,uzupelniono_at,uzupelnil,zrodlo_nip&order=created_at.desc&limit=500");
+      const nipy = z.filter((x) => x.stan === "utworzony").map((x) => x.nip);
+      const kb = nipy.length ? await rows(`klienci_baza?id=in.(${nipy.join(",")})&select=id,nazwa,opiekun,kadrowy,status`) : [];
+      const po = new Map(kb.map((k) => [k.id, k]));
+      const nowi = z.filter((x) => x.stan === "utworzony").map((x) => {
+        const k = po.get(x.nip) ?? {};
+        const opiekun = String(k.opiekun ?? "").trim(), kadrowy = String(k.kadrowy ?? "").trim();
+        return { nip: x.nip, nazwa: k.nazwa ?? x.nazwa, dodano: x.created_at, rejestr: x.rejestr, zrodlo_nip: x.zrodlo_nip, opiekun, kadrowy, status: k.status ?? null, ustalono: x.uzupelniono_at, ustalil: x.uzupelnil, do_ustalenia: !x.uzupelniono_at && !opiekun && !kadrowy };
+      });
+      return json({ nowi, nie_znalezione: z.filter((x) => x.stan === "nie_znaleziono").length, admin: ja.admin }, 200, origin);
+    }
 
     // ---- HR: the inbox
     if (akcja === "stan") {
@@ -485,8 +682,10 @@ Deno.serve(async (req) => {
       // one conditional update takes the scan, so two people cannot file it twice
       const lock = await patch(`akta_skany?id=eq.${s.id}&status=eq.${s.status}`, { status: "analiza", analiza_at: new Date().toISOString() }, true);
       if (!lock.ok || !(await lock.json()).length) return json({ error: "Ten skan został właśnie rozpatrzony przez kogoś innego.", kod: "zamkniety" }, 409, origin);
-      const p = s.propozycja ?? {}, rodzaj = String(body.rodzaj ?? "").trim().slice(0, 200) || p.rodzaj || null;
-      const z = await zloz(s, { worker_id: w.id, worker_name: w.worker_name, nip: digits(w.z_nip) || null, firma: w.z_nazwa ?? null, czesc: body.czesc, rodzaj, data_dok: isDate(body.data_dok) ? body.data_dok : null, strony: p.strony ?? null, spis: Array.isArray(p.spis) ? p.spis : [], uwagi: p.uwagi ?? null }, me, "osoba");
+      const p = s.propozycja ?? {}, rodzaj = String(body.rodzaj ?? "").trim().slice(0, 200) || p.rodzaj || null, data_dok = isDate(body.data_dok) ? body.data_dok : null;
+      // for the report: was the proposal taken as it was, corrected, or was there no proposal of a person at all
+      const zgoda = L.zgodnaZPropozycja(p, { worker_id: w.id, czesc: body.czesc, rodzaj, data_dok });
+      const z = await zloz(s, { worker_id: w.id, worker_name: w.worker_name, nip: digits(w.z_nip) || null, firma: w.z_nazwa ?? null, czesc: body.czesc, rodzaj, data_dok, strony: p.strony ?? null, spis: Array.isArray(p.spis) ? p.spis : [], uwagi: p.uwagi ?? null }, me, "osoba", zgoda);
       if (!z.ok) { await (await patch(`akta_skany?id=eq.${s.id}`, { status: s.status })).body?.cancel(); return json({ error: z.error }, 502, origin); }
       return json({ ok: true, akta_id: s.id }, 200, origin);
     }
@@ -508,7 +707,7 @@ Deno.serve(async (req) => {
     if (akcja === "ponow") {
       if (!otwarty) return json({ error: "Ten skan został już rozpatrzony.", kod: "zamkniety" }, 409, origin);
       if (!L.CZYTELNE.has(s.mime)) return json({ error: "Tego formatu nie da się odczytać automatycznie." }, 400, origin);
-      await (await patch(`akta_skany?id=eq.${s.id}&status=eq.${s.status}`, { status: "nowy", proby: 0 })).body?.cancel();
+      await (await patch(`akta_skany?id=eq.${s.id}&status=eq.${s.status}`, { status: "nowy", proby: 0, ponow_przez: me })).body?.cancel();
       await wpis("ponowny_odczyt", me, s.id, { poprzedni: s.status });
       return json({ ok: true }, 200, origin);
     }

@@ -15,7 +15,7 @@
 // MAX_ODCZYT_DZIEN readings a day per user (table klienci_limity) -> 429 kod "limit".
 
 import { mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
-import { digits, isDate, MAX_BYTES, odczytaj, ranking } from "./odczyt.ts";
+import { digits, isDate, MAX_BYTES, odczytaj, ranking, wierszKosztu } from "./odczyt.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -112,6 +112,10 @@ Deno.serve(async (req) => {
     if (bytes.length > MAX_BYTES) return await fail(TOO_BIG);
     const mime = row.mime || (row.nazwa.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/jpeg");
     const o = await odczytaj(bytes, mime, ANTHROPIC_KEY);
+    // every paid reading is counted for the scans report (who asked, tokens, cost); a failed count never stops the reading
+    const k = await db("akta_skany_koszty", { method: "POST", body: JSON.stringify(wierszKosztu(o.zuzycie, { zrodlo: "akta", kto: me, powod: chroniony ? "ponowny" : "akta", ok: o.ok, dokument_id: id })) }).catch(() => null);
+    if (k && !k.ok) console.error("koszt", k.status);
+    await k?.body?.cancel();
     if (!o.ok) return await fail(o.powod === "model" ? "Odczyt nie powiódł się (" + o.http + ") — spróbuj ponownie albo przypisz ręcznie." : "Odczyt zwrócił nieczytelną odpowiedź — spróbuj ponownie albo przypisz ręcznie.");
     const a: Any = o.a;
 

@@ -1,7 +1,9 @@
 /* Akta osobowe — scans sent through an upload link (function `skany`), and the completeness of the files.
    Loaded before akta.js, which owns the page: it asks this module for two extra tabs
    ("Skany do przejrzenia", "Kompletność") and lets it draw them. The box above the tabs shows the state of the
-   intake and, for an administrator, the upload links and the settings.
+   intake and, for an administrator, the upload links and the settings; an administrator also gets the tab
+   "Raport skanowania" (drawn by akta-raport.js). Employers added to Baza klientów automatically from scans are
+   listed above the inbox until somebody sets who looks after them.
    Lists are read straight from akta_skany (row level security); every decision goes through the function. */
 (function () {
   'use strict';
@@ -18,7 +20,7 @@
   var KOLEJKA = ['do_przypisania', 'do_podzialu', 'nieczytelne', 'do_konwersji', 'blad'];
   var STAN = { jest: ['jest', 'p-ok'], brak: ['brak', 'p-red'], niewazny: ['nieważny', 'p-red'], konczy_sie: ['kończy się', 'p-amber'] };
 
-  var skany = [], widok = 'kolejka', admin = false, dostep = false, firmy = null, karta = null, kartaBlad = '', edytowany = null, wybrany = null;
+  var skany = [], nowiKlienci = [], widok = 'kolejka', admin = false, dostep = false, firmy = null, karta = null, kartaBlad = '', edytowany = null, wybrany = null;
 
   async function call(body) {
     var res, out;
@@ -32,6 +34,7 @@
     var r = await window.sb.from('akta_skany').select('id,created_at,link_nazwa,firma_hint,notatka,nazwa,rozmiar,mime,status,propozycja,odczyt,decyzja,decyzja_przez,decyzja_at,powod,plik_usuniety_at,rodzic').neq('status', 'wysylanie').order('created_at', { ascending: false }).limit(1000);
     if (r.error) { dostep = false; return; }
     dostep = true; skany = r.data || [];
+    try { nowiKlienci = (await call({ action: 'klienci_nowi' })).nowi || []; } catch (e) { nowiKlienci = []; }
   }
 
   // ---------------- the tabs akta.js asks for ----------------
@@ -39,9 +42,10 @@
     var out = [];
     if (dostep) out.push(['skany', 'Skany do przejrzenia', skany.filter(function (s) { return KOLEJKA.indexOf(s.status) !== -1; }).length]);
     out.push(['kompl', 'Kompletność', firmy ? firmy.filter(function (f) { return f.dokumentow; }).length : '']);
+    if (admin && window.AktaRaport) out.push(['raport', 'Raport skanowania', '']);
     return out;
   }
-  function moja(t) { return t === 'skany' || t === 'kompl'; }
+  function moja(t) { return t === 'skany' || t === 'kompl' || t === 'raport'; }
 
   // ---------------- inbox ----------------
   function wiersz(s) {
@@ -72,7 +76,13 @@
     var grupy = { kolejka: KOLEJKA, wtoku: ['nowy', 'analiza'], przyjete: ['przyjety'], zamkniete: ['odrzucony', 'duplikat', 'podzielony'] };
     var n = function (g) { return skany.filter(function (s) { return grupy[g].indexOf(s.status) !== -1; }).length; };
     var l = skany.filter(function (s) { return grupy[widok].indexOf(s.status) !== -1; });
-    el.innerHTML = '<div class="tabs" style="margin-bottom:10px">' + [['kolejka', 'Do przejrzenia'], ['wtoku', 'Czekają na odczyt'], ['przyjete', 'Przyjęte do akt'], ['zamkniete', 'Odrzucone i duplikaty']].map(function (t) {
+    var dou = nowiKlienci.filter(function (k) { return k.do_ustalenia; });
+    var nowi = dou.length ? '<div class="box"><h2>Nowi klienci ze skanów — do uzupełnienia</h2><p class="hint">Pracodawcy z dokumentów, których nie było w Bazie klientów — dodani automatycznie z rejestru. Wpisz w Bazie klientów opiekuna, kadrową i status obsługi; do tego czasu zakres obsługi jest „do ustalenia”.</p>' +
+      dou.map(function (k) {
+        return '<div class="q"><span><b>' + esc(k.nazwa) + '</b> · NIP ' + esc(k.nip) + ' · dodano ' + pl(k.dodano) + (k.rejestr ? ' · dane: ' + esc(k.rejestr.toUpperCase()) : '') + '</span><span class="acts"><a class="mini" href="klienci.html">Baza klientów</a>' +
+          (admin ? '<button type="button" class="mini" data-kust="' + esc(k.nip) + '">Oznacz jako ustalone</button>' : '') + '</span></div>';
+      }).join('') + '</div>' : '';
+    el.innerHTML = nowi + '<div class="tabs" style="margin-bottom:10px">' + [['kolejka', 'Do przejrzenia'], ['wtoku', 'Czekają na odczyt'], ['przyjete', 'Przyjęte do akt'], ['zamkniete', 'Odrzucone i duplikaty']].map(function (t) {
       return '<button type="button" data-sw="' + t[0] + '" class="' + (widok === t[0] ? 'on' : '') + '">' + t[1] + '<b>' + n(t[0]) + '</b></button>'; }).join('') + '<button type="button" data-sw="odswiez">Odśwież</button></div>' +
       (l.length ? '<div class="box">' + l.slice(0, 200).map(wiersz).join('') + '</div>' : '<div class="empty">' + (widok === 'kolejka' ? 'Nic nie czeka na przejrzenie.' : 'Brak pozycji.') + '</div>');
   }
@@ -191,6 +201,7 @@
     var ins = await window.sb.from('zatrudnienie_zgloszenia').insert({ status: 'zatrudniony', worker_name: nazwa, payload: payload, doc_paths: [] }).select('id').single();
     if (ins.error) return alert('Nie udało się dodać pracownika: ' + ins.error.message);
     window.AktaStrona.dodajPracownika({ id: ins.data.id, worker_name: nazwa, status: 'zatrudniony', nip: n.nip, firma: n.firma });
+    call({ action: 'zdarzenie', typ: 'karta_pracownika', id: s.id }).catch(function () { /* the count in the report only */ });
     s.propozycja.worker_id = ins.data.id; s.propozycja.kandydaci = [{ id: ins.data.id }].concat(s.propozycja.kandydaci || []);
     otworz(s);
   }
@@ -198,6 +209,12 @@
   document.addEventListener('click', async function (e) {
     var sw = e.target.closest('[data-sw]');
     if (sw) { var v = sw.getAttribute('data-sw'); if (v === 'odswiez') { await wczytaj(); stan(); } else widok = v; return rysuj(); }
+    var ku = e.target.closest('[data-kust]');
+    if (ku) {
+      if (!confirm('Oznaczyć klienta jako ustalonego? Jeśli nie wpisano opiekuna ani kadrowej, Baza klientów pokaże, że biuro go nie obsługuje.')) return;
+      try { await call({ action: 'klient_ustalony', nip: ku.getAttribute('data-kust') }); await wczytaj(); } catch (er) { alert(er.message); }
+      return rysuj();
+    }
     var kf = e.target.closest('.kf[data-nip]');
     if (kf) { try { karta = await call({ action: 'kompletnosc', nip: kf.getAttribute('data-nip') }); } catch (er) { alert(er.message); } return rysuj(); }
     var k = e.target.closest('[data-k]');
@@ -211,6 +228,7 @@
       var np = Object.assign({}, w.data.payload); np[pole] = data;
       var u = await window.sb.from('zatrudnienie_zgloszenia').update({ payload: np }).eq('id', rej.getAttribute('data-rej')).select('id');
       if (u.error || !(u.data || []).length) return alert('Nie udało się zapisać' + (u.error ? ': ' + u.error.message : ' — brak uprawnienia do zmiany danych pracowników.'));
+      call({ action: 'zdarzenie', typ: 'data_do_rejestru' }).catch(function () { /* the count in the report only */ });
       try { karta = await call({ action: 'kompletnosc', nip: karta.nip }); } catch (er) { /* the old card stays */ }
       return rysuj();
     }
@@ -247,7 +265,9 @@
     if (!dostep) return;
     try {
       var s = await call({ action: 'stan' }), l = s.licznik || {}, n = function (k) { return l[k] || 0; };
+      var byl = admin;
       admin = s.admin === true;
+      if (admin && !byl) rysuj(); // the report's tab appears
       var czeka = KOLEJKA.reduce(function (x, k) { return x + n(k); }, 0);
       $('skSum').innerHTML = [['p-amber', 'do przejrzenia: ' + czeka], ['p-navy', 'czekają na odczyt: ' + (n('nowy') + n('analiza'))], ['p-ok', 'przyjęte do akt: ' + n('przyjety')], ['p-grey', 'odrzucone / duplikaty: ' + (n('odrzucony') + n('duplikat'))], ['p-grey', 'wgrane w 7 dni: ' + (s.w_tygodniu || 0)]]
         .map(function (x) { return '<span class="pill ' + x[0] + '">' + x[1] + '</span>'; }).join('');
@@ -274,22 +294,23 @@
       $('skNazwa').value = ''; linki();
     } catch (e) { $('skLinkMsg').textContent = e.message; }
   }
-  var POLA = [['odbior', 'Przyjmowanie i odczyt skanów', 's'], ['auto', 'Automatyczne przypisywanie pewnych', 's'], ['zadania', 'Codzienne zadania o brakach', 's'], ['ai_dzien', 'Odczytów AI dziennie (limit kosztu)', 'n'], ['na_przebieg', 'Odczytów na jeden przebieg (co 5 min)', 'n'], ['link_dzien', 'Plików dziennie na link', 'n'], ['retencja_dni', 'Dni przechowywania odrzuconych', 'n']];
+  var POLA = [['odbior', 'Przyjmowanie i odczyt skanów', 's'], ['auto', 'Automatyczne przypisywanie pewnych', 's'], ['zadania', 'Codzienne zadania o brakach', 's'], ['ai_dzien', 'Odczytów AI dziennie (limit kosztu)', 'n'], ['na_przebieg', 'Odczytów na jeden przebieg (co 5 min)', 'n'], ['link_dzien', 'Plików dziennie na link', 'n'], ['retencja_dni', 'Dni przechowywania odrzuconych', 'n'],
+    ['budzet_usd_dzien', 'Budżet odczytów AI dziennie, USD (0 = bez)', 'd'], ['kurs_usd_pln', 'Kurs USD → zł w raporcie', 'd'], ['klienci_auto', 'Nowi pracodawcy ze skanów → Baza klientów', 's'], ['klienci_dzien', 'Nowych klientów ze skanów dziennie', 'n']];
   async function ustaw(zapisz) {
     try {
       var r = await call({ action: 'ustawienia', zapisz: zapisz }), u = r.ustawienia;
       $('skUst').innerHTML = POLA.map(function (p) {
         return '<div><label for="sku_' + p[0] + '">' + p[1] + '</label>' + (p[2] === 's' ? '<select id="sku_' + p[0] + '"><option value="on"' + (u[p[0]] === 'on' ? ' selected' : '') + '>włączone</option><option value="off"' + (u[p[0]] === 'off' ? ' selected' : '') + '>wyłączone</option></select>'
-          : '<input type="text" inputmode="numeric" id="sku_' + p[0] + '" value="' + esc(u[p[0]]) + '" maxlength="5" />') + '</div>';
+          : '<input type="text" inputmode="' + (p[2] === 'd' ? 'decimal' : 'numeric') + '" id="sku_' + p[0] + '" value="' + esc(u[p[0]]) + '" maxlength="' + (p[2] === 'd' ? 8 : 5) + '" />') + '</div>';
       }).join('') + '<div class="acts"><button type="button" class="mini ok" id="skuZapisz">Zapisz ustawienia</button><button type="button" class="mini" id="skuPodglad">Podgląd zadań o brakach</button></div>';
-      $('skUstMsg').textContent = (zapisz ? 'Zapisano. ' : '') + 'Dziś wykonano odczytów AI: ' + r.odczytow_dzis + ' z ' + u.ai_dzien + '.';
+      $('skUstMsg').textContent = (zapisz ? 'Zapisano. ' : '') + 'Dziś wykonano odczytów AI: ' + r.odczytow_dzis + ' z ' + u.ai_dzien + (r.usd_dzis != null ? ', koszt $' + String(r.usd_dzis).replace('.', ',') + (u.budzet_usd_dzien ? ' z budżetu $' + String(u.budzet_usd_dzien).replace('.', ',') : '') : '') + '.';
     } catch (e) { $('skUstMsg').textContent = e.message; }
   }
   document.addEventListener('click', async function (e) {
     var t = e.target;
     if (t.id === 'skNowy') { t.disabled = true; await nowyLink($('skNazwa').value, $('skDni').value); t.disabled = false; return; }
     if (t.id === 'skKopiuj') { $('skUrl').select(); try { await navigator.clipboard.writeText($('skUrl').value); t.textContent = 'Skopiowano'; } catch (er) { document.execCommand('copy'); } return; }
-    if (t.id === 'skuZapisz') { var z = {}; POLA.forEach(function (p) { z[p[0]] = p[2] === 's' ? $('sku_' + p[0]).value : Number($('sku_' + p[0]).value); }); return ustaw(z); }
+    if (t.id === 'skuZapisz') { var z = {}; POLA.forEach(function (p) { var v = $('sku_' + p[0]).value; z[p[0]] = p[2] === 's' || p[2] === 'd' ? v.trim() : Number(v); }); return ustaw(z); }
     if (t.id === 'skuPodglad') {
       t.disabled = true;
       try {
@@ -310,7 +331,7 @@
 
   window.AktaSkany = {
     zakladki: zakladki, moja: moja,
-    rysuj: function (t, el) { if (t === 'skany') rysujSkany(el); else rysujKompl(el); },
+    rysuj: function (t, el) { if (t === 'skany') rysujSkany(el); else if (t === 'raport') { if (window.AktaRaport) window.AktaRaport.rysuj(el); } else rysujKompl(el); },
     start: async function () {
       if (!moze('kadry.akta.skany')) { rysuj(); return; }
       await wczytaj(); rysuj(); stan();

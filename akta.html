@@ -77,6 +77,15 @@
   .kw>b{font-size:14.5px}.kw>small{color:#7a8699;font-size:12.5px;margin-left:6px}
   .kp{display:flex;gap:8px;justify-content:space-between;align-items:center;padding:5px 0;font-size:13.5px;border-top:1px dashed #eef1f6;flex-wrap:wrap}
   .kp span.n{flex:1;min-width:200px}.kp small{color:#7a8699;font-size:12px;display:block}
+  .rap .tablewrap{overflow:auto;margin-top:6px}
+  .rap table{border-collapse:collapse;width:100%;font-size:13px}
+  .rap th,.rap td{padding:7px 8px;border-bottom:1px solid #eef1f6;text-align:left;vertical-align:top}
+  .rap th{color:#5a6577;font-weight:600;font-size:12px;white-space:nowrap}
+  .rap td{white-space:nowrap}
+  .rfil{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}
+  .rfil .mini{padding:10px 14px}
+  .rgodz{display:flex;align-items:flex-end;gap:1px;height:30px}
+  .rgodz span{display:block;width:4px;background:var(--brand-navy);border-radius:1px;opacity:.85}.rgodz span.z{opacity:.15}
   #druk{display:none}
   @media print{
     body.druk>*:not(#druk){display:none!important}
@@ -147,7 +156,8 @@
     <div class="row"><button type="button" id="edCancel">Anuluj</button><button type="button" class="go" id="edSave" data-upr="kadry.akta.edycja" data-upr-tryb="wylacz">Zapisz i zatwierdź</button></div>
   </div>
 </div>
-<script src="akta-skany.js?v=1"></script>
+<script src="akta-raport.js?v=1"></script>
+<script src="akta-skany.js?v=2"></script>
 <script src="akta.js?v=4"></script>
 <div id="druk"></div>
 </body>

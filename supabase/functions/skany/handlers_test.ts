@@ -14,6 +14,7 @@ Deno.env.set("CRON_KEY", "cron-testowy");
 const NIP = "5260001246";
 const T: Record<string, Any[]> = {
   akta_skany_linki: [], akta_skany: [], akta_skany_log: [], akta_dokumenty: [], akta_braki_stan: [], portal_zadania: [], portal_zadania_log: [], klienci_limity: [],
+  akta_skany_koszty: [], akta_kompletnosc_hist: [], klienci_ze_skanow: [], portal_firmy_cache: [], portal_gus_cache: [], klienci_rejestr: [], portal_klienci: [], klienci_zmiany: [],
   portal_ustawienia: [{ key: "akta_skany", value: { zadania: "off" } }],
   klienci_baza: [{ id: "k1", nip: NIP, nazwa: "TEST PORTALU Przykładowa Sp. z o.o.", kadrowy: "KT" }],
   zatrudnienie_zgloszenia: [
@@ -34,7 +35,9 @@ const USERS: Record<string, Any> = {
   bezskanow: { email: "b@example.test", app_metadata: { portal: true, portal_sections: ["kadry"], portal_wylaczone: ["kadry.akta.skany"] } },
   ksiegowa: { email: "ks@example.test", app_metadata: { portal: true, portal_sections: ["onboarding"] } },
 };
-let odczytow = 0;
+let odczytow = 0, mfPytan = 0;
+// the VAT register (MF) stand-in: the only register the tests have (no rejestr.io key, no CEIDG / DataPort key)
+const MF: Record<string, Any> = {};
 const naZewnatrz: string[] = [];
 const J = (b: unknown, s = 200, h: Record<string, string> = {}) => new Response(JSON.stringify(b), { status: s, headers: { "Content-Type": "application/json", ...h } });
 
@@ -42,14 +45,13 @@ const J = (b: unknown, s = 200, h: Record<string, string> = {}) => new Response(
 function warunek(r: Any, k: string, v: string): boolean {
   if (k === "or") return v.slice(1, -1).split(",").some((c) => { const i = c.indexOf("."); return warunek(r, c.slice(0, i), c.slice(i + 1)); });
   const neg = v.startsWith("not."), w = neg ? v.slice(4) : v, i = w.indexOf("."), op = w.slice(0, i), arg = w.slice(i + 1), x = r[k];
-  const ok = op === "eq" ? String(x) === arg : op === "neq" ? String(x) !== arg : op === "lt" ? x != null && String(x) < arg : op === "is" ? (arg === "null" ? x == null : String(x) === arg)
+  const ok = op === "eq" ? String(x) === arg : op === "neq" ? String(x) !== arg : op === "lt" ? x != null && String(x) < arg : op === "gte" ? x != null && String(x) >= arg : op === "is" ? (arg === "null" ? x == null : String(x) === arg)
     : op === "in" ? arg.slice(1, -1).split(",").map((s) => s.replace(/^"|"$/g, "")).includes(String(x)) : (() => { throw new Error("nieznany operator: " + k + "=" + v); })();
   return neg ? !ok : ok;
 }
 // `select`: payload->>x becomes x; a plain column list is honoured (so a test sees exactly what the function asked for)
 const splaszcz = (r: Any, select: string | null) => !select || select === "*" ? r
-  : select.includes("payload->>") ? { ...r, ...Object.fromEntries([...select.matchAll(/payload->>(\w+)/g)].map((m) => [m[1], r.payload?.[m[1]] ?? null])) }
-  : Object.fromEntries(select.split(",").map((k) => [k, r[k] ?? null]));
+  : Object.fromEntries(select.split(",").map((k) => { const m = /^(\w+)->>(\w+)$/.exec(k); return m ? [m[2], r[m[1]]?.[m[2]] ?? null] : [k, r[k] ?? null]; }));
 globalThis.fetch = (async (input: Any, init: Any = {}) => {
   const url = new URL(typeof input === "string" ? input : input.url), h = new Headers(init.headers ?? {}), metoda = String(init.method ?? "GET").toUpperCase();
   if (url.host === "api.anthropic.com") {
@@ -57,6 +59,11 @@ globalThis.fetch = (async (input: Any, init: Any = {}) => {
     odczytow++;
     const b = JSON.parse(init.body), data = new TextDecoder().decode(Uint8Array.from(atob(b.messages[0].content[0].source.data), (c) => c.charCodeAt(0)));
     return J({ content: [{ type: "text", text: data.slice(data.indexOf("{")) }], usage: { input_tokens: 6000, output_tokens: 400 } });
+  }
+  if (url.host === "wl-api.mf.gov.pl") {
+    mfPytan++;
+    const nip = url.pathname.split("/").pop()!;
+    return J({ result: { subject: MF[nip] ?? null, requestId: "t" } });
   }
   if (url.host !== "db.test") { naZewnatrz.push(url.host); throw new Error("nieoczekiwane żądanie: " + url.host); }
   const auth = (h.get("Authorization") ?? "").replace("Bearer ", "");
@@ -80,6 +87,14 @@ globalThis.fetch = (async (input: Any, init: Any = {}) => {
     if (nazwa === "rpc/akta_skany_link_uzyty") { const l = T.akta_skany_linki.find((x) => x.id === b.p_id); l.n_plikow++; l.n_bajtow += b.p_bajty; l.last_used_at = new Date().toISOString(); return J(null); }
     if (nazwa === "rpc/portal_pracownik_po_aliasie") return J(b.p_alias === "KT" ? "kadrowa@example.test" : "");
     if (nazwa === "rpc/portal_pracownik_domyslny") return J("");
+    if (nazwa === "rpc/klienci_zapisz") {
+      // as the SQL function: one client per id, the history row with who added it
+      if (T.portal_klienci.some((x) => x.id === b.p_nowe_id) || T.klienci_baza.some((x) => x.id === b.p_nowe_id)) return J({ message: "klient_istnieje" }, 400);
+      T.portal_klienci.push({ id: b.p_nowe_id, nip: b.p_dane.nip, dane: b.p_dane });
+      T.klienci_baza.push({ id: b.p_nowe_id, nip: b.p_dane.nip, nazwa: b.p_dane.nazwa, forma: b.p_dane.forma, adres: b.p_dane.adres, miasto: b.p_dane.miasto, opiekun: null, kadrowy: null, status: "obslugiwany" });
+      T.klienci_zmiany.push({ klient: b.p_nowe_id, kto: b.p_kto, akcja: "dodanie", zmiany: b.p_zmiany });
+      return J(b.p_nowe_id);
+    }
     throw new Error("nieznane rpc " + nazwa);
   }
   const tab = T[nazwa]; if (!tab) throw new Error("nieznana tabela " + nazwa);
@@ -91,7 +106,7 @@ globalThis.fetch = (async (input: Any, init: Any = {}) => {
     for (const r of [JSON.parse(init.body)].flat()) {
       const stary = klucz ? tab.find((x) => x[klucz] === r[klucz]) : null;
       if (stary) { if ((h.get("Prefer") ?? "").includes("merge-duplicates")) Object.assign(stary, r); continue; }
-      const w = { ...(nazwa === "akta_skany" ? { status: "wysylanie", proby: 0, created_at: new Date().toISOString() } : {}), ...(nazwa === "akta_skany_linki" ? { id: crypto.randomUUID(), n_plikow: 0, n_bajtow: 0, revoked_at: null, created_at: new Date().toISOString() } : {}), ...(nazwa === "portal_zadania_log" ? { id: tab.length + 1 } : {}), ...r };
+      const w = { ...(nazwa === "akta_skany" ? { status: "wysylanie", proby: 0, created_at: new Date().toISOString() } : {}), ...(nazwa === "akta_skany_log" || nazwa === "akta_skany_koszty" ? { at: new Date().toISOString() } : {}), ...(nazwa === "akta_skany_linki" ? { id: crypto.randomUUID(), n_plikow: 0, n_bajtow: 0, revoked_at: null, created_at: new Date().toISOString() } : {}), ...(nazwa === "portal_zadania_log" ? { id: tab.length + 1 } : {}), ...r };
       tab.push(w); nowe.push(w);
     }
     return J(nowe, 201);
@@ -164,6 +179,10 @@ Deno.test("link: tworzy administrator, w bazie tylko skrót; sesja; plik niedozw
   assertEquals((await zly({ rozmiar: 25 * 1024 * 1024 })).kod, "rozmiar");
   assertEquals((await zly({ sha256: "x" })).kod, "sha256");
   assertEquals(T.akta_skany.length, 0);
+  // the refusals are in the trail for the report: kind and size only, never the file name
+  const odm = T.akta_skany_log.filter((x) => x.akcja === "odmowa");
+  assertEquals(odm.map((x) => [x.kto, x.info.kod, x.link_id === zapis.id]), [["link", "rodzaj", true], ["link", "rozmiar", true], ["link", "sha256", true]]);
+  assert(!JSON.stringify(odm).includes("a.exe"));
 });
 
 Deno.test("odbiór: pewny odczyt trafia do akt, niepewny do kolejki; ten sam plik drugi raz nie jest przyjmowany", opts, async () => {
@@ -184,7 +203,10 @@ Deno.test("odbiór: pewny odczyt trafia do akt, niepewny do kolejki; ten sam pli
   const pusta = await wgraj("pusta.pdf", skan(ODCZYT({ czytelny: "nie", dokumenty: [] })));
   const falszywy = await wgraj("udaje.pdf", new TextEncoder().encode("MZ to nie jest PDF"));
   const run = await wolaj({ action: "przetworz" }, CRON);
-  assertEquals(run.info, { wzietych: 5, przyjete: 1, kolejka: 4, bledy: 0, limit: false, wylaczone: false });
+  assertEquals(run.info, { wzietych: 5, przyjete: 1, kolejka: 4, bledy: 0, limit: false, wylaczone: false, klienci: 0 });
+  // every reading is in the ledger, with its cost at the price list (6000 in, 400 out at 5 / 25 USD per million)
+  assertEquals(T.akta_skany_koszty.map((k) => [k.kto, k.powod, k.ok, k.usd]), Array(4).fill(["auto", "pierwszy", true, 0.04]));
+  assertEquals(wiersz(w.id).stron, 1); // counted from the reading (the stand-in PDF has no page objects)
   assertEquals(odczytow, 4); // the fake PDF never reached the model
   // filed: same id, file moved from quarantine to akta-osobowe, row as the Akta page would write it
   const d = T.akta_dokumenty[0], path = w.id + "/Umowa_Zolc_1_.pdf";
@@ -301,4 +323,99 @@ Deno.test("limit dzienny odczytów, wstrzymany odbiór, unieważniony i wygasły
   T.akta_skany_linki.find((x) => x.id === trzeci.id).expires_at = new Date(Date.now() - 1000).toISOString();
   assertEquals((await wolaj({ action: "sesja" }, { "x-skany-token": trzeci.token })).kod, "wygasl");
   assertEquals(naZewnatrz, []);
+});
+
+// ---------------------------------------------------------------- clients added from scans, the report
+Deno.test("pracodawca spoza bazy: poprawny NIP z dokumentu -> klient z rejestru; zły NIP, sama podpowiedź, brak w rejestrze, limit dzienny", opts, async () => {
+  await wolaj({ action: "ustawienia", zapisz: { link_dzien: 400, klienci_dzien: 3 } }, jako("szef"));
+  TOKEN = (await wolaj({ action: "link_nowy", nazwa: "Druga Osoba Testowa", dni: 5 }, jako("szef"))).token;
+  MF["1234567802"] = { name: "PRZYKŁADOWA FIRMA TESTOWA SPÓŁKA Z OGRANICZONĄ ODPOWIEDZIALNOŚCIĄ", nip: "1234567802", regon: "000000000", workingAddress: "UL. TESTOWA 1, 00-001 WARSZAWA", statusVat: "Czynny" };
+  MF["4444444409"] = { name: "Usługi Testowe Jan Fikcyjny", nip: "4444444409", workingAddress: "UL. PRÓBNA 2, 00-002 KRAKÓW" };
+  MF["6666666608"] = { name: "Trzecia Firma Testowa", nip: "6666666608", workingAddress: "UL. INNA 3, 00-003 GDAŃSK" };
+  const firma = (nip: string, nazwa = "Firma z dokumentu") => ({ pracownik: { imie: "Ola", nazwisko: "Fikcyjna", pesel: "", data_urodzenia: "" }, pracodawca: { nazwa, nip, krs: "" } });
+  const nowa = await wgraj("a1.pdf", skan(ODCZYT(firma("1234567802")), "a1"));
+  const zla = await wgraj("a2.pdf", skan(ODCZYT(firma("1234567803")), "a2"));
+  const hint = await wgraj("a3.pdf", skan(ODCZYT(firma("", "")), "a3"), { firma: "Jakaś firma NIP 3333333304" });
+  const brak = await wgraj("a4.pdf", skan(ODCZYT(firma("9876543204")), "a4"));
+  const znowu = await wgraj("a5.pdf", skan(ODCZYT(firma("1234567802")), "a5"));
+  const pytanPrzed = mfPytan;
+  const run = await wolaj({ action: "przetworz" }, CRON);
+  assertEquals([run.info.wzietych, run.info.klienci], [6, 1]); // + the scan held back by the limit in the previous test
+  // created once, through the same RPC as "Dodaj klienta", marked as added from scans, with the register snapshot
+  assertEquals(T.portal_klienci.map((x) => [x.id, x.dane.nazwa, x.dane.forma, x.dane.adres, x.dane.miasto, x.dane.opiekun, x.dane.kadrowy]), [["1234567802", "PRZYKŁADOWA FIRMA TESTOWA SPÓŁKA Z OGRANICZONĄ ODPOWIEDZIALNOŚCIĄ", "spółka z o.o.", "UL. TESTOWA 1, 00-001 WARSZAWA", "Warszawa", "", ""]]);
+  assert(/^system: skany \(dodany automatycznie ze skanów \d{4}-\d\d-\d\d\)$/.test(T.klienci_zmiany[0].kto));
+  assertEquals(T.klienci_rejestr.map((x) => [x.klient, x.zrodlo, x.regon]), [["1234567802", "mf", "000000000"]]);
+  assertEquals(T.klienci_ze_skanow.map((x) => [x.nip, x.stan, x.rejestr ?? null, x.zrodlo_nip]), [["1234567802", "utworzony", "mf", "dokument"], ["9876543204", "nie_znaleziono", null, "dokument"]]);
+  assert(T.akta_skany_log.some((x) => x.akcja === "klient_utworzony" && x.kto === "system" && x.info.nip === "1234567802"));
+  // the scan goes on with the firm known: the person is not in the register, HR is offered the worker card
+  assertEquals([wiersz(nowa.id).status, wiersz(nowa.id).propozycja.nip, wiersz(nowa.id).propozycja.nowy_pracownik?.nip], ["do_przypisania", "1234567802", "1234567802"]);
+  assertEquals(wiersz(znowu.id).propozycja.nip, "1234567802"); // the second scan finds the client, nothing is added twice
+  // a wrong checksum and a hint alone never add anything; the register is asked for the two valid NIPs only
+  assertEquals(mfPytan - pytanPrzed, 2);
+  assert(wiersz(zla.id).propozycja.powody.includes("Pracodawcy z dokumentu nie ma w bazie klientów."));
+  assertEquals(wiersz(hint.id).propozycja.nip, null);
+  assert(wiersz(brak.id).propozycja.powody.some((x: string) => x.startsWith("Pracodawca spoza bazy — nie znaleziono w rejestrze")));
+  // the same unknown NIP again: the register is not asked a second time
+  await wgraj("a6.pdf", skan(ODCZYT(firma("9876543204")), "a6"));
+  await wolaj({ action: "przetworz" }, CRON);
+  assertEquals(mfPytan - pytanPrzed, 2);
+  // the day's cap (3) counts every register lookup (also the one that found nothing): the third passes, the fourth is refused
+  const l1 = await wgraj("a7.pdf", skan(ODCZYT(firma("4444444409")), "a7")), l2 = await wgraj("a8.pdf", skan(ODCZYT(firma("6666666608")), "a8"));
+  await wolaj({ action: "przetworz" }, CRON);
+  assertEquals(T.klienci_baza.find((x) => x.id === "4444444409")?.forma, "JDG");
+  assert(!T.klienci_baza.some((x) => x.id === "6666666608"));
+  assertEquals(wiersz(l1.id).propozycja.nip, "4444444409");
+  assert(wiersz(l2.id).propozycja.powody.some((x: string) => x.includes("dzienny limit automatycznego dodawania (3)")));
+  // switched off: nothing is added
+  await wolaj({ action: "ustawienia", zapisz: { klienci_auto: "off", klienci_dzien: 20 } }, jako("szef"));
+  await wgraj("a9.pdf", skan(ODCZYT(firma("6666666608")), "a9"));
+  await wolaj({ action: "przetworz" }, CRON);
+  assert(!T.klienci_baza.some((x) => x.id === "6666666608"));
+  await wolaj({ action: "ustawienia", zapisz: { klienci_auto: "on" } }, jako("szef"));
+  // the list for HR and the administrator: added clients wait "do ustalenia" until settled
+  const nowi = await wolaj({ action: "klienci_nowi" }, jako("kadrowa"));
+  assertEquals(nowi.nowi.map((x: Any) => [x.nip, x.do_ustalenia]).sort(), [["1234567802", true], ["4444444409", true]]);
+  assertEquals((await wolaj({ action: "klient_ustalony", nip: "1234567802" }, jako("kadrowa"))).http, 403);
+  assertEquals((await wolaj({ action: "klient_ustalony", nip: "1234567802" }, jako("szef"))).zmieniono, 1);
+  assertEquals((await wolaj({ action: "klienci_nowi" }, jako("kadrowa"))).nowi.find((x: Any) => x.nip === "1234567802").do_ustalenia, false);
+  // dry run: what would be added, nothing saved
+  const przed = T.portal_klienci.length, dry = await wolaj({ action: "klient_sprawdz", nip: "6666666608" }, jako("szef"));
+  assertEquals([dry.dry, dry.stan, dry.dane.nazwa, T.portal_klienci.length], [true, "utworzony", "Trzecia Firma Testowa", przed]);
+  assertEquals((await wolaj({ action: "klient_sprawdz", nip: "6666666608" }, jako("kadrowa"))).http, 403);
+  assertEquals(naZewnatrz, []);
+});
+
+Deno.test("raport skanowania: tylko administrator; liczby bez danych pracowników; koszty, kadry, firmy", opts, async () => {
+  assertEquals((await wolaj({ action: "raport" })).http, 403);
+  assertEquals((await wolaj({ action: "raport" }, jako("kadrowa"))).http, 403);
+  assertEquals((await wolaj({ action: "raport" }, jako("ksiegowa"))).http, 403);
+  // HR notes a worker card made from a scan
+  assertEquals((await wolaj({ action: "zdarzenie", typ: "karta_pracownika", id: T.akta_skany[0].id }, jako("kadrowa"))).http, 200);
+  assertEquals((await wolaj({ action: "zdarzenie", typ: "cos" }, jako("kadrowa"))).http, 400);
+  // a reason typed by HR never leaves the server, only its kind
+  const odrzuc = T.akta_skany.find((x) => x.nazwa === "a2.pdf");
+  assertEquals((await wolaj({ action: "odrzuc", id: odrzuc.id, powod: "Kowalski — to nie ta firma" }, jako("kadrowa"))).http, 200);
+  const r = await wolaj({ action: "raport" }, jako("szef"));
+  assertEquals(r.http, 200);
+  const txt = JSON.stringify(r);
+  for (const zakazane of ["Kowalski", "Jan Testowy", "Anna Przykładowa", "Nowy-Testowy", "90010112345", "Umowa_Zolc", "orzeczenie.pdf", "segregator", "Ola", "Fikcyjna"]) assert(!txt.includes(zakazane), zakazane);
+  const os = r.osoby.find((o: Any) => o.osoba === "Osoba Testowa");
+  // 5 files sent through the first link; the parts cut out of a PDF are outcomes, not uploads
+  assertEquals([os.plikow, os.stron, os.odmowy, os.duplikatow_przy_wysylce, os.sesji, os.wyniki.w_aktach_kadry, os.wyniki.podzielone], [5, 5, { rodzaj: 1, rozmiar: 1, sha256: 1, limit: 1 }, 1, 1, 1, 1]);
+  assertEquals(os.odrzucone_powody["pusta strona"], 1);
+  assertEquals(os.wskazane_firmy, [{ nazwa: "przykladowa", plikow: 1 }]);
+  // the reading after "Odczytaj ponownie" is put on the person who asked
+  assert(r.koszty.wg_zlecajacych.some((k: Any) => k.kto === "kadrowa@example.test" && k.powod === "ponowny" && k.odczytow === 1));
+  assertEquals(r.podsumowanie.odczytow, T.akta_skany_koszty.length);
+  assertEquals(r.koszty.srednio_na_odczyt_usd, 0.04);
+  const k = r.kadry.find((x: Any) => x.kto === "kadrowa@example.test");
+  assertEquals([k.poprawione + k.przyjete_propozycja + k.przypisane_bez_propozycji, k.odrzucone, k.podzielone, k.przywrocone, k.ponowne_odczyty, k.karty_pracownika], [1, 3, 1, 1, 1, 1]);
+  assert(k.mediana_czekania_h != null);
+  assertEquals(r.klienci_auto.dodane, 2);
+  assert(r.firmy.some((f: Any) => f.nip === NIP && f.otrzymane >= 1));
+  // filters: one link, one firm
+  const l = await wolaj({ action: "raport", link: T.akta_skany_linki.find((x) => x.nazwa === "Druga Osoba Testowa").id }, jako("szef"));
+  assertEquals(l.osoby.map((o: Any) => o.osoba), ["Druga Osoba Testowa"]);
+  const f = await wolaj({ action: "raport", nip: "1234567802" }, jako("szef"));
+  assertEquals(f.podsumowanie.plikow, 2);
 });

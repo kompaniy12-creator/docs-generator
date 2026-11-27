@@ -5,6 +5,18 @@
 export const MODEL = "claude-opus-4-8";
 export const MAX_BYTES = 24 * 1024 * 1024;
 export const MAX_OBRAZ = 5 * 1024 * 1024; // an image larger than this is refused by the reader
+// USD per million tokens [input, output] — Anthropic's price list, read 2026-11-27. A model missing here is
+// recorded with its tokens and a cost of null ("brak ceny") rather than a guess.
+export const CENY: Record<string, [number, number]> = { "claude-opus-4-8": [5, 25] };
+export function kosztUsd(model: string, wejscie: number, wyjscie: number): number | null {
+  const c = CENY[model];
+  return c ? Math.round(wejscie * c[0] + wyjscie * c[1]) / 1e6 : null;
+}
+/** One paid reading as a row of akta_skany_koszty (the report of the scans counts the money from these rows). */
+export function wierszKosztu(z: Zuzycie | undefined, pola: { zrodlo: "skany" | "akta"; kto: string; powod: string; ok: boolean; skan_id?: string | null; dokument_id?: string | null; link_id?: string | null }) {
+  const we = z?.wejscie ?? 0, wy = z?.wyjscie ?? 0, model = z?.model ?? MODEL;
+  return { skan_id: null, dokument_id: null, link_id: null, ...pola, kto: String(pola.kto).slice(0, 200), model, wejscie: we, wyjscie: wy, usd: kosztUsd(model, we, wy) };
+}
 
 // deno-lint-ignore no-explicit-any
 type Any = any;
@@ -29,7 +41,7 @@ export const SCHEMA = {
       type: "object", additionalProperties: false, required: ["imie", "nazwisko", "pesel", "data_urodzenia"],
       properties: { imie: { type: "string" }, nazwisko: { type: "string" }, pesel: { type: "string" }, data_urodzenia: { type: "string", description: "RRRR-MM-DD albo pusty" } },
     },
-    pracodawca: { type: "object", additionalProperties: false, required: ["nazwa", "nip"], properties: { nazwa: { type: "string" }, nip: { type: "string" } } },
+    pracodawca: { type: "object", additionalProperties: false, required: ["nazwa", "nip", "krs"], properties: { nazwa: { type: "string" }, nip: { type: "string" }, krs: { type: "string", description: "Numer KRS pracodawcy, gdy jest w dokumencie; inaczej pusty." } } },
     dokumenty: {
       type: "array", description: "Każdy odrębny dokument w skanie, w kolejności stron.",
       items: {
@@ -59,7 +71,7 @@ export const SCHEMA = {
 // to part C (§ 3 pkt 3 lit. g). Papers of a foreigner's stay and work have no part of their own in the regulation;
 // the office keeps them with the course of employment (B).
 export const PROMPT = `To skan dokumentu (albo kilku dokumentów) z papierowych akt osobowych prowadzonych przez biuro kadrowe w Polsce.
-Ustal: 1) kogo dotyczy — pracownika / zleceniobiorcę (imię, nazwisko, PESEL i data urodzenia, jeśli są widoczne), 2) pracodawcę / zleceniodawcę (nazwa, NIP), 3) jakie dokumenty są w skanie, na których stronach i do której części akt osobowych należą.
+Ustal: 1) kogo dotyczy — pracownika / zleceniobiorcę (imię, nazwisko, PESEL i data urodzenia, jeśli są widoczne), 2) pracodawcę / zleceniodawcę (nazwa, NIP, numer KRS — jeśli są widoczne), 3) jakie dokumenty są w skanie, na których stronach i do której części akt osobowych należą.
 
 Części akt osobowych (§ 3 rozporządzenia w sprawie dokumentacji pracowniczej):
 A — ubieganie się o zatrudnienie: kwestionariusz osobowy kandydata, świadectwa pracy z poprzednich miejsc, dyplomy i świadectwa, skierowanie na badania wstępne i orzeczenie lekarskie osoby przyjmowanej do pracy (także orzeczenie przeniesione od poprzedniego pracodawcy).
@@ -112,7 +124,9 @@ export function ranking(a: Any, workers: Any[], nipFirmy = ""): { best: { w: Any
   return { best, second, sure, kandydaci };
 }
 
-export type Odczyt = { ok: true; a: Any; zuzycie: { wejscie: number; wyjscie: number } } | { ok: false; http: number; powod: "model" | "odpowiedz" };
+export type Zuzycie = { model: string; wejscie: number; wyjscie: number };
+// a failed reading still carries what it cost when the model answered (an unreadable answer is billed too)
+export type Odczyt = { ok: true; a: Any; zuzycie: Zuzycie } | { ok: false; http: number; powod: "model" | "odpowiedz"; zuzycie?: Zuzycie };
 /** One paid request: the scan (PDF or image) goes to the model, the structured reading comes back. */
 export async function odczytaj(bytes: Uint8Array, mime: string, klucz: string): Promise<Odczyt> {
   let bin = "";
@@ -128,6 +142,7 @@ export async function odczytaj(bytes: Uint8Array, mime: string, klucz: string): 
   if (!res.ok) { console.error("model", res.status, (await res.text()).slice(0, 300)); return { ok: false, http: res.status, powod: "model" }; }
   const out = await res.json();
   const text = (out.content ?? []).find((b: Any) => b.type === "text")?.text;
-  try { return { ok: true, a: JSON.parse(text), zuzycie: { wejscie: Number(out.usage?.input_tokens) || 0, wyjscie: Number(out.usage?.output_tokens) || 0 } }; }
-  catch { return { ok: false, http: 200, powod: "odpowiedz" }; }
+  const zuzycie = { model: MODEL, wejscie: Number(out.usage?.input_tokens) || 0, wyjscie: Number(out.usage?.output_tokens) || 0 };
+  try { return { ok: true, a: JSON.parse(text), zuzycie }; }
+  catch { return { ok: false, http: 200, powod: "odpowiedz", zuzycie }; }
 }

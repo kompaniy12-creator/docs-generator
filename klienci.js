@@ -82,12 +82,15 @@
       await api('telegram_sprawdz', { id: k.id }); await wczytaj();
     } });
   }
-  function zakresPill(k) { var z = zakres(k); return '<span class="pill ' + (z === 'brak' ? 'p-amber' : 'p-navy') + '">' + ZAKRES[z] + '</span>'; }
+  // a client added automatically from personnel-file scans, nobody assigned yet: to be settled, not "not served"
+  function doUstalenia(k) { return !!(k.ze_skanow && k.ze_skanow.do_ustalenia); }
+  function zakresPill(k) { if (doUstalenia(k)) return '<span class="pill p-amber">do ustalenia — nowy ze skanów</span>'; var z = zakres(k); return '<span class="pill ' + (z === 'brak' ? 'p-amber' : 'p-navy') + '">' + ZAKRES[z] + '</span>'; }
   function pasuje(k) {
     if (f.status === 'czynni' ? k.status === 'zakonczony' : f.status !== 'wszyscy' && k.status !== f.status) return false;
     if (f.opiekun && (k.opiekun || '—') !== f.opiekun) return false;
     if (f.forma && (k.forma || '—') !== f.forma) return false;
-    if (f.zakres && zakres(k) !== f.zakres) return false;
+    if (f.zakres === 'ustal') { if (!doUstalenia(k)) return false; }
+    else if (f.zakres && zakres(k) !== f.zakres) return false;
     if (f.rejestr === 'ostrz' && !ostrz(k)) return false;
     if (f.rejestr === 'brak' && k.rej) return false;
     if (f.rejestr === 'zmiany' && !(k.rej && (k.rej.zmiany || []).length)) return false;
@@ -170,7 +173,7 @@
     opcje($('fStatus'), [['czynni', 'obsługiwani i wstrzymani'], ['obslugiwany', 'obsługiwani'], ['wstrzymany', 'wstrzymani'], ['zakonczony', 'obsługa zakończona'], ['wszyscy', 'wszyscy']], f.status);
     opcje($('fOpiekun'), [['', 'wszyscy']].concat(uniq(function (k) { return k.opiekun; }).map(function (o) { return [o, o]; })), f.opiekun);
     opcje($('fForma'), [['', 'wszystkie']].concat(uniq(function (k) { return k.forma; }).map(function (o) { return [o, o]; })), f.forma);
-    opcje($('fZakres'), [['', 'wszystkie'], ['oba', 'księgowość + kadry'], ['ks', 'tylko księgowość'], ['kd', 'tylko kadry'], ['brak', 'brak opiekunów']], f.zakres);
+    opcje($('fZakres'), [['', 'wszystkie'], ['oba', 'księgowość + kadry'], ['ks', 'tylko księgowość'], ['kd', 'tylko kadry'], ['brak', 'brak opiekunów'], ['ustal', 'nowi ze skanów — do ustalenia']], f.zakres);
     opcje($('fUmowy'), [['', 'wszystkie'], ['braki', 'są braki'], ['uwagi', 'do sprawdzenia'], ['ok', 'w porządku'], ['bez_umowy', 'bez obowiązującej umowy'], ['bez_powierzenia', 'bez powierzenia danych'], ['bez_pelnomocnictw', 'bez pełnomocnictw']], f.umowy);
     opcje($('fRejestr'), [['', 'wszystkie'], ['ostrz', 'z ostrzeżeniami'], ['zmiany', 'zmiana od poprzedniego pobrania'], ['brak', 'dane nie pobrane']], f.rejestr);
     opcje($('fTelegram'), [['', 'wszystkie'], ['problem', 'z problemem'], ['ok', 'w porządku'], ['brak_grupy', 'brak grupy'], ['bot_usuniety', 'bot usunięty z grupy'], ['brak_bota', 'brakuje wymaganego bota'], ['nie', 'nie sprawdzono']], f.telegram);
@@ -298,7 +301,7 @@
       }).join('') + '</tbody></table></details>';
     }
 
-    h += '<h4>Obsługa</h4>' + dl([['Status', statusPill(k), true], ['Zakres obsługi', zakresPill(k) + (zakres(k) === 'brak' ? ' <span class="sub">klient nie ma ani opiekuna, ani kadrowej</span>' : ' <span class="sub">według opiekunów w danych klienta</span>'), true], ['Obsługa od', pl(k.obsluga_od)], ['Obsługa zakończona od', pl(k.koniec_od)], ['Ostatnia zmiana', k.zmieniono_at ? pl(k.zmieniono_at) + (k.zmienil ? ' — ' + k.zmienil : '') : '']]);
+    h += '<h4>Obsługa</h4>' + dl([['Status', statusPill(k), true], ['Zakres obsługi', zakresPill(k) + (doUstalenia(k) ? ' <span class="sub">dodany automatycznie ze skanów akt ' + pl(k.ze_skanow.dodano) + ' — wpisz opiekuna i kadrową (puste pola = biuro nie prowadzi tego zakresu)</span>' : zakres(k) === 'brak' ? ' <span class="sub">klient nie ma ani opiekuna, ani kadrowej</span>' : ' <span class="sub">według opiekunów w danych klienta</span>'), true], ['Obsługa od', pl(k.obsluga_od)], ['Obsługa zakończona od', pl(k.koniec_od)], ['Ostatnia zmiana', k.zmieniono_at ? pl(k.zmieniono_at) + (k.zmienil ? ' — ' + k.zmienil : '') : '']]);
     if (ja.admin) {
       h += '<div class="acts" style="margin-top:8px">' + (k.status !== 'zakonczony' ? '<button type="button" class="mini del" data-c="st" data-s="zakonczony">Zakończ obsługę…</button>' : '') +
         (k.status === 'obslugiwany' ? '<button type="button" class="mini" data-c="st" data-s="wstrzymany">Wstrzymaj…</button>' : '') +
