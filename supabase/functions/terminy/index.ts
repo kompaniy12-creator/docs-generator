@@ -385,6 +385,12 @@ async function health() {
   const problems: string[] = [];
   if (!SMTP_PASS) problems.push("Poczta: brak hasła skrzynki kadry@ (SMTP_PASS).");
   else { try { await transport().verify(); } catch (e) { problems.push("Poczta: logowanie nieudane (" + String((e as Error)?.message ?? e).slice(0, 80) + ")."); } }
+  // safety copies of the file storage (function `kopia`): stalled copying or a file waiting too long for the external copy
+  try {
+    const r = await fetch(`${SUPABASE_URL}/functions/v1/kopia`, { method: "POST", headers: { "Content-Type": "application/json", "x-cron-key": CRON_KEY }, body: JSON.stringify({ action: "zdrowie" }), signal: AbortSignal.timeout(20000) });
+    const j = r.ok ? await r.json() : null;
+    problems.push(...(j ? (j.problems ?? []) : ["Kopia plików: funkcja nie odpowiada."]));
+  } catch { problems.push("Kopia plików: funkcja nie odpowiada."); }
   if (!TG) problems.push("Telegram: brak tokenu bota.");
   else { const me = await tg("getMe"); if (!me?.ok) problems.push("Telegram: bot nie odpowiada."); }
   try { const k = await loadKlienci(); if (k.size < 5) problems.push("Baza klientów: podejrzanie mało firm (" + k.size + ")."); }

@@ -1,0 +1,56 @@
+# Kopia zewnętrzna plików portalu (hosting JDM)
+
+Druga, niezależna kopia plików z magazynu portalu (skany dokumentów pracowników, akta osobowe, podpisane
+dokumenty, umowy klientów). Pierwsza kopia powstaje automatycznie w Supabase (funkcja `kopia`, bucket `kopie`,
+co 15 minut); ten skrypt pobiera ją na konto hostingowe biura w JDM (Polska) i potwierdza sumą SHA-256.
+
+| Gdzie | Co |
+|---|---|
+| `~/kopie-portal/pull.php` | skrypt (wzorzec: `tools/kopia-jdm/pull.php` w repozytorium — bez klucza) |
+| `~/kopie-portal/.klucz` | klucz `KOPIA_KEY` (chmod 600) — ten sam co sekret funkcji `kopia` |
+| `~/kopie-portal/pliki/<bucket>/<wersja>/<ścieżka>` | pobrane pliki (katalogi 700, pliki 600, poza `public_html`) |
+| `~/kopie-portal/log.txt` | jedna linia na uruchomienie (rotacja przy 1 MB → `log.1.txt`) |
+
+## Uruchomienie ręczne
+
+    ssh jdm-td '/usr/bin/php83 ~/kopie-portal/pull.php'
+
+Wynik to jedna linia, np. `ok pobrano=3 bajty=51234 bledy=0 usunieto=0 zostalo=0 czas=2s`.
+Skrypt można uruchamiać dowolnie często — pobiera tylko to, czego jeszcze nie potwierdził.
+
+## Cron (panel JDM — dodaje właściciel konta)
+
+`crontab` z powłoki na tym hostingu nie działa; zadanie dodaje się w panelu JDM (Zadania cron / Cron jobs),
+co godzinę:
+
+    17 * * * * /usr/bin/php83 /home/wwqyviwr/kopie-portal/pull.php >/dev/null 2>&1
+
+Jeśli panel ma osobne pola: minuta `17`, godzina `*`, dzień `*`, miesiąc `*`, dzień tygodnia `*`,
+polecenie `/usr/bin/php83 /home/wwqyviwr/kopie-portal/pull.php >/dev/null 2>&1`.
+
+## Aktualizacja skryptu po zmianie w repozytorium
+
+    ssh jdm-td 'umask 077; cat > ~/kopie-portal/pull.php && /usr/bin/php83 -l ~/kopie-portal/pull.php' < tools/kopia-jdm/pull.php
+
+## Jak przywrócić plik
+
+1. Plik usunięty w portalu (do 90 dni wstecz) — w konsoli przeglądarki na dowolnej stronie portalu, jako administrator:
+
+       const kopia = async (b) => { const { data } = await sb.auth.getSession(); const r = await fetch(sb.supabaseUrl + '/functions/v1/kopia', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: sb.supabaseKey, Authorization: 'Bearer ' + data.session.access_token }, body: JSON.stringify(b) }); return r.json(); };
+       await kopia({ action: 'stan' });                                  // stan kopii
+       await kopia({ action: 'lista', usuniete: true });                 // albo { fraza: 'fragment nazwy' }, { bucket: 'akta-osobowe' }
+       await kopia({ action: 'przywroc', id: 123 });                     // id z listy
+
+   Plik wraca na swoje miejsce w magazynie; istniejącego pliku funkcja nigdy nie nadpisuje. Przywracany jest sam plik —
+   jeśli usunięto też wpis w bazie (np. całe zgłoszenie), wpis trzeba odtworzyć osobno (kopia zapasowa bazy).
+2. Awaria Supabase / brak kopii w buckecie `kopie` — plik leży na JDM:
+   `scp jdm-td:'kopie-portal/pliki/<bucket>/<wersja>/<ścieżka>' .` i wgranie go z powrotem do właściwego bucketu.
+
+## Retencja i RODO
+
+- Kopia pliku usuniętego w portalu (i starsza wersja pliku nadpisanego) jest kasowana po 90 dniach
+  (`portal_ustawienia`, klucz `kopie`: `{"dni_po_usunieciu": 90}`); codzienne zadanie `sprzataj` usuwa ją z bucketu
+  `kopie`, a przy następnym uruchomieniu ten skrypt usuwa ją także z JDM. Poza tym skrypt niczego nie kasuje.
+- Dostęp: bucket `kopie` i tabele `kopie_*` — tylko klucz serwisowy (brak polityk); katalog na JDM — tylko konto
+  hostingowe biura. Klucz `KOPIA_KEY` pozwala pobrać wyłącznie pliki czekające na potwierdzenie (linki ważne 10 minut).
+- Wymiana klucza: `openssl rand -hex 32` → `supabase secrets set KOPIA_KEY=…` → ten sam ciąg do `~/kopie-portal/.klucz`.
