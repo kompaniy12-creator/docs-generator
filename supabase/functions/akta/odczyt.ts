@@ -43,11 +43,11 @@ export const SCHEMA = {
     },
     pracodawca: { type: "object", additionalProperties: false, required: ["nazwa", "nip", "krs"], properties: { nazwa: { type: "string" }, nip: { type: "string" }, krs: { type: "string", description: "Numer KRS pracodawcy, gdy jest w dokumencie; inaczej pusty." } } },
     dokumenty: {
-      type: "array", description: "Każdy odrębny dokument w skanie, w kolejności stron.",
+      type: "array", description: "Każdy odrębny dokument w skanie, w kolejności stron; razem obejmują wszystkie strony pliku.",
       items: {
         type: "object", additionalProperties: false, required: ["strony", "rodzaj", "typ", "czesc", "data", "wazny_do", "osoba"],
         properties: {
-          strony: { type: "string", description: "np. 1 albo 2-4" }, rodzaj: { type: "string" },
+          strony: { type: "string", description: "Strony pliku (licząc od 1, nie numeracja nadrukowana) jako jeden zakres, np. 1 albo 2-4; każda strona tylko w jednym dokumencie, pustą dołącz do poprzedniego." }, rodzaj: { type: "string" },
           typ: { type: "string", enum: [...TYPY], description: "Rodzaj dokumentu ze słownika; „inny”, gdy żaden nie pasuje." },
           czesc: { type: "string", enum: ["A", "B", "C", "D", "E", "Z"] }, data: { type: "string", description: "data dokumentu RRRR-MM-DD albo pusty" },
           wazny_do: { type: "string", description: "Data, do której dokument jest ważny (orzeczenie lekarskie — termin następnego badania; dokument pobytowy, zezwolenie, paszport — data ważności), RRRR-MM-DD albo pusty." },
@@ -83,7 +83,7 @@ Z — dokumenty zleceniobiorcy lub wykonawcy dzieła (umowa zlecenie / o dzieło
 
 Słownik „typ”: umowa_o_prace; aneks (aneks, porozumienie zmieniające, wypowiedzenie zmieniające); informacja_warunki (informacja o warunkach zatrudnienia); kwestionariusz (kwestionariusz osobowy kandydata albo pracownika, oświadczenie o danych osobowych); orzeczenie_lekarskie; skierowanie_badania; szkolenie_bhp (karta szkolenia wstępnego, zaświadczenie o szkoleniu okresowym); zapoznanie_bhp (potwierdzenie zapoznania się z przepisami i zasadami BHP); ryzyko_zawodowe (potwierdzenie poinformowania o ryzyku zawodowym); regulamin (potwierdzenie zapoznania się z regulaminem pracy albo obwieszczeniem); swiadectwo_pracy (wydane przez tego pracodawcę); rozwiazanie_umowy (wypowiedzenie, porozumienie stron, rozwiązanie bez wypowiedzenia); umowa_zlecenie (także umowa o dzieło); rachunek_zlecenie; oswiadczenie_zleceniobiorcy; dokument_pobytowy (karta pobytu, wiza, zezwolenie na pobyt, zaświadczenie o ochronie czasowej, stempel w paszporcie); podstawa_pracy (zezwolenie na pracę, oświadczenie o powierzeniu pracy, powiadomienie urzędu pracy); paszport (paszport albo inny dokument tożsamości); pit2; ppk; rodo (klauzula informacyjna, upoważnienie do przetwarzania danych); inny.
 
-Zasady: niczego nie zgaduj. Jeśli pole nie jest widoczne — zostaw puste. Imię i nazwisko przepisz dokładnie tak, jak w dokumencie (łacińskimi literami). PESEL tylko gdy jest czytelny w całości (11 cyfr). „wazny_do” tylko wtedy, gdy data ważności albo termin następnego badania jest wpisany w dokumencie. Gdy skan dotyczy kilku osób, ustaw „wiele_osob” i przy każdym dokumencie innej osoby wpisz ją w polu „osoba”; gdy nie da się ustalić osoby, napisz to w „uwagi”; w obu przypadkach ustaw pewność „niska”. Pusta strona albo skan nie do odczytania: „czytelny” = „nie”, lista dokumentów pusta.`;
+Zasady: niczego nie zgaduj. Jeśli pole nie jest widoczne — zostaw puste. Imię i nazwisko przepisz dokładnie tak, jak w dokumencie (łacińskimi literami). PESEL tylko gdy jest czytelny w całości (11 cyfr). „wazny_do” tylko wtedy, gdy data ważności albo termin następnego badania jest wpisany w dokumencie. Gdy skan dotyczy kilku osób, ustaw „wiele_osob” i przy każdym dokumencie innej osoby wpisz ją w polu „osoba” — pewność oceniaj wtedy jak zwykle (czytelność, dane osób, granice dokumentów). Gdy nie da się ustalić osoby albo stron dokumentu, napisz to w „uwagi” i ustaw pewność „niska”. Pusta strona albo skan nie do odczytania: „czytelny” = „nie”, lista dokumentów pusta.`;
 
 // how well a worker fits what was read: PESEL decides, otherwise the name plus the employer or the birth date
 export function score(w: Any, a: Any): number {

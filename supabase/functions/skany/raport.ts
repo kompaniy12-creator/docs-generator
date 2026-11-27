@@ -257,6 +257,17 @@ export function raport(d: Dane) {
   }
   for (const k of koszty) if (k.kto.includes("@")) kd(k.kto).usd_ponownych += usdK(k);
 
+  // ---- what the automations did, beside the same work done by hand (splits; dates written into the Rejestr:
+  // when a scan was filed, by the one-off catch-up, and by the button on the completeness card)
+  const automaty = { podzialy_auto: 0, podzialy_recznie: 0, daty_do_rejestru_auto: 0, daty_do_rejestru_zalegle: 0, daty_do_rejestru_recznie: 0 };
+  for (const w of d.log) {
+    if (!wOkresie(w.at)) continue;
+    if ((fl || fn) && !skanPasuje(w.skan_id ? skan.get(w.skan_id) : undefined)) continue;
+    if (w.akcja === "podzielono") automaty[w.info?.auto === true ? "podzialy_auto" : "podzialy_recznie"]++;
+    else if (w.akcja === "data_do_rejestru_auto") automaty[w.info?.przyczyna === "zaleglosci" ? "daty_do_rejestru_zalegle" : "daty_do_rejestru_auto"]++;
+    else if (w.akcja === "data_do_rejestru") automaty.daty_do_rejestru_recznie++;
+  }
+
   // ---- who is behind: what waits now, by the HR officer of the firm (klienci_baza.kadrowy)
   const kadrowy = new Map(d.klienci.map((k) => [k.nip, String(k.kadrowy ?? "").trim()]));
   const zal = new Map<string, Any>();
@@ -374,6 +385,7 @@ export function raport(d: Dane) {
     },
     firmy: [...firmy.values()].map((f) => ({ ...f, usd: r6(f.usd), pln: r4(f.usd * kurs), trend: f.trend.sort((a: Any, b: Any) => a.dzien.localeCompare(b.dzien)) }))
       .sort((a, b) => b.otrzymane - a.otrzymane || String(a.firma).localeCompare(String(b.firma), "pl")),
+    automaty,
     klienci_auto: { dzienne: [...kaDni.values()].sort((a, b) => a.dzien.localeCompare(b.dzien)), wg_osob: [...kaOs.values()].sort((a, b) => b.dodane - a.dodane), dodane: [...kaDni.values()].reduce((a, g) => a + g.dodane, 0) },
     uwagi,
   };

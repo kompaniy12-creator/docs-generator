@@ -71,11 +71,14 @@
       (blad ? '<p class="hint" style="color:#b91c1c;margin:10px 0 0">' + esc(blad) + '</p>' : '') + '</div>';
     if (!dane) { el.innerHTML = h + (blad ? '' : '<div class="empty">Ładowanie…</div>'); return; }
     var d = dane, p = d.podsumowanie, k = d.koszty, lim = k.limity;
+    var au = d.automaty || { podzialy_auto: 0, podzialy_recznie: 0, daty_do_rejestru_auto: 0, daty_do_rejestru_zalegle: 0, daty_do_rejestru_recznie: 0 };
     tabele = {};
     h += '<div class="box"><div class="sksum">' + [
       ['p-navy', 'plików: ' + liczba(p.plikow)], ['p-navy', 'stron: ' + liczba(p.stron)], ['p-grey', liczba(p.mb, 1) + ' MB'], ['p-ok', 'w aktach automatycznie: ' + liczba(p.w_aktach_auto)],
       ['p-ok', 'w aktach przez kadry: ' + liczba(p.w_aktach_kadry)], ['p-amber', 'czeka na kadry: ' + liczba(p.czeka_na_kadry)], ['p-navy', 'odczytów AI: ' + liczba(p.odczytow)],
       ['p-navy', 'koszt: ' + usd(p.usd) + ' ≈ ' + zl(p.pln)], ['p-grey', 'nowych klientów ze skanów: ' + liczba(d.klienci_auto.dodane)],
+      ['p-grey', 'podzielone PDF: automatycznie ' + liczba(au.podzialy_auto) + ', przez kadry ' + liczba(au.podzialy_recznie)],
+      ['p-grey', 'daty do Rejestru: automatycznie ' + liczba(au.daty_do_rejestru_auto) + (au.daty_do_rejestru_zalegle ? ' + zaległe ' + liczba(au.daty_do_rejestru_zalegle) : '') + ', przyciskiem ' + liczba(au.daty_do_rejestru_recznie)],
     ].map(function (x) { return '<span class="pill ' + x[0] + '">' + x[1] + '</span>'; }).join('') + '</div>' +
       '<p class="hint" style="margin:10px 0 0">Dziś: odczytów AI ' + liczba(lim.odczytow_dzis) + ' z ' + liczba(lim.limit_odczytow) + ' (limit dzienny), koszt ' + usd(lim.usd_dzis) + ' ≈ ' + zl(lim.pln_dzis) +
       (lim.budzet_usd_dzien ? ' z budżetu ' + usd(lim.budzet_usd_dzien) + ' (' + liczba(lim.usd_dzis / lim.budzet_usd_dzien * 100, 0) + '%)' : ' — budżet kwotowy nie jest ustawiony') +

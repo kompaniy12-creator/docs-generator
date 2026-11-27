@@ -8,7 +8,9 @@
 //   POST { action: "gotowe", id }                     the file is in place -> queued for reading
 // Scheduled (header x-cron-key):
 //   POST { action: "przetworz" }   every 5 minutes: reads what arrived (bounded per run and per day), files what is
-//        beyond doubt into akta_dokumenty + akta-osobowe, leaves the rest to HR with a proposal and the reasons
+//        beyond doubt into akta_dokumenty + akta-osobowe, leaves the rest to HR with a proposal and the reasons;
+//        a PDF of several people whose pages map cleanly to persons is split into parts read again (podzial_auto);
+//        the validity dates of a filed scan go into the worker's Rejestr record (daty_auto, also when HR files it)
 //   POST { action: "dzien", dry? } daily: stalled uploads, retention of rejected files, digest tasks about new gaps
 //   POST { action: "zdrowie" }     for the watchdog (terminy): scans waiting too long
 // Portal (JWT, Kadry; key kadry.akta.skany, reading the completeness: kadry.akta):
@@ -21,7 +23,11 @@
 //        only, no worker data (raport.ts)
 //   klient_ustalony {nip}           an automatically added client is settled (caretakers set, or the office does not serve it)
 //   klient_sprawdz {nip}            dry run of the automatic adding: what the register says, nothing is saved
+//   daty_zalegle {dry?}             once, for scans filed before daty_auto: later validity dates of filed documents
+//        into the Rejestr by the same rule (dry: only how many)
 //
+// Every date written into the Rejestr by the function is in akta_skany_log ("data_do_rejestru_auto": worker, field,
+// the value before and after, document) — the Rejestr keeps no history of its own, so that is the way back.
 // Nothing is filed on a guess and nothing is deleted on its own, except the quarantine copy of a rejected, duplicate
 // or split file after the retention period (the row and its trail stay).
 
@@ -43,7 +49,7 @@ const KWARANTANNA = "akta-skany", AKTA = "akta-osobowe";
 const BAZA = "kadry.akta.skany";
 const AKCJE: Record<string, string> = { kompletnosc: "kadry.akta" };
 const ZDARZENIA = new Set(["karta_pracownika", "data_do_rejestru"]);
-const ADMIN = new Set(["linki", "link_nowy", "link_uniewaznij", "ustawienia", "zadania_podglad", "raport", "klient_ustalony", "klient_sprawdz"]);
+const ADMIN = new Set(["linki", "link_nowy", "link_uniewaznij", "ustawienia", "zadania_podglad", "raport", "klient_ustalony", "klient_sprawdz", "daty_zalegle"]);
 const MAX_REJESTR_DZIEN = 300; // the same daily cap of paid register requests as Baza klientów (key "rejestr")
 const KOLEJKA = ["do_przypisania", "do_podzialu", "nieczytelne", "do_konwersji", "blad"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -187,7 +193,7 @@ async function usunPlik(bucket: string, path: string) {
 }
 
 /** Files a quarantined scan: the file goes to akta-osobowe, a row to akta_dokumenty (same id), the scan is closed. */
-async function zloz(s: Any, pola: Any, kto: string, decyzja: "auto" | "osoba", dopisz: Any = {}): Promise<{ ok: true } | { ok: false; error: string }> {
+async function zloz(s: Any, pola: Any, kto: string, decyzja: "auto" | "osoba", dopisz: Any = {}): Promise<{ ok: true; dok: Any } | { ok: false; error: string }> {
   if (!L.CZYTELNE.has(s.mime)) return { ok: false, error: "Tego formatu (HEIC / TIFF) nie można złożyć w aktach — otwórz plik, zapisz jako PDF albo JPG i dodaj na stronie Akta osobowe, a ten skan odrzuć." };
   const kopia = await st("object/copy", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bucketId: KWARANTANNA, sourceKey: s.path, destinationBucket: AKTA, destinationKey: s.path }) });
   if (!kopia.ok) { console.error("kopia", kopia.status, (await kopia.text()).slice(0, 200)); return { ok: false, error: "Nie udało się przenieść pliku do akt — spróbuj ponownie." }; }
@@ -208,13 +214,110 @@ async function zloz(s: Any, pola: Any, kto: string, decyzja: "auto" | "osoba", d
   // the document now lives in akta-osobowe; the quarantine copy is not kept twice
   await usunPlik(KWARANTANNA, s.path);
   await wpis("przyjeto", kto, s.id, { decyzja, worker_id: pola.worker_id, nip: pola.nip ?? null, czesc: pola.czesc, rodzaj: pola.rodzaj ?? null, ...dopisz });
-  return { ok: true };
+  // the filed document as the completeness reads it, with the confidence of its reading
+  return { ok: true, dok: { id: s.id, rodzaj: pola.rodzaj ?? null, data_dok: pola.data_dok ?? null, spis: pola.spis ?? [], sprawdzil: decyzja === "osoba" ? kto : null, pewnosc: s.odczyt?.pewnosc ?? null } };
+}
+
+// ---------------------------------------------------------------- validity dates into the Rejestr
+const wymagania = () => rows<L.Wymaganie>("akta_wymagania?select=*&order=kolejnosc");
+/** Writes the dates (L.datyDoRejestru) into one worker's record, field by field, each only if the field still holds
+ *  what the rule saw (HR may be editing the record at that moment), and logs the old and the new value. */
+async function wpiszDaty(w: Any, zmiany: L.ZmianaDaty[], info: Any, zeSkanow: Set<string>): Promise<L.ZmianaDaty[]> {
+  const ok: L.ZmianaDaty[] = [];
+  let payload = { ...(w.payload ?? {}) };
+  for (const z of zmiany) {
+    if (!L.POLE_TERMINU.test(z.pole) || !L.dataWazna(z.data)) continue;
+    const nowy = { ...payload, [z.pole]: z.data };
+    const r = await patch(`zatrudnienie_zgloszenia?id=eq.${w.id}&payload->>${z.pole}=${z.bylo == null ? "is.null" : "eq." + enc(z.bylo)}`, { payload: nowy }, true);
+    const n = r.ok ? (await r.json()).length : (await r.body?.cancel(), 0);
+    if (!n) continue;
+    payload = nowy; ok.push(z);
+    await wpis("data_do_rejestru_auto", "system", zeSkanow.has(z.akta_id) ? z.akta_id : null, { worker_id: w.id, pole: z.pole, bylo: z.bylo, nowa: z.data, wymaganie: z.kod, dokument_id: z.akta_id, ...info });
+  }
+  return ok;
+}
+/** A scan was filed: its validity dates into the worker's Rejestr record. A failure here never undoes the filing. */
+async function datyPoPrzyjeciu(dok: Any, workerId: string, propozycja: Any, info: Any): Promise<L.ZmianaDaty[]> {
+  try {
+    const w = (await rows(`zatrudnienie_zgloszenia?id=eq.${workerId}&select=id,status,payload`))[0];
+    if (!w) return [];
+    const ok = await wpiszDaty(w, L.datyDoRejestru(w, [dok], await wymagania(), today()), { przyczyna: "przyjecie", ...info }, new Set([dok.id]));
+    // the inbox shows what went into the Rejestr beside the filed scan
+    if (ok.length) await (await patch(`akta_skany?id=eq.${dok.id}`, { propozycja: { ...(propozycja ?? {}), rejestr: ok.map((z) => ({ pole: z.pole, data: z.data, bylo: z.bylo })) } })).body?.cancel();
+    return ok;
+  } catch (e) {
+    console.error("daty", dok.id, e);
+    return [];
+  }
+}
+/** Once, for documents filed before the automatic dates: every worker whose filed documents hold a later date. */
+async function datyZalegle(dry: boolean, kto: string) {
+  const { wym, firmy } = await daneKompletnosci(), dzis = today();
+  const out = { dry, osob: 0, zmian: 0, zapisano: 0, pola: {} as Record<string, number> };
+  for (const f of firmy.values()) {
+    for (const { w, docs } of f.osoby) {
+      const zmiany = L.datyDoRejestru(w, docs, wym, dzis);
+      if (!zmiany.length) continue;
+      out.osob++; out.zmian += zmiany.length;
+      for (const z of zmiany) out.pola[z.pole] = (out.pola[z.pole] ?? 0) + 1;
+      if (dry) continue;
+      const zeSkanow = new Set<string>(docs.filter((d: Any) => String(d.uploaded_by ?? "").startsWith("skan:")).map((d: Any) => d.id));
+      out.zapisano += (await wpiszDaty(w, zmiany, { przyczyna: "zaleglosci", zlecil: kto }, zeSkanow)).length;
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- splitting a PDF of several people
+type Zakresy = { ok: true; zakresy: [number, number][] } | { ok: false; error: string };
+/** Cuts a quarantined PDF into parts (new scans, status "nowy": read again like any upload, within the day's cap of
+ *  readings) and closes the original as "podzielony". One path for HR (action podziel) and for the scheduler. */
+async function podzielSkan(s: Any, wybierz: (stron: number) => Zakresy, kto: string, opcje: { bytes?: Uint8Array; info?: Any } = {}): Promise<{ ok: true; czesci: number } | { ok: false; http: number; error: string; kod?: string; stron?: number }> {
+  if (s.mime !== "application/pdf") return { ok: false, http: 400, error: "Podzielić można tylko plik PDF." };
+  let bytes = opcje.bytes;
+  if (!bytes) {
+    const f = await st(`object/${KWARANTANNA}/${sciezka(s.path)}`);
+    if (!f.ok) { await f.body?.cancel(); return { ok: false, http: 502, error: "Nie udało się odczytać pliku." }; }
+    bytes = new Uint8Array(await f.arrayBuffer());
+  }
+  const { PDFDocument } = await import("npm:pdf-lib@1.17.1");
+  let src: Any;
+  try { src = await PDFDocument.load(bytes, { ignoreEncryption: false }); } catch { return { ok: false, http: 400, error: "Tego pliku PDF nie da się podzielić (uszkodzony albo zabezpieczony hasłem)." }; }
+  const z = wybierz(src.getPageCount());
+  if (!z.ok) return { ok: false, http: 400, error: z.error, stron: src.getPageCount() };
+  const lock = await patch(`akta_skany?id=eq.${s.id}&status=eq.${s.status}`, { status: "analiza", analiza_at: new Date().toISOString() }, true);
+  if (!lock.ok || !(await lock.json()).length) return { ok: false, http: 409, error: "Ten skan został właśnie rozpatrzony przez kogoś innego.", kod: "zamkniety" };
+  const dzieci: string[] = [];
+  try {
+    const rdzen = L.bezpiecznaNazwa(s.nazwa).replace(/\.pdf$/i, "").slice(0, 60);
+    for (const [od, d] of z.zakresy) {
+      const out = await PDFDocument.create();
+      for (const pg of await out.copyPages(src, Array.from({ length: d - od + 1 }, (_, i) => od - 1 + i))) out.addPage(pg);
+      const czesc: Uint8Array = await out.save();
+      const id = crypto.randomUUID(), nazwa = `${rdzen}_s${od}${d > od ? "-" + d : ""}.pdf`, path = `${id}/${nazwa}`;
+      const up = await st(`object/${KWARANTANNA}/${sciezka(path)}`, { method: "POST", headers: { "Content-Type": "application/pdf" }, body: czesc as BodyInit });
+      if (!up.ok) throw new Error("zapis części: " + up.status);
+      await up.body?.cancel();
+      const ins = await db("akta_skany", { method: "POST", body: JSON.stringify({ id, path, link_id: s.link_id, link_nazwa: s.link_nazwa, partia: s.partia, firma_hint: s.firma_hint, notatka: s.notatka, nazwa, rozmiar: czesc.length, mime: "application/pdf", sha256: await L.sha256Hex(czesc), status: "nowy", rodzic: s.id }) });
+      if (!ins.ok) throw new Error("wiersz części: " + ins.status);
+      await ins.body?.cancel();
+      dzieci.push(id);
+    }
+  } catch (e) {
+    console.error("podzial", e);
+    for (const id of dzieci) { const d = (await rows(`akta_skany?id=eq.${id}&select=path`))[0]; if (d) await usunPlik(KWARANTANNA, d.path); await (await db(`akta_skany?id=eq.${id}`, { method: "DELETE" })).body?.cancel(); }
+    await (await patch(`akta_skany?id=eq.${s.id}`, { status: s.status })).body?.cancel();
+    return { ok: false, http: 502, error: "Podział nie powiódł się — spróbuj ponownie." };
+  }
+  await (await patch(`akta_skany?id=eq.${s.id}`, { status: "podzielony", decyzja: kto === "system" ? "auto" : "osoba", decyzja_przez: kto, decyzja_at: new Date().toISOString() })).body?.cancel();
+  await wpis("podzielono", kto, s.id, { zakresy: z.zakresy, czesci: dzieci, ...(opcje.info ?? {}) });
+  return { ok: true, czesci: dzieci.length };
 }
 
 // ---------------------------------------------------------------- the scheduler: read and file
 async function przetworz() {
   const u = await ust();
-  const info = { wzietych: 0, przyjete: 0, kolejka: 0, bledy: 0, limit: false, wylaczone: u.odbior !== "on", klienci: 0 };
+  const info = { wzietych: 0, przyjete: 0, kolejka: 0, bledy: 0, limit: false, wylaczone: u.odbior !== "on", klienci: 0, podzielone: 0, daty: 0 };
   if (u.odbior !== "on") return info;
   const start = Date.now();
   // a reading that died half-way is taken again (three tries, then it is HR's)
@@ -304,9 +407,26 @@ async function przetworz() {
       if (d.status === "przyjety") {
         await (await patch(`akta_skany?id=eq.${s.id}`, { ...pola, propozycja: { ...d.propozycja, powody: [] } })).body?.cancel();
         const z = await zloz({ ...s, ...pola, propozycja: d.propozycja }, d.propozycja, "auto", "auto");
-        if (z.ok) { info.przyjete++; continue; }
+        if (z.ok) {
+          info.przyjete++;
+          if (u.daty_auto === "on") info.daty += (await datyPoPrzyjeciu(z.dok, d.propozycja.worker_id, { ...d.propozycja, powody: [] }, {})).length;
+          continue;
+        }
         await odloz("do_przypisania", [z.error], { propozycja: d.propozycja });
         continue;
+      }
+      if (d.status === "do_podzialu") {
+        // the pages of every person, from the reading: offered to HR in the Podziel dialog, or cut at once when clean
+        const pz = L.podzialZOdczytu(a, pola.stron ?? null);
+        d.propozycja.podzial = { zakresy: pz.sugestia, opis: pz.opis };
+        // a part of a split file is never split again on its own
+        const auto = u.podzial_auto === "on" && !s.rodzic && s.mime === "application/pdf";
+        if (auto && pz.ok) {
+          await (await patch(`akta_skany?id=eq.${s.id}`, { ...pola, propozycja: { ...d.propozycja, powody: d.powody } })).body?.cancel();
+          const p = await podzielSkan({ ...s, ...pola, status: "analiza" }, (n) => { const x = L.podzialZOdczytu(a, n); return x.ok ? { ok: true, zakresy: x.zakresy } : { ok: false, error: x.powod }; }, "system", { bytes, info: { auto: true } });
+          if (p.ok) { info.podzielone++; continue; }
+          d.powody.push(`Automatyczny podział nie powiódł się (${p.error.replace(/\.$/, "")}) — podziel ręcznie.`);
+        } else if (auto && !pz.ok) d.powody.push(`Nie podzielono automatycznie: ${pz.powod} — sprawdź zakresy i podziel ręcznie.`);
       }
       await odloz(d.status, d.powody, { propozycja: d.propozycja, pola });
     } catch (e) {
@@ -323,7 +443,7 @@ async function daneKompletnosci() {
   const [wym, workers, docs, kl, wiedza] = await Promise.all([
     rows<L.Wymaganie>("akta_wymagania?select=*&order=kolejnosc"),
     wszystkie("zatrudnienie_zgloszenia?select=id,worker_name,status,payload&order=id"),
-    wszystkie("akta_dokumenty?status=eq.przypisany&select=id,nip,worker_id,rodzaj,czesc,data_dok,spis,sprawdzil&order=id"),
+    wszystkie("akta_dokumenty?status=eq.przypisany&select=id,nip,worker_id,rodzaj,czesc,data_dok,spis,sprawdzil,uploaded_by,ai->>pewnosc&order=id"),
     wszystkie<Any>("klienci_baza?select=nip,nazwa,kadrowy&nip=not.is.null&order=id"),
     rows("portal_wiedza?dzial=in.(%22Akta%20osobowe%22,Cudzoziemcy)&select=id,temat,podstawa,eli"),
   ]);
@@ -617,6 +737,13 @@ Deno.serve(async (req) => {
       if (!L.nipOk(nip)) return json({ error: "Nieprawidłowy NIP." }, 400, origin);
       return json({ ok: true, dry: true, ...(await K.zalozKlienta(nip, { zrodlo_nip: "dokument", maxDzien: 0, dry: true }, ZALEZNOSCI)) }, 200, origin);
     }
+    if (akcja === "daty_zalegle") {
+      // numbers only: how many people and fields; who and what is in the trail (akta_skany_log)
+      const dry = body.dry === true;
+      const r = await datyZalegle(dry, me);
+      if (!dry) await wpis("daty_zalegle", me, null, { osob: r.osob, zapisano: r.zapisano, pola: r.pola });
+      return json({ ok: true, ...r }, 200, origin);
+    }
     if (akcja === "zdarzenie") {
       if (!ZDARZENIA.has(body.typ)) return json({ error: "Nieznane zdarzenie." }, 400, origin);
       if (body.id != null && !UUID.test(body.id)) return json({ error: "Nieprawidłowe żądanie." }, 400, origin);
@@ -687,7 +814,8 @@ Deno.serve(async (req) => {
       const zgoda = L.zgodnaZPropozycja(p, { worker_id: w.id, czesc: body.czesc, rodzaj, data_dok });
       const z = await zloz(s, { worker_id: w.id, worker_name: w.worker_name, nip: digits(w.z_nip) || null, firma: w.z_nazwa ?? null, czesc: body.czesc, rodzaj, data_dok, strony: p.strony ?? null, spis: Array.isArray(p.spis) ? p.spis : [], uwagi: p.uwagi ?? null }, me, "osoba", zgoda);
       if (!z.ok) { await (await patch(`akta_skany?id=eq.${s.id}`, { status: s.status })).body?.cancel(); return json({ error: z.error }, 502, origin); }
-      return json({ ok: true, akta_id: s.id }, 200, origin);
+      const daty = (await ust()).daty_auto === "on" ? await datyPoPrzyjeciu(z.dok, w.id, s.propozycja, { przyjal: me }) : [];
+      return json({ ok: true, akta_id: s.id, rejestr: daty.map((x) => ({ pole: x.pole, data: x.data, bylo: x.bylo })) }, 200, origin);
     }
     if (akcja === "odrzuc") {
       const powod = String(body.powod ?? "").trim().slice(0, 500);
@@ -713,41 +841,10 @@ Deno.serve(async (req) => {
     }
     if (akcja === "podziel") {
       if (!otwarty) return json({ error: "Ten skan został już rozpatrzony.", kod: "zamkniety" }, 409, origin);
-      if (s.mime !== "application/pdf") return json({ error: "Podzielić można tylko plik PDF." }, 400, origin);
-      const f = await st(`object/${KWARANTANNA}/${sciezka(s.path)}`);
-      if (!f.ok) { await f.body?.cancel(); return json({ error: "Nie udało się odczytać pliku." }, 502, origin); }
-      const { PDFDocument } = await import("npm:pdf-lib@1.17.1");
-      let src: Any;
-      try { src = await PDFDocument.load(new Uint8Array(await f.arrayBuffer()), { ignoreEncryption: false }); } catch { return json({ error: "Tego pliku PDF nie da się podzielić (uszkodzony albo zabezpieczony hasłem)." }, 400, origin); }
-      const z = L.zakresyStron(body.zakresy, src.getPageCount());
-      if (!z.ok) return json({ error: z.error, stron: src.getPageCount() }, 400, origin);
-      const lock = await patch(`akta_skany?id=eq.${s.id}&status=eq.${s.status}`, { status: "analiza", analiza_at: new Date().toISOString() }, true);
-      if (!lock.ok || !(await lock.json()).length) return json({ error: "Ten skan został właśnie rozpatrzony przez kogoś innego.", kod: "zamkniety" }, 409, origin);
-      const dzieci: string[] = [];
-      try {
-        const rdzen = L.bezpiecznaNazwa(s.nazwa).replace(/\.pdf$/i, "").slice(0, 60);
-        for (const [od, d] of z.zakresy) {
-          const out = await PDFDocument.create();
-          for (const pg of await out.copyPages(src, Array.from({ length: d - od + 1 }, (_, i) => od - 1 + i))) out.addPage(pg);
-          const bytes: Uint8Array = await out.save();
-          const id = crypto.randomUUID(), nazwa = `${rdzen}_s${od}${d > od ? "-" + d : ""}.pdf`, path = `${id}/${nazwa}`;
-          const up = await st(`object/${KWARANTANNA}/${sciezka(path)}`, { method: "POST", headers: { "Content-Type": "application/pdf" }, body: bytes as BodyInit });
-          if (!up.ok) throw new Error("zapis części: " + up.status);
-          await up.body?.cancel();
-          const ins = await db("akta_skany", { method: "POST", body: JSON.stringify({ id, path, link_id: s.link_id, link_nazwa: s.link_nazwa, partia: s.partia, firma_hint: s.firma_hint, notatka: s.notatka, nazwa, rozmiar: bytes.length, mime: "application/pdf", sha256: await L.sha256Hex(bytes), status: "nowy", rodzic: s.id }) });
-          if (!ins.ok) throw new Error("wiersz części: " + ins.status);
-          await ins.body?.cancel();
-          dzieci.push(id);
-        }
-      } catch (e) {
-        console.error("podzial", e);
-        for (const id of dzieci) { const d = (await rows(`akta_skany?id=eq.${id}&select=path`))[0]; if (d) await usunPlik(KWARANTANNA, d.path); await (await db(`akta_skany?id=eq.${id}`, { method: "DELETE" })).body?.cancel(); }
-        await (await patch(`akta_skany?id=eq.${s.id}`, { status: s.status })).body?.cancel();
-        return json({ error: "Podział nie powiódł się — spróbuj ponownie." }, 502, origin);
-      }
-      await (await patch(`akta_skany?id=eq.${s.id}`, { status: "podzielony", decyzja: "osoba", decyzja_przez: me, decyzja_at: new Date().toISOString() })).body?.cancel();
-      await wpis("podzielono", me, s.id, { zakresy: z.zakresy, czesci: dzieci });
-      return json({ ok: true, czesci: dzieci.length }, 200, origin);
+      // the ranges as HR typed them (the dialog offers the ones derived from the reading)
+      const p = await podzielSkan(s, (n) => L.zakresyStron(body.zakresy, n), me);
+      if (!p.ok) return json({ error: p.error, ...(p.kod ? { kod: p.kod } : {}), ...(p.stron ? { stron: p.stron } : {}) }, p.http, origin);
+      return json({ ok: true, czesci: p.czesci }, 200, origin);
     }
     return json({ error: "Nieznana akcja." }, 400, origin);
   } catch (e) {

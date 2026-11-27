@@ -138,3 +138,24 @@ Deno.test("kompletność firmy z karty: wymagane pozycje obecne / wszystkie, oso
   ];
   assertEquals(R.kompletnoscFirmy(osoby), { osob: 3, osob_bez_skanow: 1, wymaganych: 3, jest: 2 });
 });
+
+Deno.test("automaty: podziały i daty do Rejestru — automatyczne obok ręcznych; filtr firmy; poza okresem nie liczone", () => {
+  const s1 = skan({ status: "podzielony", decyzja: "auto" }), s2 = skan({ nip: NIP_B, status: "przyjety" });
+  const w = (at: string, akcja: string, kto: string, skan_id: string | null, info: Any = null): R.Wpis => ({ at, skan_id, link_id: null, akcja, kto, info });
+  const log = [
+    w("2026-11-20T10:00:00Z", "podzielono", "system", s1.id, { auto: true, zakresy: [[1, 2], [3, 3]] }),
+    w("2026-11-20T11:00:00Z", "podzielono", "kadrowa@example.test", s2.id, { zakresy: [[1, 1], [2, 2]] }),
+    w("2026-11-20T12:00:00Z", "data_do_rejestru_auto", "system", s1.id, { przyczyna: "przyjecie", pole: "p_badania_do" }),
+    w("2026-11-20T12:00:00Z", "data_do_rejestru_auto", "system", s2.id, { przyczyna: "przyjecie", pole: "p_karta_do" }),
+    w("2026-11-21T12:00:00Z", "data_do_rejestru_auto", "system", null, { przyczyna: "zaleglosci", pole: "p_badania_do" }),
+    w("2026-11-21T13:00:00Z", "data_do_rejestru", "kadrowa@example.test", null),
+    w("2026-10-01T13:00:00Z", "data_do_rejestru_auto", "system", s1.id, { przyczyna: "przyjecie" }),
+  ];
+  const r = R.raport(dane({ skany: [s1, s2], log }));
+  assertEquals(r.automaty, { podzialy_auto: 1, podzialy_recznie: 1, daty_do_rejestru_auto: 2, daty_do_rejestru_zalegle: 1, daty_do_rejestru_recznie: 1 });
+  // the system is not a person of HR; the manual split stays with the person who did it
+  assert(!r.kadry.some((x) => x.kto === "system"));
+  assertEquals(r.kadry.find((x) => x.kto === "kadrowa@example.test")!.podzielone, 1);
+  // one firm: only what is tied to its scans
+  assertEquals(R.raport(dane({ skany: [s1, s2], log, filtr: { nip: NIP_A } })).automaty, { podzialy_auto: 1, podzialy_recznie: 0, daty_do_rejestru_auto: 1, daty_do_rejestru_zalegle: 0, daty_do_rejestru_recznie: 0 });
+});

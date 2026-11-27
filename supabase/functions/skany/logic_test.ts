@@ -201,3 +201,67 @@ Deno.test("raport: zgodność decyzji z propozycją, liczba stron PDF, nowe usta
   assertEquals([u.budzet_usd_dzien, u.kurs_usd_pln, u.klienci_auto, u.klienci_dzien], [2.5, 20, "on", 200]);
   assertEquals([L.DOMYSLNE.klienci_auto, L.DOMYSLNE.klienci_dzien, L.DOMYSLNE.budzet_usd_dzien], ["on", 20, 0]);
 });
+
+// ---------------------------------------------------------------- automatic split and dates into the Rejestr
+const DOK = (strony: string, osoba = "", typ = "umowa_o_prace") => ({ strony, rodzaj: typ, typ, czesc: "B", data: "", wazny_do: "", osoba });
+Deno.test("podział z odczytu: czysty, nakładanie, brakujące strony, jedna osoba, niepewny odczyt, poza plikiem", () => {
+  // Jan pages 1-2, Anna page 3, Jan again 4-5: three parts, the order of the file kept
+  const czysty = L.podzialZOdczytu(A({ wiele_osob: true, dokumenty: [DOK("1"), DOK("2"), DOK("3", "Anna Przykładowa"), DOK("4-5", "Testowy Jan")] }), 5);
+  assert(czysty.ok);
+  assertEquals([czysty.zakresy, czysty.osoby, czysty.sugestia], [[[1, 2], [3, 3], [4, 5]], ["Jan Testowy", "Anna Przykładowa", "Testowy Jan"], "1-2, 3, 4-5"]);
+  assertEquals(czysty.opis, "s. 1-2: Jan Testowy · s. 3: Anna Przykładowa · s. 4-5: Testowy Jan");
+  // the ranges parse the same way HR types them
+  assertEquals((L.zakresyStron(czysty.sugestia, 5) as Any).zakresy, czysty.zakresy);
+  // pages counted from the reading when the file did not say (PDF with compressed page objects)
+  assert(L.podzialZOdczytu(A({ dokumenty: [DOK("1-2"), DOK("3", "Anna Przykładowa")] }), null).ok);
+  const nie = (o: Any, stron: number | null = 3) => L.podzialZOdczytu(A(o), stron) as Any;
+  const nakladanie = nie({ dokumenty: [DOK("1-2"), DOK("2-3", "Anna Przykładowa")] });
+  assertEquals([nakladanie.ok, nakladanie.powod, nakladanie.sugestia], [false, "zakresy stron dokumentów nakładają się", "1-2, 2-3"]);
+  const luka = nie({ dokumenty: [DOK("1"), DOK("3", "Anna Przykładowa")] });
+  // a page in no document: not cut, but HR is offered the two parts
+  assertEquals([luka.ok, luka.powod, luka.sugestia], [false, "nie każda strona pliku należy do któregoś dokumentu", "1, 3"]);
+  assertEquals(nie({ dokumenty: [DOK("1-2"), DOK("3", "Anna Przykładowa")] }, 4).powod, "nie każda strona pliku należy do któregoś dokumentu");
+  assertEquals(nie({ dokumenty: [DOK("1-2"), DOK("3-4", "Anna Przykładowa")] }).powod, "zakres stron wychodzi poza plik");
+  assertEquals(nie({ dokumenty: [DOK("1"), DOK("2-3", "Jan Testowy")] }).powod, "według odczytu wszystkie dokumenty należą do jednej osoby");
+  assertEquals(nie({ dokumenty: [DOK("1-3")], wiele_osob: true }).powod, "według odczytu wszystkie dokumenty należą do jednej osoby");
+  const niepewny = nie({ pewnosc: "niska", dokumenty: [DOK("1-2"), DOK("3", "Anna Przykładowa")] });
+  assertEquals([niepewny.ok, niepewny.powod, niepewny.sugestia], [false, "odczyt jest niepewny", "1-2, 3"]);
+  assertEquals(nie({ dokumenty: [DOK("1, 3"), DOK("2", "Anna Przykładowa")] }).powod, "strony dokumentu nie są podane jako jeden zakres");
+  assertEquals(nie({ dokumenty: [DOK(""), DOK("2", "Anna Przykładowa")] }).powod, "strony dokumentu nie są podane jako jeden zakres");
+  assertEquals(nie({ pracownik: { imie: "", nazwisko: "" }, dokumenty: [DOK("1-2"), DOK("3", "Anna Przykładowa")] }).powod, "nie wiadomo, czyj jest któryś dokument");
+  assertEquals(nie({ czytelny: "nie", dokumenty: [] }).powod, "brak listy dokumentów ze stronami");
+});
+Deno.test("ustawienia: automatyczny podział i daty do Rejestru domyślnie włączone, wyłączane osobno", () => {
+  assertEquals([L.DOMYSLNE.podzial_auto, L.DOMYSLNE.daty_auto], ["on", "on"]);
+  const u = L.ustawienia({ podzial_auto: "off", daty_auto: "tak" });
+  assertEquals([u.podzial_auto, u.daty_auto], ["off", "on"]);
+});
+Deno.test("daty do Rejestru: puste pole, późniejsza, wcześniejsza, błędna data, niepewny odczyt, archiwum, nie dotyczy", () => {
+  const w = (p: Any = {}, status = "zatrudniony") => ({ id: "w1", status, payload: { u_typ: "praca", p_obywatelstwo: "polskie", ...p } });
+  const orz = (wazny_do: string, o: Any = {}) => ({ id: "d-" + wazny_do, rodzaj: "orzeczenie lekarskie", spis: [{ typ: "orzeczenie_lekarskie", wazny_do }], pewnosc: "wysoka", ...o });
+  const zm = (ww: Any, docs: Any[]) => L.datyDoRejestru(ww, docs, WYM, DZIS);
+  assertEquals(zm(w(), [orz("2028-01-01")]), [{ pole: "p_badania_do", data: "2028-01-01", bylo: null, kod: "orzeczenie", akta_id: "d-2028-01-01" }]);
+  assertEquals(zm(w({ p_badania_do: "" }), [orz("2028-01-01")])[0].bylo, "");
+  assertEquals(zm(w({ p_badania_do: "2027-05-01" }), [orz("2028-01-01")]).map((z) => [z.bylo, z.data]), [["2027-05-01", "2028-01-01"]]);
+  // never earlier, nothing when equal
+  assertEquals(zm(w({ p_badania_do: "2029-01-01" }), [orz("2028-01-01")]), []);
+  assertEquals(zm(w({ p_badania_do: "2028-01-01" }), [orz("2028-01-01")]), []);
+  // a value typed in another shape is not overwritten
+  assertEquals(zm(w({ p_badania_do: "01.01.2027" }), [orz("2028-01-01")]), []);
+  // impossible or absurd dates of a reading
+  for (const zla of ["2027-02-30", "2028-13-01", "1899-01-01", "2200-01-01", "28.01.2028", ""]) assertEquals(zm(w(), [orz(zla)]), [], zla);
+  // a low-confidence reading never writes; the confident one of two documents does
+  assertEquals(zm(w(), [orz("2028-01-01", { pewnosc: "niska" })]), []);
+  assertEquals(zm(w(), [orz("2030-01-01", { pewnosc: "niska" }), orz("2028-01-01")]).map((z) => z.data), ["2028-01-01"]);
+  // several documents: the latest valid date
+  assertEquals(zm(w({ p_badania_do: "2027-01-01" }), [orz("2028-01-01"), orz("2029-06-30"), orz("2027-02-30")]).map((z) => [z.data, z.akta_id]), [["2029-06-30", "d-2029-06-30"]]);
+  // HR changed the kind of the document: a date read for another kind is not taken
+  assertEquals(zm(w(), [orz("2028-01-01", { rodzaj: "umowa o pracę", sprawdzil: "kadrowa@example.test" })]), []);
+  // archived worker; a contract of mandate (the medical certificate is not a requirement there); a Pole's residence card
+  assertEquals(zm(w({}, "archiwum"), [orz("2028-01-01")]), []);
+  assertEquals(zm(w({ u_typ: "zlecenie" }), [orz("2028-01-01")]), []);
+  const karta = { id: "k1", rodzaj: "karta pobytu", spis: [{ typ: "dokument_pobytowy", wazny_do: "2029-03-31" }], pewnosc: "srednia" };
+  assertEquals(zm(w(), [karta]), []);
+  assertEquals(zm(w({ p_obywatelstwo: "ukraińskie", p_karta_do: "2027-03-31" }), [karta, orz("2028-01-01")]).map((z) => [z.pole, z.bylo, z.data]), [["p_badania_do", null, "2028-01-01"], ["p_karta_do", "2027-03-31", "2029-03-31"]]);
+  assert(L.POLE_TERMINU.test("p_badania_do") && !L.POLE_TERMINU.test("u_do") && !L.POLE_TERMINU.test("p_badania_do;drop"));
+});

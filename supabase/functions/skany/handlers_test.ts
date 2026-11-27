@@ -44,7 +44,9 @@ const J = (b: unknown, s = 200, h: Record<string, string> = {}) => new Response(
 // one PostgREST condition against a row
 function warunek(r: Any, k: string, v: string): boolean {
   if (k === "or") return v.slice(1, -1).split(",").some((c) => { const i = c.indexOf("."); return warunek(r, c.slice(0, i), c.slice(i + 1)); });
-  const neg = v.startsWith("not."), w = neg ? v.slice(4) : v, i = w.indexOf("."), op = w.slice(0, i), arg = w.slice(i + 1), x = r[k];
+  // payload->>x: the text of a key inside a JSON column (null when missing)
+  const jp = /^(\w+)->>(\w+)$/.exec(k), x = jp ? (r[jp[1]]?.[jp[2]] == null ? null : String(r[jp[1]][jp[2]])) : r[k];
+  const neg = v.startsWith("not."), w = neg ? v.slice(4) : v, i = w.indexOf("."), op = w.slice(0, i), arg = w.slice(i + 1);
   const ok = op === "eq" ? String(x) === arg : op === "neq" ? String(x) !== arg : op === "lt" ? x != null && String(x) < arg : op === "gte" ? x != null && String(x) >= arg : op === "is" ? (arg === "null" ? x == null : String(x) === arg)
     : op === "in" ? arg.slice(1, -1).split(",").map((s) => s.replace(/^"|"$/g, "")).includes(String(x)) : (() => { throw new Error("nieznany operator: " + k + "=" + v); })();
   return neg ? !ok : ok;
@@ -203,7 +205,10 @@ Deno.test("odbiór: pewny odczyt trafia do akt, niepewny do kolejki; ten sam pli
   const pusta = await wgraj("pusta.pdf", skan(ODCZYT({ czytelny: "nie", dokumenty: [] })));
   const falszywy = await wgraj("udaje.pdf", new TextEncoder().encode("MZ to nie jest PDF"));
   const run = await wolaj({ action: "przetworz" }, CRON);
-  assertEquals(run.info, { wzietych: 5, przyjete: 1, kolejka: 4, bledy: 0, limit: false, wylaczone: false, klienci: 0 });
+  assertEquals(run.info, { wzietych: 5, przyjete: 1, kolejka: 4, bledy: 0, limit: false, wylaczone: false, klienci: 0, podzielone: 0, daty: 0 });
+  // two people said, one person in the list of documents: nothing to cut automatically, HR sees why and the ranges
+  assertEquals(wiersz(dwie.id).propozycja.podzial, { zakresy: "1", opis: "" });
+  assert(wiersz(dwie.id).propozycja.powody.includes("Nie podzielono automatycznie: według odczytu wszystkie dokumenty należą do jednej osoby — sprawdź zakresy i podziel ręcznie."));
   // every reading is in the ledger, with its cost at the price list (6000 in, 400 out at 5 / 25 USD per million)
   assertEquals(T.akta_skany_koszty.map((k) => [k.kto, k.powod, k.ok, k.usd]), Array(4).fill(["auto", "pierwszy", true, 0.04]));
   assertEquals(wiersz(w.id).stron, 1); // counted from the reading (the stand-in PDF has no page objects)
@@ -233,6 +238,12 @@ Deno.test("kadrowa: podgląd, przyjęcie z poprawką, odrzucenie z powodem, przy
   assertEquals(ok.http, 200);
   const d = T.akta_dokumenty.find((x) => x.id === s.id);
   assertEquals([d.worker_name, d.czesc, d.sprawdzil, d.spis[0].wazny_do, s.status, s.decyzja, s.decyzja_przez], ["Jan Testowy", "A", "kadrowa@example.test", "2028-01-01", "przyjety", "osoba", "kadrowa@example.test"]);
+  // filed by HR: the medical certificate's date goes into the empty field of the Rejestr, traceable in the trail
+  const jan = T.zatrudnienie_zgloszenia[0];
+  assertEquals([ok.rejestr, jan.payload.p_badania_do, jan.payload.u_typ], [[{ pole: "p_badania_do", data: "2028-01-01", bylo: null }], "2028-01-01", "praca"]);
+  const wd = T.akta_skany_log.find((x) => x.akcja === "data_do_rejestru_auto");
+  assertEquals([wd.kto, wd.skan_id, wd.info.worker_id, wd.info.pole, wd.info.bylo, wd.info.nowa, wd.info.przyczyna, wd.info.przyjal, wd.info.dokument_id], ["system", s.id, jan.id, "p_badania_do", null, "2028-01-01", "przyjecie", "kadrowa@example.test", s.id]);
+  assertEquals(s.propozycja.rejestr, [{ pole: "p_badania_do", data: "2028-01-01", bylo: null }]);
   assertEquals((await wolaj({ action: "przyjmij", id: s.id, worker_id: "00000000-0000-4000-8000-000000000001", czesc: "A" }, k)).kod, "zamkniety");
   assertEquals((await wolaj({ action: "odrzuc", id: pusta.id, powod: "" }, k)).http, 400);
   assertEquals((await wolaj({ action: "odrzuc", id: pusta.id, powod: "pusta strona" }, k)).http, 200);
@@ -268,7 +279,8 @@ Deno.test("kompletność i zadania o brakach: podgląd nic nie zapisuje, włącz
   const karta = await wolaj({ action: "kompletnosc", nip: NIP }, jako("kadrowa"));
   assertEquals(karta.osoby.map((o: Any) => [o.osoba, o.dokumentow, o.brakow, o.pozycje.map((p: Any) => p.kod + ":" + p.stan).join(",")]), [["Anna Przykładowa", 0, 0, ""], ["Jan Testowy", 2, 0, "umowa_o_prace:jest,orzeczenie:jest"]]);
   const jan = karta.osoby[1].pozycje[1];
-  assertEquals([jan.wazny_do, jan.ze_skanu, jan.pole, jan.rozni_sie], ["2028-01-01", "2028-01-01", "p_badania_do", true]);
+  // the date was written when the scan was filed: the Rejestr agrees with the scan, no button is needed
+  assertEquals([jan.wazny_do, jan.ze_skanu, jan.w_rejestrze, jan.pole, jan.rozni_sie], ["2028-01-01", "2028-01-01", "2028-01-01", "p_badania_do", false]);
   const podglad = await wolaj({ action: "zadania_podglad" }, jako("szef"));
   assertEquals(podglad.zadania.length, 1);
   const z = podglad.zadania[0];
@@ -418,4 +430,107 @@ Deno.test("raport skanowania: tylko administrator; liczby bez danych pracownikó
   assertEquals(l.osoby.map((o: Any) => o.osoba), ["Druga Osoba Testowa"]);
   const f = await wolaj({ action: "raport", nip: "1234567802" }, jako("szef"));
   assertEquals(f.podsumowanie.plikow, 2);
+});
+
+// ---------------------------------------------------------------- automatic split, dates into the Rejestr
+// a real PDF of `stron` empty pages with what the model stand-in will read written after its end
+async function pdfZOdczytem(stron: number, odczyt: Any, sol: string): Promise<Uint8Array> {
+  const { PDFDocument } = await import("npm:pdf-lib@1.17.1");
+  const pdf = await PDFDocument.create();
+  pdf.setTitle("test " + sol);
+  for (let i = 0; i < stron; i++) pdf.addPage([200, 200]);
+  const b: Uint8Array = await pdf.save({ useObjectStreams: false }), j = new TextEncoder().encode("\n%" + JSON.stringify(odczyt));
+  assert(!new TextDecoder("latin1").decode(b).includes("{"), "the stand-in reads from the first brace");
+  const out = new Uint8Array(b.length + j.length); out.set(b); out.set(j, b.length);
+  return out;
+}
+const DOKUMENT = (strony: string, osoba = "", o: Any = {}) => ({ strony, rodzaj: "Umowa o pracę", typ: "umowa_o_prace", czesc: "B", data: "2026-01-02", wazny_do: "", osoba, ...o });
+
+Deno.test("podział automatyczny: czysty odczyt -> części do odczytu (w limicie dziennym); niepewny i część podzielonego zostają dla kadr z podpowiedzią", opts, async () => {
+  const { PDFDocument } = await import("npm:pdf-lib@1.17.1");
+  const czysty = await wgraj("teczka2.pdf", await pdfZOdczytem(3, ODCZYT({ wiele_osob: true, dokumenty: [DOKUMENT("1-2"), DOKUMENT("3", "Anna Przykładowa")] }), "czysty"));
+  const niepewny = await wgraj("teczka3.pdf", await pdfZOdczytem(3, ODCZYT({ wiele_osob: true, pewnosc: "niska", dokumenty: [DOKUMENT("1-2"), DOKUMENT("3", "Anna Przykładowa")] }), "niepewny"));
+  const odczytowPrzed = odczytow, run = await wolaj({ action: "przetworz" }, CRON);
+  assertEquals([run.info.wzietych, run.info.podzielone, run.info.kolejka, odczytow - odczytowPrzed], [2, 1, 1, 2]);
+  // the clean one: closed by the system, two parts waiting for their own reading, the trail says it was automatic
+  const s = wiersz(czysty.id), dzieci = T.akta_skany.filter((x) => x.rodzic === s.id);
+  assertEquals([s.status, s.decyzja, s.decyzja_przez, s.propozycja.podzial.zakresy], ["podzielony", "auto", "system", "1-2, 3"]);
+  assertEquals(dzieci.map((x) => [x.nazwa, x.status, x.link_nazwa]), [["teczka2_s1-2.pdf", "nowy", "Druga Osoba Testowa"], ["teczka2_s3.pdf", "nowy", "Druga Osoba Testowa"]]);
+  for (const [i, n] of [[0, 2], [1, 1]]) assertEquals((await PDFDocument.load(PLIKI.get("akta-skany/" + dzieci[i].path)!.bytes)).getPageCount(), n);
+  const lg = T.akta_skany_log.find((x) => x.akcja === "podzielono" && x.skan_id === s.id);
+  assertEquals([lg.kto, lg.info.auto, lg.info.zakresy, lg.info.czesci.length], ["system", true, [[1, 2], [3, 3]], 2]);
+  // the uncertain one: left to HR, with the ranges the dialog offers and the reason
+  const n = wiersz(niepewny.id);
+  assertEquals([n.status, n.propozycja.podzial.zakresy, n.propozycja.podzial.opis], ["do_podzialu", "1-2, 3", "s. 1-2: Jan Testowy · s. 3: Anna Przykładowa"]);
+  assert(n.propozycja.powody.includes("Nie podzielono automatycznie: odczyt jest niepewny — sprawdź zakresy i podziel ręcznie."));
+  // the parts are read like any upload: within the day's cap of readings (exhausted -> they wait, nothing is read)
+  await wolaj({ action: "ustawienia", zapisz: { ai_dzien: 0 } }, jako("szef"));
+  const r2 = await wolaj({ action: "przetworz" }, CRON);
+  assertEquals([r2.info.limit, odczytow - odczytowPrzed, dzieci.map((x) => x.status)], [true, 2, ["nowy", "nowy"]]);
+  await wolaj({ action: "ustawienia", zapisz: { ai_dzien: 300 } }, jako("szef"));
+  // a part that again reads as two people is never cut on its own
+  dzieci[1].status = "odrzucony";
+  PLIKI.set("akta-skany/" + dzieci[0].path, { bytes: await pdfZOdczytem(2, ODCZYT({ wiele_osob: true, dokumenty: [DOKUMENT("1"), DOKUMENT("2", "Anna Przykładowa")] }), "dziecko"), mime: "application/pdf" });
+  await wolaj({ action: "przetworz" }, CRON);
+  assertEquals([dzieci[0].status, dzieci[0].propozycja.podzial.zakresy, T.akta_skany.filter((x) => x.rodzic === dzieci[0].id).length], ["do_podzialu", "1, 2", 0]);
+  assert(!dzieci[0].propozycja.powody.some((x: string) => x.startsWith("Nie podzielono automatycznie")));
+  dzieci[0].status = "odrzucony";
+  // switched off: a clean reading waits for HR, with the ranges offered
+  await wolaj({ action: "ustawienia", zapisz: { podzial_auto: "off" } }, jako("szef"));
+  const wyl = await wgraj("teczka4.pdf", await pdfZOdczytem(2, ODCZYT({ wiele_osob: true, dokumenty: [DOKUMENT("1"), DOKUMENT("2", "Anna Przykładowa")] }), "wylaczony"));
+  await wolaj({ action: "przetworz" }, CRON);
+  assertEquals([wiersz(wyl.id).status, wiersz(wyl.id).propozycja.podzial.zakresy], ["do_podzialu", "1, 2"]);
+  await wolaj({ action: "ustawienia", zapisz: { podzial_auto: "on" } }, jako("szef"));
+  // HR splits with the offered ranges through the same path
+  const r = await wolaj({ action: "podziel", id: wyl.id, zakresy: wiersz(wyl.id).propozycja.podzial.zakresy }, jako("kadrowa"));
+  assertEquals([r.http, r.czesci, wiersz(wyl.id).decyzja, wiersz(wyl.id).decyzja_przez], [200, 2, "osoba", "kadrowa@example.test"]);
+  for (const x of T.akta_skany.filter((x) => x.rodzic === wyl.id)) x.status = "odrzucony";
+  for (const x of [n]) x.status = "odrzucony";
+  assertEquals(naZewnatrz, []);
+});
+
+Deno.test("daty do Rejestru: przy przyjęciu późniejsza data wchodzi, wcześniejsza nie; wyłączone; zaległe jednorazowo; niepewny odczyt nigdy; raport liczy", opts, async () => {
+  const jan = T.zatrudnienie_zgloszenia[0], przed = { ...jan.payload };
+  assertEquals(jan.payload.p_badania_do, "2028-01-01");
+  const orz = (wazny_do: string, o: Any = {}) => ODCZYT({ dokumenty: [{ strony: "1", rodzaj: "Orzeczenie lekarskie", typ: "orzeczenie_lekarskie", czesc: "A", data: "2026-11-01", wazny_do, osoba: "" }], rodzaj: "Orzeczenie lekarskie", czesc: "A", ...o });
+  const pozniej = await wgraj("o1.pdf", skan(orz("2029-06-30"), "o1"));
+  let run = await wolaj({ action: "przetworz" }, CRON);
+  assertEquals([run.info.przyjete, run.info.daty, jan.payload.p_badania_do, wiersz(pozniej.id).propozycja.rejestr], [1, 1, "2029-06-30", [{ pole: "p_badania_do", data: "2029-06-30", bylo: "2028-01-01" }]]);
+  // the rest of the record is untouched
+  assertEquals({ ...jan.payload, p_badania_do: przed.p_badania_do }, przed);
+  const wd = T.akta_skany_log.filter((x) => x.akcja === "data_do_rejestru_auto").pop();
+  assertEquals([wd.kto, wd.skan_id, wd.info.bylo, wd.info.nowa, wd.info.przyczyna], ["system", pozniej.id, "2028-01-01", "2029-06-30", "przyjecie"]);
+  // an earlier date never moves the Rejestr back
+  await wgraj("o2.pdf", skan(orz("2027-01-01"), "o2"));
+  run = await wolaj({ action: "przetworz" }, CRON);
+  assertEquals([run.info.przyjete, run.info.daty, jan.payload.p_badania_do], [1, 0, "2029-06-30"]);
+  // switched off: filed, the date waits; the completeness card offers the button
+  await wolaj({ action: "ustawienia", zapisz: { daty_auto: "off" } }, jako("szef"));
+  const wyl = await wgraj("o3.pdf", skan(orz("2030-01-01"), "o3"));
+  run = await wolaj({ action: "przetworz" }, CRON);
+  assertEquals([run.info.przyjete, run.info.daty, jan.payload.p_badania_do], [1, 0, "2029-06-30"]);
+  const karta = await wolaj({ action: "kompletnosc", nip: NIP }, jako("kadrowa"));
+  assertEquals(karta.osoby.find((o: Any) => o.id === jan.id).pozycje.find((p: Any) => p.kod === "orzeczenie").rozni_sie, true);
+  await wolaj({ action: "ustawienia", zapisz: { daty_auto: "on" } }, jako("szef"));
+  // the one-off catch-up: administrator only; a dry run counts and changes nothing
+  assertEquals((await wolaj({ action: "daty_zalegle", dry: true }, jako("kadrowa"))).http, 403);
+  const dry = await wolaj({ action: "daty_zalegle", dry: true }, jako("szef"));
+  assertEquals([dry.osob, dry.zmian, dry.zapisano, dry.pola, jan.payload.p_badania_do], [1, 1, 0, { p_badania_do: 1 }, "2029-06-30"]);
+  assert(!JSON.stringify(dry).includes("Jan"));
+  const raz = await wolaj({ action: "daty_zalegle" }, jako("szef"));
+  assertEquals([raz.zapisano, jan.payload.p_badania_do], [1, "2030-01-01"]);
+  const zl = T.akta_skany_log.filter((x) => x.akcja === "data_do_rejestru_auto").pop();
+  assertEquals([zl.skan_id, zl.info.bylo, zl.info.nowa, zl.info.przyczyna, zl.info.zlecil], [wyl.id, "2029-06-30", "2030-01-01", "zaleglosci", "szef@example.test"]);
+  assertEquals((await wolaj({ action: "daty_zalegle" }, jako("szef"))).zmian, 0);
+  // a low-confidence reading filed by HR: the scan goes to the files, the date does not go to the Rejestr
+  const niepewny = await wgraj("o4.pdf", skan(orz("2031-01-01", { pewnosc: "niska" }), "o4"));
+  await wolaj({ action: "przetworz" }, CRON);
+  assertEquals(wiersz(niepewny.id).status, "do_przypisania");
+  const p = await wolaj({ action: "przyjmij", id: niepewny.id, worker_id: jan.id, czesc: "A", rodzaj: "Orzeczenie lekarskie", data_dok: "2026-11-01" }, jako("kadrowa"));
+  assertEquals([p.http, p.rejestr, jan.payload.p_badania_do], [200, [], "2030-01-01"]);
+  // the report counts them beside the manual button (numbers only)
+  await wolaj({ action: "zdarzenie", typ: "data_do_rejestru" }, jako("kadrowa"));
+  const r = await wolaj({ action: "raport" }, jako("szef"));
+  assertEquals(r.automaty, { podzialy_auto: 1, podzialy_recznie: 2, daty_do_rejestru_auto: 2, daty_do_rejestru_zalegle: 1, daty_do_rejestru_recznie: 1 });
+  assertEquals(naZewnatrz, []);
 });

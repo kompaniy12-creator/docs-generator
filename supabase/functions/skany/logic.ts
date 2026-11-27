@@ -72,18 +72,19 @@ export function rodzajZBajtow(b: Uint8Array): string {
 }
 export const zgodnyRodzaj = (zBajtow: string, mime: string) => !!zBajtow && (zBajtow === mime || (zBajtow === "image/heic" && mime === "image/heif"));
 
-export type Ustawienia = { odbior: "on" | "off"; auto: "on" | "off"; zadania: "on" | "off"; ai_dzien: number; na_przebieg: number; link_dzien: number; wszystkie_dzien: number; retencja_dni: number; budzet_usd_dzien: number; kurs_usd_pln: number; klienci_auto: "on" | "off"; klienci_dzien: number };
+export type Ustawienia = { odbior: "on" | "off"; auto: "on" | "off"; podzial_auto: "on" | "off"; daty_auto: "on" | "off"; zadania: "on" | "off"; ai_dzien: number; na_przebieg: number; link_dzien: number; wszystkie_dzien: number; retencja_dni: number; budzet_usd_dzien: number; kurs_usd_pln: number; klienci_auto: "on" | "off"; klienci_dzien: number };
 // budzet_usd_dzien: the day's money cap for readings by the scheduler (0 = none, only the count cap ai_dzien);
 // kurs_usd_pln: the rate the report uses to show the cost in PLN (NBP table A of 2026-11-27, edited by the administrator);
 // klienci_auto: an employer read from a scan that is not a client is added to the clients base (owner's decision: on),
-// at most klienci_dzien a day
-export const DOMYSLNE: Ustawienia = { odbior: "on", auto: "on", zadania: "off", ai_dzien: 300, na_przebieg: 5, link_dzien: 400, wszystkie_dzien: 1500, retencja_dni: 30, budzet_usd_dzien: 0, kurs_usd_pln: 4.0754, klienci_auto: "on", klienci_dzien: 20 };
+// at most klienci_dzien a day; podzial_auto: a PDF of several people whose pages map cleanly is split by the scheduler;
+// daty_auto: validity dates of a filed scan go into the worker's Rejestr record (never earlier than what is there)
+export const DOMYSLNE: Ustawienia = { odbior: "on", auto: "on", podzial_auto: "on", daty_auto: "on", zadania: "off", ai_dzien: 300, na_przebieg: 5, link_dzien: 400, wszystkie_dzien: 1500, retencja_dni: 30, budzet_usd_dzien: 0, kurs_usd_pln: 4.0754, klienci_auto: "on", klienci_dzien: 20 };
 const GRANICE: Record<string, [number, number]> = { ai_dzien: [0, 2000], na_przebieg: [1, 10], link_dzien: [1, 2000], wszystkie_dzien: [1, 5000], retencja_dni: [7, 365], klienci_dzien: [0, 200] };
 const GRANICE_UL: Record<string, [number, number, number]> = { budzet_usd_dzien: [0, 1000, 2], kurs_usd_pln: [1, 20, 4] }; // min, max, decimals
 /** Settings as stored -> settings that can be trusted (unknown keys dropped, numbers clamped, switches on/off only). */
 export function ustawienia(v: Any): Ustawienia {
   const o: Any = { ...DOMYSLNE }, s = v && typeof v === "object" ? v : {};
-  for (const k of ["odbior", "auto", "zadania", "klienci_auto"]) if (s[k] === "on" || s[k] === "off") o[k] = s[k];
+  for (const k of ["odbior", "auto", "podzial_auto", "daty_auto", "zadania", "klienci_auto"]) if (s[k] === "on" || s[k] === "off") o[k] = s[k];
   for (const [k, [min, max]] of Object.entries(GRANICE)) { const n = Number(s[k]); if (Number.isFinite(n)) o[k] = Math.max(min, Math.min(max, Math.round(n))); }
   for (const [k, [min, max, m]] of Object.entries(GRANICE_UL)) { const n = Number(typeof s[k] === "string" ? s[k].replace(",", ".") : s[k]); if (s[k] !== "" && s[k] != null && Number.isFinite(n)) o[k] = Math.max(min, Math.min(max, Math.round(n * 10 ** m) / 10 ** m)); }
   return o;
@@ -197,6 +198,53 @@ export function zakresyStron(txt: unknown, stron: number): { ok: true; zakresy: 
   return { ok: true, zakresy: out };
 }
 
+/** One file of several people -> the page ranges of each person, from the pages and the person of every document read.
+ *  `ok` only when it is beyond doubt: a confident reading, every page of the file in exactly one document, every
+ *  document of a known person, at least two parts. `sugestia` is what the Podziel dialog offers HR either way. */
+export function podzialZOdczytu(a: Any, stron: number | null): { ok: true; zakresy: [number, number][]; osoby: string[]; sugestia: string; opis: string } | { ok: false; powod: string; sugestia: string; opis: string } {
+  const dokumenty: Any[] = Array.isArray(a?.dokumenty) ? a.dokumenty.slice(0, 80) : [];
+  const klucz = (s: unknown) => norm(s).split(" ").filter(Boolean).sort().join(" ");
+  const glowna = [a?.pracownik?.imie, a?.pracownik?.nazwisko].filter(Boolean).join(" ").trim();
+  const zDok = dokumenty.map((d) => String(d?.strony ?? "").trim()).filter(Boolean).join(", ");
+  const nie = (powod: string, sugestia = zDok, opis = "") => ({ ok: false as const, powod, sugestia, opis });
+  if (a?.czytelny === "nie" || !dokumenty.length) return nie("brak listy dokumentów ze stronami");
+  // page of the file -> the person of its document (normalised name, and the name as read)
+  const strona = new Map<number, { k: string; nazwa: string }>();
+  let max = 0;
+  for (const d of dokumenty) {
+    const m = /^(\d{1,4})(?:\s*[-–]\s*(\d{1,4}))?$/.exec(String(d?.strony ?? "").trim());
+    if (!m) return nie("strony dokumentu nie są podane jako jeden zakres");
+    const od = Number(m[1]), doS = Number(m[2] ?? m[1]);
+    if (od < 1 || doS < od) return nie("błędny zakres stron");
+    const nazwa = String(d?.osoba ?? "").trim() || glowna, k = klucz(nazwa);
+    if (!k) return nie("nie wiadomo, czyj jest któryś dokument");
+    for (let p = od; p <= doS; p++) {
+      if (strona.has(p)) return nie("zakresy stron dokumentów nakładają się");
+      strona.set(p, { k, nazwa });
+    }
+    max = Math.max(max, doS);
+  }
+  const n = stron && stron > 0 ? stron : max;
+  if (max > n) return nie("zakres stron wychodzi poza plik");
+  // consecutive pages of one person make one part
+  const zakresy: [number, number][] = [], osoby: string[] = [], klucze: string[] = [];
+  let luka = false;
+  for (let p = 1; p <= n; p++) {
+    const o = strona.get(p);
+    if (!o) { luka = true; continue; }
+    const ost = zakresy[zakresy.length - 1];
+    if (ost && ost[1] === p - 1 && klucze[klucze.length - 1] === o.k) ost[1] = p;
+    else { zakresy.push([p, p]); osoby.push(o.nazwa); klucze.push(o.k); }
+  }
+  const sugestia = zakresy.map(([od, d]) => od === d ? String(od) : `${od}-${d}`).join(", ");
+  const opis = zakresy.map(([od, d], i) => `s. ${od === d ? od : od + "-" + d}: ${osoby[i]}`).join(" · ");
+  if (new Set(klucze).size < 2) return nie("według odczytu wszystkie dokumenty należą do jednej osoby");
+  if (luka) return nie("nie każda strona pliku należy do któregoś dokumentu", sugestia, opis);
+  if (zakresy.length > 40) return nie("zbyt wiele części", sugestia, opis);
+  if (a?.pewnosc === "niska") return nie("odczyt jest niepewny", sugestia, opis);
+  return { ok: true, zakresy, osoby, sugestia, opis };
+}
+
 // ---------------------------------------------------------------- completeness
 // Citizenship typed as free text: the same list as obywatelstwo.js of the pages (and zadania/index.ts).
 const BEZ = /^(pl$|pol|niem|franc|wlos|hiszp|portug|holend|niderl|belg|luksemb|austriac|irland|dun|szwed|fin|eston|lotew|lotw|litew|czes|slowac|slowen|wegier|rumun|bulgar|chorwac|grec|cypr|malt|island|norwe|liechtenst|lichtenszt|szwajcar)/;
@@ -284,4 +332,32 @@ export function zadanieBrakow(firma: string, nip: string, nowe: { osoba: string;
   const linie = nowe.slice(0, 40).map((o) => `• ${o.osoba}: ` + o.pozycje.map((x) => `${x.nazwa} — ${STAN_PL[x.stan]}${x.wazny_do ? " (" + x.wazny_do.split("-").reverse().join(".") + ")" : ""}`).join("; "));
   const opis = (`Nowe braki w aktach osobowych (${n}):\n` + linie.join("\n") + (nowe.length > 40 ? `\n… i ${nowe.length - 40} kolejnych osób` : "") + "\nPełna lista: Akta osobowe → Kompletność → ta firma.").slice(0, 3900);
   return { klucz: `akta_braki:${nip}:${dzis}`, tytul: `Braki w aktach osobowych — ${String(firma).replace(/\s+/g, " ").trim().slice(0, 120) || "firma bez nazwy"} (${n})`, opis, link: "akta.html" };
+}
+
+// ---------------------------------------------------------------- validity dates into the Rejestr
+/** The fields the "Wpisz … do Rejestru" button may write — the automatic writes keep to the same ones. */
+export const POLE_TERMINU = /^p_[a-z_]+_do$/;
+/** A real calendar day in a sane range (a reading may say 2027-02-30). */
+export const dataWazna = (v: unknown): v is string => { const t = isDate(v) ? Date.parse(v + "T00:00:00Z") : NaN; return !isNaN(t) && (v as string) >= "2000-01-01" && (v as string) <= "2100-12-31" && new Date(t).toISOString().slice(0, 10) === v; };
+export type ZmianaDaty = { pole: string; data: string; bylo: string | null; kod: string; akta_id: string };
+/** Validity dates the worker's Rejestr record should take from filed documents (`docs`: rows of akta_dokumenty with
+ *  `pewnosc` of their reading). Only fields of requirements that apply to this person (as in the completeness card),
+ *  only a valid date from a reading that was not low-confidence, and only into an empty field or over an earlier
+ *  date — a date in the Rejestr is never moved back. */
+export function datyDoRejestru(w: Any, docs: Any[], wym: Wymaganie[], dzis: string): ZmianaDaty[] {
+  if (!w || w.status === "archiwum") return [];
+  const p = w.payload ?? {};
+  const dotyczy = new Set(kompletnosc(w, [], wym, dzis).pozycje.map((x) => x.kod));
+  const typy = docs.filter((d) => d?.pewnosc !== "niska").flatMap(typyDokumentu).filter((t) => dataWazna(t.wazny_do));
+  const out = new Map<string, ZmianaDaty>();
+  for (const r of wym) {
+    if (!r.termin_pole || !POLE_TERMINU.test(r.termin_pole) || !dotyczy.has(r.kod)) continue;
+    const best = typy.filter((t) => r.typy.includes(t.typ)).sort((a, b) => b.wazny_do!.localeCompare(a.wazny_do!))[0];
+    if (!best) continue;
+    const teraz = p[r.termin_pole], puste = teraz == null || String(teraz).trim() === "";
+    if (!puste && !(isDate(teraz) && best.wazny_do! > teraz)) continue;
+    const juz = out.get(r.termin_pole);
+    if (!juz || best.wazny_do! > juz.data) out.set(r.termin_pole, { pole: r.termin_pole, data: best.wazny_do!, bylo: teraz == null ? null : String(teraz), kod: r.kod, akta_id: best.akta_id });
+  }
+  return [...out.values()];
 }

@@ -15,7 +15,7 @@
 // MAX_ODCZYT_DZIEN readings a day per user (table klienci_limity) -> 429 kod "limit".
 
 import { mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
-import { digits, isDate, MAX_BYTES, odczytaj, ranking, wierszKosztu } from "./odczyt.ts";
+import { digits, isDate, MAX_BYTES, norm, odczytaj, ranking, wierszKosztu } from "./odczyt.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -121,7 +121,10 @@ Deno.serve(async (req) => {
 
     // the uploader may have said which firm the scans belong to: then only its workers are considered
     const hint = digits(row.nip);
-    const { best, sure, kandydaci } = ranking(a, await workers(), hint);
+    const rk = ranking(a, await workers(), hint), { best, kandydaci } = rk;
+    // papers of several people in one file are never assigned to one of them on their own
+    const glowna = norm([a.pracownik?.imie, a.pracownik?.nazwisko].filter(Boolean).join(" "));
+    const sure = rk.sure && a.wiele_osob !== true && !(Array.isArray(a.dokumenty) ? a.dokumenty : []).some((d: Any) => norm(d?.osoba) && norm(d.osoba) !== glowna);
     if (chroniony) {
       // a person has decided about this document: the new reading is kept beside it, nothing else changes
       const odczyt = {

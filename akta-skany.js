@@ -19,6 +19,7 @@
     do_konwersji: ['zły format', 'p-red'], blad: ['błąd odczytu', 'p-red'], przyjety: ['w aktach', 'p-ok'], odrzucony: ['odrzucony', 'p-grey'], duplikat: ['duplikat', 'p-grey'], podzielony: ['podzielony', 'p-grey'] };
   var KOLEJKA = ['do_przypisania', 'do_podzialu', 'nieczytelne', 'do_konwersji', 'blad'];
   var STAN = { jest: ['jest', 'p-ok'], brak: ['brak', 'p-red'], niewazny: ['nieważny', 'p-red'], konczy_sie: ['kończy się', 'p-amber'] };
+  var POLE = { p_badania_do: 'badania lekarskie', p_karta_do: 'karta pobytu', p_zezwolenie_do: 'zezwolenie na pracę', p_paszport_do: 'paszport' };
 
   var skany = [], nowiKlienci = [], widok = 'kolejka', admin = false, dostep = false, firmy = null, karta = null, kartaBlad = '', edytowany = null, wybrany = null;
 
@@ -54,6 +55,7 @@
     var prop = otwarty && (p.worker_name || p.firma || p.rodzaj) ? '<div class="prop"><b>Propozycja:</b> ' + [p.worker_name ? esc(p.worker_name) : 'osoba nieustalona', p.firma && esc(p.firma), p.rodzaj && esc(p.rodzaj), p.czesc && 'część ' + esc(p.czesc), p.data_dok && 'z dnia ' + pl(p.data_dok)].filter(Boolean).join(' · ') +
       ((p.spis || []).length > 1 ? '<small>W środku: ' + p.spis.map(function (d) { return 's. ' + esc(d.strony) + ': ' + esc(d.rodzaj) + (d.osoba ? ' (' + esc(d.osoba) + ')' : ''); }).join(' · ') + '</small>' : '') + '</div>' : '';
     var why = otwarty && (p.powody || []).length ? '<ul class="why">' + p.powody.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '';
+    if (s.status === 'do_podzialu' && p.podzial && p.podzial.opis) why += '<small>Proponowany podział: ' + esc(p.podzial.opis) + '</small>';
     var nowa = otwarty && p.nowy_pracownik ? '<small>Tej osoby nie ma w Rejestrze: ' + esc([p.nowy_pracownik.imie, p.nowy_pracownik.nazwisko].join(' ')) + ' — ' + esc(p.nowy_pracownik.firma) + '.</small>' : '';
     var a = '';
     if (!s.plik_usuniety_at) a += '<button type="button" class="mini" data-s="podglad">Zobacz</button>';
@@ -70,6 +72,8 @@
       (s.notatka ? '<small>Uwaga skanującego: ' + esc(s.notatka) + '</small>' : '') + (odcz ? '<small>Odczytano — ' + odcz + (o.pewnosc ? ' (pewność: ' + esc(o.pewnosc) + ')' : '') + '</small>' : '') +
       (s.status === 'odrzucony' || s.status === 'duplikat' ? '<small>' + esc(s.powod || '') + (s.decyzja_przez && s.decyzja_przez !== 'auto' ? ' — ' + esc(s.decyzja_przez) : '') + (s.plik_usuniety_at ? ' · plik usunięty ' + pl(s.plik_usuniety_at) : '') + '</small>' : '') +
       (s.status === 'przyjety' ? '<small>' + (s.decyzja === 'auto' ? 'przypisano automatycznie' : 'przypisał(a) ' + esc(s.decyzja_przez)) + ' ' + plt(s.decyzja_at) + (p.worker_name ? ' · ' + esc(p.worker_name) : '') + (p.firma ? ' · ' + esc(p.firma) : '') + '</small>' : '') +
+      (s.status === 'przyjety' && (p.rejestr || []).length ? '<small>Wpisano do Rejestru: ' + p.rejestr.map(function (r) { return esc(POLE[r.pole] || r.pole) + ' do ' + pl(r.data) + (r.bylo ? ' (było ' + (pl(r.bylo) || esc(r.bylo)) + ')' : ''); }).join(' · ') + '</small>' : '') +
+      (s.status === 'podzielony' ? '<small>' + (s.decyzja === 'auto' ? 'podzielono automatycznie' : 'podzielił(a) ' + esc(s.decyzja_przez)) + ' ' + plt(s.decyzja_at) + '</small>' : '') +
       nowa + '</div><span class="pill ' + st[1] + '">' + st[0] + '</span></div>' + prop + why + (a ? '<div class="acts">' + a + '</div>' : '') + '</div>';
   }
   function rysujSkany(el) {
@@ -251,7 +255,8 @@
       }
       if (a === 'odrzuc') { var powod = prompt('Powód odrzucenia (np. duplikat, zły dokument, nieczytelny — do ponownego zeskanowania):'); if (powod == null) { b.disabled = false; return; } await call({ action: 'odrzuc', id: s.id, powod: powod }); }
       else if (a === 'podziel') {
-        var z = prompt('Podaj zakresy stron kolejnych dokumentów, np. 1-2, 3, 4-6. Każda część zostanie odczytana osobno.', ((s.propozycja || {}).spis || []).map(function (d) { return d.strony; }).join(', '));
+        var pp = s.propozycja || {}, pz = pp.podzial || {};
+        var z = prompt('Podaj zakresy stron kolejnych dokumentów, np. 1-2, 3, 4-6. Każda część zostanie odczytana osobno.' + (pz.opis ? '\nPropozycja z odczytu: ' + pz.opis : ''), pz.zakresy || (pp.spis || []).map(function (d) { return d.strony; }).join(', '));
         if (z == null) { b.disabled = false; return; }
         await call({ action: 'podziel', id: s.id, zakresy: z });
       }
@@ -294,7 +299,7 @@
       $('skNazwa').value = ''; linki();
     } catch (e) { $('skLinkMsg').textContent = e.message; }
   }
-  var POLA = [['odbior', 'Przyjmowanie i odczyt skanów', 's'], ['auto', 'Automatyczne przypisywanie pewnych', 's'], ['zadania', 'Codzienne zadania o brakach', 's'], ['ai_dzien', 'Odczytów AI dziennie (limit kosztu)', 'n'], ['na_przebieg', 'Odczytów na jeden przebieg (co 5 min)', 'n'], ['link_dzien', 'Plików dziennie na link', 'n'], ['retencja_dni', 'Dni przechowywania odrzuconych', 'n'],
+  var POLA = [['odbior', 'Przyjmowanie i odczyt skanów', 's'], ['auto', 'Automatyczne przypisywanie pewnych', 's'], ['podzial_auto', 'Automatyczny podział PDF kilku osób', 's'], ['daty_auto', 'Daty ważności ze skanów → Rejestr', 's'], ['zadania', 'Codzienne zadania o brakach', 's'], ['ai_dzien', 'Odczytów AI dziennie (limit kosztu)', 'n'], ['na_przebieg', 'Odczytów na jeden przebieg (co 5 min)', 'n'], ['link_dzien', 'Plików dziennie na link', 'n'], ['retencja_dni', 'Dni przechowywania odrzuconych', 'n'],
     ['budzet_usd_dzien', 'Budżet odczytów AI dziennie, USD (0 = bez)', 'd'], ['kurs_usd_pln', 'Kurs USD → zł w raporcie', 'd'], ['klienci_auto', 'Nowi pracodawcy ze skanów → Baza klientów', 's'], ['klienci_dzien', 'Nowych klientów ze skanów dziennie', 'n']];
   async function ustaw(zapisz) {
     try {
@@ -302,7 +307,7 @@
       $('skUst').innerHTML = POLA.map(function (p) {
         return '<div><label for="sku_' + p[0] + '">' + p[1] + '</label>' + (p[2] === 's' ? '<select id="sku_' + p[0] + '"><option value="on"' + (u[p[0]] === 'on' ? ' selected' : '') + '>włączone</option><option value="off"' + (u[p[0]] === 'off' ? ' selected' : '') + '>wyłączone</option></select>'
           : '<input type="text" inputmode="' + (p[2] === 'd' ? 'decimal' : 'numeric') + '" id="sku_' + p[0] + '" value="' + esc(u[p[0]]) + '" maxlength="' + (p[2] === 'd' ? 8 : 5) + '" />') + '</div>';
-      }).join('') + '<div class="acts"><button type="button" class="mini ok" id="skuZapisz">Zapisz ustawienia</button><button type="button" class="mini" id="skuPodglad">Podgląd zadań o brakach</button></div>';
+      }).join('') + '<div class="acts"><button type="button" class="mini ok" id="skuZapisz">Zapisz ustawienia</button><button type="button" class="mini" id="skuPodglad">Podgląd zadań o brakach</button><button type="button" class="mini" id="skuDaty">Zaległe daty ze skanów → Rejestr</button></div>';
       $('skUstMsg').textContent = (zapisz ? 'Zapisano. ' : '') + 'Dziś wykonano odczytów AI: ' + r.odczytow_dzis + ' z ' + u.ai_dzien + (r.usd_dzis != null ? ', koszt $' + String(r.usd_dzis).replace('.', ',') + (u.budzet_usd_dzien ? ' z budżetu $' + String(u.budzet_usd_dzien).replace('.', ',') : '') : '') + '.';
     } catch (e) { $('skUstMsg').textContent = e.message; }
   }
@@ -311,6 +316,19 @@
     if (t.id === 'skNowy') { t.disabled = true; await nowyLink($('skNazwa').value, $('skDni').value); t.disabled = false; return; }
     if (t.id === 'skKopiuj') { $('skUrl').select(); try { await navigator.clipboard.writeText($('skUrl').value); t.textContent = 'Skopiowano'; } catch (er) { document.execCommand('copy'); } return; }
     if (t.id === 'skuZapisz') { var z = {}; POLA.forEach(function (p) { var v = $('sku_' + p[0]).value; z[p[0]] = p[2] === 's' || p[2] === 'd' ? v.trim() : Number(v); }); return ustaw(z); }
+    if (t.id === 'skuDaty') {
+      // once, for scans filed before the automatic dates: first how many, then the writes (later dates only)
+      t.disabled = true;
+      try {
+        var d = await call({ action: 'daty_zalegle', dry: true }), opis = Object.keys(d.pola).map(function (k) { return (POLE[k] || k) + ': ' + d.pola[k]; }).join(', ');
+        if (!d.zmian) $('skUstMsg').textContent = 'Brak zaległych dat — Rejestr zgadza się ze skanami (albo odczyty były niepewne).';
+        else if (confirm('Wpisać do Rejestru późniejsze daty ważności z przyjętych skanów?\nOsób: ' + d.osob + ', pól: ' + d.zmian + ' (' + opis + ').\nWcześniejsze daty w Rejestrze nie są zmieniane; każda zmiana jest zapisana w dzienniku skanów.')) {
+          var w = await call({ action: 'daty_zalegle' });
+          $('skUstMsg').textContent = 'Wpisano do Rejestru dat: ' + w.zapisano + (w.zapisano < w.zmian ? ' (pozostałe zmieniły się w międzyczasie — sprawdź w karcie kompletności)' : '') + '.';
+        }
+      } catch (er) { $('skUstMsg').textContent = er.message; }
+      t.disabled = false; return;
+    }
     if (t.id === 'skuPodglad') {
       t.disabled = true;
       try {
