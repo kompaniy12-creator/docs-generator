@@ -44,14 +44,23 @@
     p_miejsceur: 'Miejsce ur.', p_obywatelstwo: 'Obywatelstwo', p_doc_typ: 'Dokument',
     p_dowod: 'Seria i nr', p_telefon: 'Telefon', p_email: 'E-mail', p_nfz: 'NFZ',
     p_us: 'Urząd skarbowy', p_nip: 'NIP', p_konto: 'Konto',
+    p_karta_do: 'Karta pobytu do', p_paszport_do: 'Paszport do', p_zezwolenie_do: 'Zezwolenie / wiza do', p_badania_do: 'Badania lekarskie do',
+    m_ulica: 'Ulica', m_nrdom: 'Nr domu', m_nrmiesz: 'Nr mieszk.', m_kod: 'Kod', m_miejscowosc: 'Miejscowość', m_gmina: 'Gmina', m_powiat: 'Powiat', m_wojewodztwo: 'Województwo',
     a_ulica: 'Ulica', a_nrdom: 'Nr domu', a_nrmiesz: 'Nr mieszk.', a_kod: 'Kod', a_miejscowosc: 'Miejscowość',
     a_gmina: 'Gmina', a_powiat: 'Powiat', a_wojewodztwo: 'Województwo',
   };
   var TYP_LABEL = { zlecenie: 'umowa zlecenie', praca: 'umowa o pracę' };
+  var ZAMOW = {
+    powiadomienie: { nazwa: 'Powiadomienie o powierzeniu pracy obywatelowi Ukrainy', cena: 100, urzad: 0 },
+    oswiadczenie: { nazwa: 'Oświadczenie o powierzeniu pracy (Białoruś, Mołdawia, Armenia, Ukraina)', cena: 150, urzad: 400 },
+    zezwolenie_a: { nazwa: 'Zezwolenie na pracę typ A', cena: 250, urzad: 400 },
+  };
   var GROUPS = [
     { title: 'Pracodawca', keys: ['u_typ', 'u_stanowisko', 'u_miejsce', 'u_od', 'u_do', 'u_stawka', 'u_wymiar', 'u_godziny', 'z_nazwa', 'z_email', 'z_nip', 'z_miasto', 'z_ulica'] },
     { title: 'Dane osobowe', keys: ['p_imiona', 'p_nazwisko', 'p_pesel', 'p_dataur', 'p_miejsceur', 'p_obywatelstwo', 'p_doc_typ', 'p_dowod'] },
     { title: 'Adres', keys: ['a_ulica', 'a_nrdom', 'a_nrmiesz', 'a_kod', 'a_miejscowosc', 'a_gmina', 'a_powiat', 'a_wojewodztwo'] },
+    { title: 'Adres zameldowania (inny niż zamieszkania)', keys: ['m_ulica', 'm_nrdom', 'm_nrmiesz', 'm_kod', 'm_miejscowosc', 'm_gmina', 'm_powiat', 'm_wojewodztwo'] },
+    { title: 'Terminy ważności dokumentów', keys: ['p_karta_do', 'p_paszport_do', 'p_zezwolenie_do', 'p_badania_do'] },
     { title: 'Do zatrudnienia', keys: ['p_telefon', 'p_email', 'p_nfz', 'p_us', 'p_nip', 'p_konto'] },
   ];
 
@@ -59,6 +68,8 @@
     var p = r.payload || {};
     var html = '';
     GROUPS.forEach(function (g) {
+      // a group with nothing filled in is left out
+      if (!g.keys.some(function (k) { return p[k] != null && p[k] !== ''; })) return;
       html += '<div class="sec">' + g.title + '</div><div class="grid">';
       g.keys.forEach(function (k) {
         if (p[k] == null || p[k] === '') return;
@@ -66,12 +77,24 @@
       });
       html += '</div>';
     });
-    if (p.r_has === true) html += '<div class="grid"><div><b>Członkowie rodziny do NFZ:</b> ' + (1 + (Array.isArray(p.r_dodatkowi) ? p.r_dodatkowi.length : 0)) + '</div></div>';
+    if (p.r_has === true) {
+      var rodz = [{ imienazwisko: p.r_imienazwisko, pesel: p.r_pesel, dataur: p.r_dataur, pokrew: p.r_pokrew, adres: p.r_adres }].concat(Array.isArray(p.r_dodatkowi) ? p.r_dodatkowi : []);
+      html += '<div class="sec">Członkowie rodziny do ubezpieczenia zdrowotnego (' + rodz.length + ')</div>';
+      rodz.forEach(function (m) {
+        m = m || {};
+        html += '<div class="grid"><div>' + [m.imienazwisko, m.pokrew, m.pesel ? 'PESEL ' + m.pesel : '', m.dataur ? 'ur. ' + m.dataur : '', m.adres].filter(Boolean).map(esc).join(' · ') + '</div></div>';
+      });
+    }
+    if (p.p_nopesel === true) html += '<div class="grid"><div><b>PESEL:</b> brak (zaznaczono w formularzu)</div></div>';
     if (p.u_bezterminowo === true) html += '<div class="grid"><div><b>Okres:</b> bezterminowo (czas nieokreślony)</div></div>';
     if (p.u_minimalna === true) html += '<div class="grid"><div><b>Wynagrodzenie:</b> minimalne ustawowe (' + (p.u_typ === 'praca' ? 'miesięczne' : 'stawka godzinowa') + ')</div></div>';
     if (p.u_stawka) html += '<div class="grid"><div><b>Stawka:</b> ' + (p.u_jedn === 'mies' ? 'miesięczna' : 'godzinowa') + '</div></div>';
     if (p.u_godziny_zmienne === true) html += '<div class="grid"><div><b>Godziny:</b> zmienne — klient przesyła co miesiąc</div></div>';
-    if (p.zamow_praca && p.zamow_praca.nazwa) html += '<div class="grid"><div><b>Zamówienie w biurze:</b> ' + esc(p.zamow_praca.nazwa) + ' — ' + esc(p.zamow_praca.cena) + ' zł' + (p.zamow_praca.urzad != null ? ' · opłata urzędowa: ' + (Number(p.zamow_praca.urzad) ? esc(p.zamow_praca.urzad) + ' zł (firma płaci osobno)' : 'bezpłatnie') : '') + '</div></div>';
+    // name and amounts of an ordered document come from the office's price list by its key, never from
+    // what the public form sent (the same list as supabase/functions/powiadom/logic.ts)
+    var zam = p.zamow_praca && Object.prototype.hasOwnProperty.call(ZAMOW, p.zamow_praca.k) ? ZAMOW[p.zamow_praca.k] : null;
+    if (zam) html += '<div class="grid"><div><b>Zamówienie w biurze:</b> ' + esc(zam.nazwa) + ' — ' + zam.cena + ' zł · opłata urzędowa: ' + (zam.urzad ? zam.urzad + ' zł (firma płaci osobno)' : 'bezpłatnie') + '</div></div>';
+    else if (p.zamow_praca) html += '<div class="grid"><div><b>Zamówienie w biurze:</b> nierozpoznana pozycja — skontaktuj się z klientem</div></div>';
     if (p.p_gotowka === true) html += '<div class="grid"><div><b>Wynagrodzenie:</b> gotówką (wniosek w komplecie)</div></div>';
     var docs = r.doc_paths || [];
     html += '<div class="sec">Dokumenty (' + docs.length + ')</div><div class="docs" data-docs></div>';

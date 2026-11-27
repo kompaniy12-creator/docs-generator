@@ -34,7 +34,7 @@ import { wylaczone } from "../_shared/uprawnienia.ts";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-const SMTP_HOST = Deno.env.get("SMTP_HOST") ?? "mail.td-group.pl";
+const SMTP_HOST = Deno.env.get("SMTP_HOST") ?? "smtp.jdm.pl";
 const SMTP_PORT = Number(Deno.env.get("SMTP_PORT") ?? "465");
 const SMTP_USER = Deno.env.get("SMTP_USER") ?? "kadry@td-group.pl";
 const SMTP_PASS = Deno.env.get("SMTP_PASS") ?? "";

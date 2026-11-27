@@ -115,12 +115,12 @@ Deno.test("old, processed, unknown or malformed -> nothing is sent", async () =>
   try { assertEquals(await call("not-an-id"), { ok: false }); assertEquals(w.sent.length, 0); } finally { w.restore(); }
 });
 Deno.test("hourly cap: one warning at the cap, silence above it, the row is marked", async () => {
-  let row = fresh(), w = world(row, { sentHour: 15 });
+  let row = fresh(), w = world(row, { sentHour: 60 });
   try { assertEquals(await call(), { ok: false }); assertEquals(w.sent.length, 1); assert(w.sent[0].text.startsWith("⚠️")); assertEquals(row.payload._powiadomiono, "wstrzymane"); } finally { w.restore(); }
-  row = fresh(); w = world(row, { sentHour: 40 });
+  row = fresh(); w = world(row, { sentHour: 90 });
   try { assertEquals(await call(), { ok: false }); assertEquals(w.sent.length, 0); assertEquals(row.payload._powiadomiono, "wstrzymane"); } finally { w.restore(); }
   // parallel calls at the cap: one warning only
-  w = world(fresh(), { sentHour: 15 });
+  w = world(fresh(), { sentHour: 60 });
   try { await Promise.all(Array.from({ length: 10 }, () => call())); assertEquals(w.sent.length, 1); } finally { w.restore(); }
 });
 Deno.test("a network error of the Telegram call never puts the bot token into the logs or the answer", async () => {
@@ -147,7 +147,7 @@ Deno.test("zadanieZamowienia: names and amounts are the office's, not the form's
   const z = zadanieZamowienia({ zamow_praca: { k: "oswiadczenie", nazwa: "Cokolwiek https://zly.example", cena: 1 }, p_imiona: "Oksana", p_nazwisko: "Testowa", p_obywatelstwo: "ukraińskie", z_nazwa: "Przykładowa Firma", z_nip: "555-555-55-55", u_od: "2026-12-01" }, ID)!;
   assertEquals(z.klucz, "zamow_praca:" + ID);
   assertEquals(z.nip, "5555555555");
-  assert(z.tytul.startsWith("Zamówienie: Oświadczenie o powierzeniu pracy") && z.tytul.includes("Oksana Testowa"), z.tytul);
+  assert(z.tytul.startsWith("Zamówienie: Oświadczenie o powierzeniu pracy") && !z.tytul.includes("Testowa") && z.opis.includes("Pracownik: Oksana Testowa"), z.tytul);
   assert(z.opis.includes("Cena biura: 150 zł") && z.opis.includes("Opłata urzędowa: 400 zł — płaci firma osobno") && !z.opis.includes("zly.example"), z.opis);
   assert(zadanieZamowienia({ zamow_praca: { k: "powiadomienie" } }, ID)!.opis.includes("Opłata urzędowa: bezpłatnie"));
   assert(tekstNowe({ zamow_praca: { k: "zezwolenie_a" } }, "P").includes("Zamówienie w biurze: Zezwolenie na pracę typ A — 250 zł"));
@@ -164,4 +164,7 @@ Deno.test("an ordered document -> one task for the client's HR officer; no order
   } finally { w.restore(); }
   const w2 = world(fresh());
   try { await call(); assertEquals(w2.zadania.length, 0); } finally { w2.restore(); }
+  // above the hourly cap the message is held back, the task is not
+  const w3 = world(fresh({ zamow_praca: { k: "oswiadczenie" }, z_nip: "5555555555" }), { sentHour: 90 });
+  try { await call(); assertEquals(w3.sent.length, 0); assertEquals(w3.zadania.length, 1); } finally { w3.restore(); }
 });

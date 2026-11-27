@@ -22,7 +22,7 @@ const TG = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 // The mail goes out through the office's own server, so it really comes from
 // kadry@td-group.pl and passes the domain's strict SPF / DMARC. Port 465 (implicit
 // TLS): edge functions may not open 25 / 587.
-const SMTP_HOST = Deno.env.get("SMTP_HOST") ?? "mail.td-group.pl";
+const SMTP_HOST = Deno.env.get("SMTP_HOST") ?? "smtp.jdm.pl";
 const SMTP_PORT = Number(Deno.env.get("SMTP_PORT") ?? "465");
 const SMTP_USER = Deno.env.get("SMTP_USER") ?? "kadry@td-group.pl";
 const SMTP_PASS = Deno.env.get("SMTP_PASS") ?? "";

@@ -18,8 +18,8 @@
   // ---------------- Documents (categorised, required validation) ----------------
   var DOC_CATS = [
     { key: 'tozsamosc', label: 'Paszport', hint: 'paszport (strona ze zdjęciem) / dowód osobisty', required: true, ai: true },
-    { key: 'pobyt', label: 'Dokumenty legalizujące pobyt', hint: 'decyzja / karta pobytu / wiza', required: true, ai: true },
-    { key: 'praca', label: 'Dokumenty legalizujące pracę', hint: 'powiadomienie / zezwolenie na pracę / oświadczenie o powierzeniu pracy', required: true, zamow: true, ai: true },
+    { key: 'pobyt', label: 'Dokumenty legalizujące pobyt', hint: 'karta pobytu / wiza / decyzja / potwierdzenie statusu UKR / zaświadczenie o złożeniu wniosku o pobyt — nie dotyczy obywateli Polski, UE, EOG i Szwajcarii', required: true, cudz: true, ai: true },
+    { key: 'praca', label: 'Dokumenty legalizujące pracę', hint: 'powiadomienie / zezwolenie na pracę / oświadczenie o powierzeniu pracy — albo dokument, z którego wynika, że zezwolenie nie jest potrzebne (np. karta pobytu stałego lub rezydenta UE, Karta Polaka, dyplom polskiej uczelni, zaświadczenie o studiach stacjonarnych); nie dotyczy obywateli Polski, UE, EOG i Szwajcarii', required: true, cudz: true, zamow: true, ai: true },
     { key: 'student', label: 'Dla studenta — zaświadczenie / legitymacja', hint: 'jeżeli posiada', required: false, typ: 'zlecenie' },
     { key: 'bhp', label: 'Szkolenie wstępne BHP', hint: 'karta szkolenia wstępnego BHP', required: false },
     { key: 'badania', label: 'Skierowanie i orzeczenie lekarskie', hint: 'skierowanie na badanie + orzeczenie lekarskie', required: false },
@@ -32,7 +32,7 @@
   var ZAMOW = [
     { k: 'powiadomienie', nazwa: 'Powiadomienie o powierzeniu pracy obywatelowi Ukrainy', cena: 100, urzad: 0 },
     { k: 'oswiadczenie', nazwa: 'Oświadczenie o powierzeniu pracy (Białoruś, Mołdawia, Armenia, Ukraina)', cena: 150, urzad: 400 },
-    { k: 'zezwolenie_a', nazwa: 'Zezwolenie na pracę typ A (pozostałe kraje)', cena: 250, urzad: 400 },
+    { k: 'zezwolenie_a', nazwa: 'Zezwolenie na pracę typ A (pozostałe kraje)', cena: 250, urzad: 400, urzadUw: ' (przy pracy do 3 miesięcy — 200 zł)' },
   ];
   // the chosen order of a category, or null: { k, nazwa, cena }
   function zamowienie(catKey) {
@@ -64,7 +64,7 @@
       (c.zamow ? '<div class="doc-zamow"><label class="doc-zamow-main"><input type="checkbox" /> <span>Nie mam tego dokumentu — zamawiam przygotowanie w biurze</span></label>' +
         '<div class="doc-zamow-opts" hidden>' + ZAMOW.map(function (z) {
           return '<label><input type="radio" value="' + z.k + '" /> <span>' + z.nazwa +
-            '<small>opłata urzędowa: ' + (z.urzad ? z.urzad + ' zł' : 'bezpłatnie') + '</small></span> <b>' + z.cena + ' zł</b></label>';
+            '<small>opłata urzędowa: ' + (z.urzad ? z.urzad + ' zł' + (z.urzadUw || '') : 'bezpłatnie') + '</small></span> <b>' + z.cena + ' zł</b></label>';
         }).join('') + '<p class="doc-zamow-note">Cena obejmuje przygotowanie dokumentu przez biuro. Opłatę urzędową firma płaci osobno, ze swojego rachunku.</p></div></div>' : '');
     var input = el.querySelector('input');
     if (c.zamow) {
@@ -138,12 +138,30 @@
   }
   // a category tied to one contract type counts only while that type is chosen
   function catActive(c) { return !c.typ || c.typ === $('u_typ').value; }
+  // Residence and work documents concern foreigners only: a Polish citizen is not one, and citizens of the
+  // EU / EEA / Switzerland need neither (ustawa z 20 marca 2025 r., art. 1 ust. 4 pkt 6, art. 2 pkt 1,
+  // art. 3 ust. 1 pkt 4, art. 4 ust. 5). The citizenship field is free text, e.g. "polskie", "Polska", "PL".
+  var BEZ_POBYTU = /^(pl$|pol|niem|franc|wlos|hiszp|portug|holend|niderl|belg|luksemb|austriac|irland|dun|szwed|fin|eston|lotew|lotw|litew|czes|slowac|slowen|wegier|rumun|bulgar|chorwac|grec|cypr|malt|island|norwe|liechtenst|lichtenszt|szwajcar)/;
+  function bezPobytu() {
+    var o = ($('p_obywatelstwo').value || '').trim().toLowerCase().replace(/ł/g, 'l');
+    try { o = o.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { /* old browser: Polish letters stay */ }
+    return BEZ_POBYTU.test(o);
+  }
+  function catRequired(c) { return !!c.required && !(c.cudz && bezPobytu()); }
+  function syncRequired() {
+    DOC_CATS.forEach(function (c) {
+      if (!c.cudz) return;
+      var star = catEls[c.key].querySelector('.doc-cat-label .req');
+      if (star) star.style.display = catRequired(c) ? '' : 'none';
+      if (!catRequired(c)) catEls[c.key].classList.remove('missing');
+    });
+  }
   // Required categories with no file. Marks slots and returns the missing list.
   function missingRequiredDocs() {
     var miss = [];
     DOC_CATS.forEach(function (c) {
       // a category the office can prepare counts as covered once the order is chosen
-      if (c.required && docFiles[c.key].length === 0 && !(c.zamow && zamowienie(c.key))) { catEls[c.key].classList.add('missing'); miss.push(c); }
+      if (catRequired(c) && docFiles[c.key].length === 0 && !(c.zamow && zamowienie(c.key))) { catEls[c.key].classList.add('missing'); miss.push(c); }
     });
     return miss;
   }
@@ -495,6 +513,7 @@
       return m;
     }).filter(function (m) { return m.imienazwisko || m.pesel || m.dataur; });
   }
+  $('p_obywatelstwo').addEventListener('input', syncRequired);
   $('p_nopesel').addEventListener('change', function () {
     var pesel = $('p_pesel');
     pesel.disabled = this.checked;
@@ -667,6 +686,7 @@
   // ---------------- Submit ----------------
   var submitBtn = $('submitBtn');
   var statusEl = $('status');
+  var wysylanie = false;
   function showStatus(msg, type) { statusEl.textContent = msg; statusEl.className = 'status ' + type; }
 
   function collect() {
@@ -691,7 +711,8 @@
 
     var missing = missingRequiredDocs();
     if (missing.length) {
-      showStatus('Dodaj wymagane dokumenty: ' + missing.map(function (c) { return c.label; }).join(', ') + '.', 'error');
+      showStatus('Dodaj wymagane dokumenty: ' + missing.map(function (c) { return c.label; }).join(', ') + '.' +
+        (missing.some(function (c) { return c.cudz; }) ? ' Dokumenty pobytowe i dotyczące pracy nie są wymagane od obywateli Polski, UE, EOG i Szwajcarii — wpisz obywatelstwo pracownika w polu „Obywatelstwo”.' : ''), 'error');
       catEls[missing[0].key].scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
@@ -704,6 +725,8 @@
       return;
     }
 
+    if (wysylanie) return; // a second submit while the first is still under way
+    wysylanie = true;
     submitBtn.disabled = true;
     var orig = submitBtn.textContent;
     submitBtn.textContent = 'Wysyłanie…';
@@ -724,7 +747,9 @@
         var path = folder + '/' + d.cat + '/' + (i + 1) + '.' + ext;
         // the bucket takes images and PDF only; some phones give no type for HEIC photos
         var ctype = d.file.type || ({ pdf: 'application/pdf', heic: 'image/heic', heif: 'image/heif', png: 'image/png', webp: 'image/webp' }[ext] || 'image/jpeg');
-        var up = await window.sb.storage.from(BUCKET).upload(path, d.file, { contentType: ctype, upsert: false });
+        // a file object's own type is what gets sent (the option is ignored for it): a file without one is re-wrapped
+        var body = d.file.type ? d.file : d.file.slice(0, d.file.size, ctype);
+        var up = await window.sb.storage.from(BUCKET).upload(path, body, { contentType: ctype, upsert: false });
         if (up.error) {
           if (/mime|size|exceeded|too large/i.test(up.error.message || '')) throw new Error('Plik „' + d.file.name + '” nie został przyjęty — dozwolone są zdjęcia i PDF do 20 MB.');
           throw up.error;
@@ -764,6 +789,7 @@
       showStatus('Nie udało się wysłać zgłoszenia: ' + (err.message || err), 'error');
       submitBtn.disabled = false;
       submitBtn.textContent = orig;
+      wysylanie = false;
     }
   });
 })();

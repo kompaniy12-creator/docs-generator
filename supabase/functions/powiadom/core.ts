@@ -8,7 +8,7 @@ const TG = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 const PORTAL = "https://docgenerator.td-group.pl";
 const KEY = "telegram_kadry";
 const FRESH_MIN = 30;
-const HOUR_CAP = 15; // at most this many "new submission" messages per hour
+const HOUR_CAP = 60; // at most this many "new submission" messages per hour (a busy day brings a few dozen)
 
 function cors(origin: string | null) {
   return {
@@ -128,6 +128,8 @@ export async function handle(req: Request): Promise<Response> {
       };
       if (sentHour >= HOUR_CAP) {
         if (!(await mark("wstrzymane"))) return json({ ok: false }, 200, origin);
+        // the message is held back, the paid order is not: its task is still created
+        try { await zadanieZamowione(id, p); } catch (e) { console.error("zadanie zamowienia", bezTokenu(e instanceof Error ? e.message : "error", TG)); }
         if (sentHour === HOUR_CAP) await send(chats, `⚠️ Dużo zgłoszeń w ostatniej godzinie (${sentHour}+). Kolejne powiadomienia są wstrzymane — sprawdź listę: ${PORTAL}/zatrudnienie.html`);
         return json({ ok: false }, 200, origin);
       }

@@ -37,6 +37,7 @@ export function zamowienie(p: any) {
   return Object.hasOwn(ZAMOW, k) ? { k, ...ZAMOW[k] } : null;
 }
 // The task for the HR officer about an ordered document (without the assignee), or null when nothing was ordered.
+// The title goes to Telegram with the task notice, so the worker is named in the description only.
 // deno-lint-ignore no-explicit-any
 export function zadanieZamowienia(p: any, id: string) {
   const z = zamowienie(p);
@@ -56,7 +57,7 @@ export function zadanieZamowienia(p: any, id: string) {
     "Zgłoszenie i dokumenty pracownika: strona „Zatrudnienie” (link w zadaniu).",
   ].filter(Boolean).join("\n");
   return {
-    created_by: "system", tytul: `Zamówienie: ${z.nazwa} — ${osoba} (${firma})`.slice(0, 200), opis, termin: null, pilne: false,
+    created_by: "system", tytul: `Zamówienie: ${z.nazwa} (${firma})`.slice(0, 200), opis, termin: null, pilne: false,
     zrodlo: "system", klucz: `zamow_praca:${id}`, link: "zatrudnienie.html", nip,
   };
 }
