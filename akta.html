@@ -159,6 +159,31 @@
     .ex-l{position:static;max-height:none}.tree{max-height:46vh}
     .akv{height:72vh}.akv-th{display:none}.akv-sep{display:none}
   }
+  /* ---- the explorer as a file manager: toolbar, filters, ticks, dropping files, empty states ---- */
+  .tb{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}
+  .fl{display:grid;grid-template-columns:minmax(160px,1fr) repeat(3,minmax(0,auto));gap:6px;margin:8px 0 4px}
+  .fl select,.fl input{padding:7px 9px;font-size:13px}
+  @media(max-width:600px){.fl{grid-template-columns:1fr 1fr}.fl input{grid-column:1/-1}}
+  .bulk{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px;margin:8px 0 4px;border-radius:10px;background:var(--brand-tint);border:1px solid #c9d6ea}
+  .bulk b{margin-right:auto;font-size:13.5px}.bulk:not(.ma){background:transparent;border-style:dashed}.bulk:not(.ma) b{font-weight:500;color:#7a8699;font-size:12.5px}.mini[disabled]{opacity:.45;cursor:default}
+  .exmsg{font-size:13px;margin:6px 0 0;min-height:0}.exmsg:empty{display:none}.exmsg .err{color:#b91c1c}
+  .cb{width:18px;height:18px;flex:none;margin:0;accent-color:var(--brand-navy);cursor:pointer}
+  .dr.zaz{background:rgba(27,63,127,.08)}
+  .ph .tc{margin-left:auto;font-weight:600}.ph span[title]{text-transform:none;letter-spacing:0;font-size:12.5px;color:inherit}
+  section.cz{border-radius:10px;transition:background .12s,box-shadow .12s}
+  section.cz.over,#exR.over:not(:has(section.cz.over)) .ex-docs{box-shadow:0 0 0 2px var(--brand-navy);background:var(--brand-tint)}
+  #exR.dropok.over{box-shadow:inset 0 0 0 2px var(--brand-navy)}
+  .pusto{padding:8px 8px 10px 34px;font-size:13px;color:#7a8699}
+  .lnk{font:inherit;background:none;border:none;padding:0;color:var(--brand-navy);text-decoration:underline;cursor:pointer}
+  .ti.pusta .tn{opacity:.7}.ti.over{box-shadow:0 0 0 2px var(--brand-navy);background:var(--brand-tint)}
+  .drop.mala{padding:14px;margin-top:8px}
+  .sheet .q small{color:#7a8699}
+  @media(max-width:600px){
+    .dr{flex-wrap:wrap}.dr .n{flex:1 1 calc(100% - 64px)}.dr>.pill{margin-left:56px}.dr .acts{width:100%;padding-left:0;gap:5px}.dr .acts .mini{padding:6px 9px;font-size:12px}
+    .tb .mini,.bulk .mini{padding:8px 12px}
+    .bulk:not(.ma){display:none}.fl #dSort{grid-column:1/-1}
+  }
+  #druk .wk-m,#druk .wk-s{font-size:9.5pt;margin:2pt 0 6pt}#druk .wk-s{color:#444}
   /* dark backgrounds with clear blocks: selection and hover as a light veil, the text stays light */
   html.pt-clear body.ps main .ti:hover,html.pt-clear body.ps main .dr:hover{background:rgba(255,255,255,.08)}
   html.pt-clear body.ps main .ti.on,html.pt-clear body.ps main .dr.on{background:rgba(255,255,255,.16);box-shadow:inset 3px 0 0 #fff}
@@ -166,6 +191,11 @@
   html.pt-clear body.ps main .box .akv.akv :is(b,small,span,div){color:inherit!important}
   html.pt-clear body.ps main .box .akv.akv .akv-t small,html.pt-clear body.ps main .box .akv.akv .akv-msg{color:#9aa6b8!important}
   html.pt-clear body.ps main .box .akv.akv .akv-p span{color:#fff!important}
+  html.pt-clear body.ps main .bulk.ma{background:rgba(255,255,255,.14)}html.pt-clear body.ps main .bulk{border-color:rgba(255,255,255,.22)}
+  html.pt-clear body.ps main .dr.zaz{background:rgba(255,255,255,.12)}
+  html.pt-clear body.ps main .ti.over,html.pt-clear body.ps main section.cz.over{background:rgba(255,255,255,.14);box-shadow:0 0 0 2px #fff}
+  html.pt-clear body.ps main .lnk{color:inherit}
+  html.pt-clear body.ps main .pusto,html.pt-clear body.ps main .sheet .q small{color:inherit;opacity:.75}
 </style>
 </head>
 <body>
@@ -173,14 +203,14 @@
   <a href="index.html" class="back">← Powrót do portalu</a>
   <div class="brand"><img src="logo.png" alt="TD Consulting Group" /></div>
   <h1>Akta osobowe</h1>
-  <p class="lead">Teczki pracowników według firm i części akt (A–E, a dokumenty zleceniobiorców osobno jako Z), z podglądem dokumentów. Skany wgrane tutaj albo przez link portal sam odczytuje, dzieli na dokumenty i układa; to, czego nie jest pewien, czeka w „Do sprawdzenia”.</p>
+  <p class="lead">Teczki pracowników według firm i części akt (A–E), z osobnymi sekcjami „Dokumenty pracownicze” (poza aktami) i Z (zleceniobiorcy), podglądem, przenoszeniem, wykazem i pobraniem całej teczki. Skany wgrane przez „Do sprawdzenia” albo link portal sam odczytuje, dzieli na dokumenty i układa; pliki przeciągnięte na osobę lub część trafiają prosto tam.</p>
 
   <div class="tabs" id="tabs" role="tablist" aria-label="Akta osobowe"></div>
 
   <section class="panel" id="p-teczki" role="tabpanel" aria-label="Teczki">
     <div class="ex">
       <div class="box ex-l">
-        <input type="search" id="exQ" placeholder="Szukaj: pracownik, firma, rodzaj dokumentu…" aria-label="Szukaj w teczkach" />
+        <input type="search" id="exQ" placeholder="Szukaj: pracownik, firma, rodzaj dokumentu… ( / )" aria-label="Szukaj w teczkach i dokumentach" />
         <div class="flt"><label><input type="checkbox" id="fBraki" /> tylko z brakami</label><label><input type="checkbox" id="fTerminy" /> terminy ≤ 30 dni</label></div>
         <div class="legend" aria-hidden="true"><span><i class="mk ok"></i>komplet</span><span><i class="mk brak"></i>braki</span><span><i class="mk konczy"></i>kończy się</span><span><i class="mk niewazny"></i>nieważny</span><span><i class="mk pusta"></i>bez skanów</span></div>
         <div class="tree" id="tree" role="tree" aria-label="Firmy, pracownicy i części akt"><div class="empty">Ładowanie…</div></div>
@@ -197,7 +227,7 @@
     <div class="box">
       <h2>Wgraj skany</h2>
       <p class="hint">PDF albo zdjęcia, do 24 MB na plik. Najlepiej jeden plik = dokumenty jednej osoby. Jeżeli skanujesz teczki jednej firmy, wskaż ją — rozpoznawanie będzie pewniejsze.</p>
-      <div class="drop" id="drop" data-upr="kadry.akta.dodaj"><b>Przeciągnij pliki tutaj</b>albo kliknij, aby wybrać z dysku<input type="file" id="file" accept="application/pdf,image/*" multiple hidden /></div>
+      <div class="drop" id="drop" data-upr="kadry.akta.dodaj" role="button" tabindex="0" aria-label="Wybierz pliki skanów do odczytu"><b>Przeciągnij pliki tutaj</b>albo kliknij, aby wybrać z dysku<input type="file" id="file" accept="application/pdf,image/*" multiple hidden /></div>
       <div class="uprow">
         <div><label for="hintFirm">Firma, której dotyczą skany (opcjonalnie)</label><select id="hintFirm"><option value="">— rozpoznaj automatycznie —</option></select></div>
         <span class="hint" id="upMsg" style="margin:0"></span>
@@ -237,8 +267,8 @@
 </main>
 
 <div class="modal" id="edit" hidden>
-  <div class="sheet">
-    <h3>Przypisz dokument</h3>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="edT">
+    <h3 id="edT">Przypisz dokument</h3>
     <div class="hint" id="edFile"></div>
     <div class="hint" id="edAi"></div>
     <label for="edQ">Pracownik</label>
@@ -253,11 +283,45 @@
     <div class="row"><button type="button" id="edCancel">Anuluj</button><button type="button" class="go" id="edSave" data-upr="kadry.akta.edycja" data-upr-tryb="wylacz">Zapisz i zatwierdź</button></div>
   </div>
 </div>
+<div class="modal" id="prz" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="przT">
+    <h3 id="przT">Przenieś dokumenty</h3>
+    <div class="hint" id="przIle"></div>
+    <label for="przPart">Do części</label><select id="przPart"></select>
+    <label for="przQ">Do teczki innej osoby — gdy dokument trafił do złej teczki</label>
+    <input type="search" id="przQ" placeholder="Wpisz nazwisko… (puste: ta sama osoba)" autocomplete="off" />
+    <div class="cands" id="przCands"></div>
+    <p class="hint" style="margin:8px 0 0">Dokument innej osoby w teczce to naruszenie poufności dokumentacji pracowniczej — przenieś go do właściwej teczki. Każde przeniesienie zapisuje się w historii (kto, kiedy, skąd, dokąd).</p>
+    <div class="hint" id="przMsg" style="color:#b91c1c;margin-top:8px" role="alert"></div>
+    <div class="row"><button type="button" id="przCancel">Anuluj</button><button type="button" class="go" id="przSave" data-upr="kadry.akta.edycja" data-upr-tryb="wylacz">Przenieś</button></div>
+  </div>
+</div>
+<div class="modal" id="dod" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dodT">
+    <h3 id="dodT">Dodaj dokumenty do teczki</h3>
+    <p class="hint" style="margin:0">Pliki trafiają od razu do wybranej osoby i części, bez odczytu AI. Do rozpoznania nieopisanych skanów użyj zakładki „Do sprawdzenia”.</p>
+    <label for="dodQ">Pracownik</label>
+    <input type="search" id="dodQ" placeholder="Wpisz nazwisko albo firmę…" autocomplete="off" />
+    <div class="cands" id="dodCands"></div>
+    <div class="drop mala" id="dodDrop" role="button" tabindex="0" aria-label="Wybierz pliki z dysku"><b>Przeciągnij pliki tutaj</b>albo kliknij, aby wybrać z dysku (PDF, JPG, PNG, WEBP do 24 MB)<input type="file" id="dodFile" accept="application/pdf,image/jpeg,image/png,image/webp,image/gif" multiple hidden /></div>
+    <div class="queue" id="dodLista"></div>
+    <div class="two">
+      <div><label for="dodPart">Część</label><select id="dodPart"></select></div>
+      <div><label for="dodDate">Data dokumentu</label><input type="date" id="dodDate" /></div>
+    </div>
+    <label for="dodKind">Rodzaj dokumentu</label>
+    <input type="text" id="dodKind" maxlength="200" list="dodRodzaje" placeholder="np. Orzeczenie lekarskie (puste: nazwa pliku)" />
+    <datalist id="dodRodzaje"><option value="Kwestionariusz osobowy"><option value="Skierowanie na badania lekarskie"><option value="Orzeczenie lekarskie"><option value="Umowa o pracę"><option value="Aneks do umowy o pracę"><option value="Informacja o warunkach zatrudnienia"><option value="Zaświadczenie o szkoleniu BHP"><option value="Potwierdzenie zapoznania z przepisami BHP"><option value="Informacja o ryzyku zawodowym"><option value="Potwierdzenie zapoznania z regulaminem pracy"><option value="Świadectwo pracy"><option value="Wypowiedzenie umowy o pracę"><option value="Porozumienie o rozwiązaniu umowy"><option value="Karta pobytu"><option value="Zezwolenie na pracę"><option value="Ewidencja czasu pracy"><option value="Wniosek urlopowy"><option value="Karta wynagrodzeń"><option value="PIT-2"><option value="Deklaracja PPK"><option value="Umowa zlecenia"><option value="Rachunek do umowy zlecenia"></datalist>
+    <div class="hint" id="dodMsg" style="margin-top:8px" role="status"></div>
+    <div class="row"><button type="button" id="dodCancel">Anuluj</button><button type="button" class="go" id="dodSave">Dodaj do teczki</button></div>
+  </div>
+</div>
 <script src="akta-raport.js?v=2"></script>
 <script src="zatrudnienie-zapis.js?v=1"></script>
-<script src="akta-skany.js?v=4"></script>
+<script src="akta-skany.js?v=5"></script>
 <script src="akta-podglad.js?v=1"></script>
-<script src="akta.js?v=6"></script>
+<script src="akta-teczka.js?v=1"></script>
+<script src="akta.js?v=7"></script>
 <div id="druk"></div>
 </body>
 </html>

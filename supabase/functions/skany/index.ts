@@ -17,6 +17,10 @@
 //   podglad {id} · przyjmij {id, worker_id, czesc, rodzaj, data_dok} · odrzuc {id, powod} · przywroc {id} · ponow {id}
 //   podziel {id, zakresy} · kompletnosc {nip?, pelna?} · stan
 //   rozdziel {id} (key kadry.akta.edycja)  a filed file of one person -> one document per document (setting podzial_dok)
+//   przenies {ids, worker_id?, czesc?} (key kadry.akta.edycja)  filed documents to another part and / or person; the
+//        original of a split file follows when all its documents went to one other person; every move is in the trail
+//   pliki {ids, cel: podglad | pobranie | teczka} (key kadry.akta)  short-lived signed addresses of filed documents;
+//        who opened or downloaded what is in the trail (otwarto / pobrano / pobrano_teczke)
 //   zdarzenie {typ: "karta_pracownika" | "data_do_rejestru", id?}  the page notes what HR did in the Rejestr from a scan
 //   klienci_nowi   clients added automatically from scans, and which of them still wait for their caretakers
 // Administrator only: linki · link_nowy {nazwa, dni, zastap?} · link_uniewaznij {id} · ustawienia {zapisz?} · zadania_podglad
@@ -35,9 +39,7 @@
 
 import { kluczAkcji, mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
 import { firmaConfigured, getFirma, searchFirmy } from "../_shared/firma.ts";
-import { BladJdg, doZapisu, pobierzJdg } from "../_shared/jdg.ts";
 import { digits, isDate, MAX_BYTES, MAX_OBRAZ, odczytaj, wierszKosztu } from "../akta/odczyt.ts";
-import { MF_DZIENNIE_POJEDYNCZE, MF_KLUCZ, wyciagJdg, wyciagKrs } from "../klienci-baza/logic.ts";
 import * as K from "./klient_auto.ts";
 import * as L from "./logic.ts";
 import * as R from "./raport.ts";
@@ -49,7 +51,7 @@ const ANTHROPIC_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
 const CRON_KEY = Deno.env.get("CRON_KEY") ?? "";
 const KWARANTANNA = "akta-skany", AKTA = "akta-osobowe";
 const BAZA = "kadry.akta.skany";
-const AKCJE: Record<string, string> = { kompletnosc: "kadry.akta", rozdziel: "kadry.akta.edycja" };
+const AKCJE: Record<string, string> = { kompletnosc: "kadry.akta", rozdziel: "kadry.akta.edycja", przenies: "kadry.akta.edycja", pliki: "kadry.akta" };
 const ZDARZENIA = new Set(["karta_pracownika", "data_do_rejestru"]);
 const ADMIN = new Set(["linki", "link_nowy", "link_uniewaznij", "ustawienia", "zadania_podglad", "raport", "klient_ustalony", "klient_sprawdz", "daty_zalegle", "rozdziel_zalegle"]);
 const MAX_REJESTR_DZIEN = 300; // the same daily cap of paid register requests as Baza klientów (key "rejestr")
@@ -112,22 +114,7 @@ async function usdDzis(): Promise<number> {
   return (await wszystkie(`akta_skany_koszty?at=gte.${enc(od)}&select=usd&order=id`).catch(() => [])).reduce((a: number, k: Any) => a + (Number(k.usd) || 0), 0);
 }
 // the register for one NIP: KRS first (rejestr.io, our cache before a paid request), then the sole traders' chain
-async function zRejestru(nip: string): Promise<K.ZRejestru> {
-  if (firmaConfigured()) {
-    if (!(await limit("rejestr", MAX_REJESTR_DZIEN))) return { stan: "blad", blad: "dzienny limit zapytań do rejestrów" };
-    const f = await getFirma(nip, false);
-    if (f.found !== false) return { stan: "ok", rejestr: "krs", wyciag: wyciagKrs(f), dane: f };
-  }
-  if (!(await limit("rejestr", MAX_REJESTR_DZIEN))) return { stan: "blad", blad: "dzienny limit zapytań do rejestrów" };
-  try {
-    const j = await pobierzJdg(nip, { mfWolno: () => limit(MF_KLUCZ, MF_DZIENNIE_POJEDYNCZE) });
-    if (!j.znaleziono) return { stan: "brak", powod: j.powod ?? "brak w rejestrach" };
-    return { stan: "ok", rejestr: j.zrodlo, wyciag: wyciagJdg(j), dane: { ...doZapisu(j), proby: j.proby } };
-  } catch (e) {
-    if (e instanceof BladJdg) return { stan: "blad", blad: e.message };
-    throw e;
-  }
-}
+const zRejestru = K.rejestr(limit, MAX_REJESTR_DZIEN);
 const ZALEZNOSCI: K.Zaleznosci = { db, limit: (k, m) => limit(k, m), rejestr: zRejestru };
 // firms we already know by name (Rejestr of workers, register caches) — for a scan that shows a name but no NIP
 async function firmyZnane(): Promise<{ nip: string; nazwa: string }[]> {
@@ -904,6 +891,65 @@ Deno.serve(async (req) => {
       return json({ dzis, firmy: lista }, 200, origin);
     }
 
+    // ---- the file explorer (Teczki): moving documents, opening and downloading them
+    if (akcja === "przenies") {
+      const zla = L.zlaListaId(body.ids, 200);
+      if (zla) return json({ error: zla }, 400, origin);
+      if (body.worker_id != null && !UUID.test(body.worker_id)) return json({ error: "Nieprawidłowe żądanie." }, 400, origin);
+      if (body.czesc != null && !L.CZESC.test(body.czesc)) return json({ error: "Wybierz część akt." }, 400, origin);
+      if (body.worker_id == null && body.czesc == null) return json({ error: "Wybierz, dokąd przenieść dokumenty." }, 400, origin);
+      let worker: L.Cel["worker"] = null;
+      if (body.worker_id != null) {
+        const w = (await rows(`zatrudnienie_zgloszenia?id=eq.${body.worker_id}&select=id,worker_name,payload->>z_nip,payload->>z_nazwa`))[0];
+        if (!w) return json({ error: "Nie ma takiej osoby w Rejestrze." }, 404, origin);
+        worker = { id: w.id, worker_name: w.worker_name ?? null, nip: digits(w.z_nip) || null, firma: w.z_nazwa ?? null };
+      }
+      const ids: string[] = body.ids;
+      const docs = await rows(`akta_dokumenty?id=in.(${ids.join(",")})&select=id,status,worker_id,worker_name,czesc,rodzic`);
+      const plan = L.planPrzeniesienia(docs, ids, { worker, czesc: body.czesc ?? null });
+      if (!plan.zmiany.length) return json({ ok: true, przeniesiono: 0, pominiete: plan.pominiete }, 200, origin);
+      const pola: Any = { ...(worker ? { worker_id: worker.id, worker_name: worker.worker_name, nip: worker.nip, firma: worker.firma } : {}), ...(body.czesc != null ? { czesc: body.czesc } : {}) };
+      // one statement for all of them; a document taken out of the file meanwhile is left alone
+      const r = await patch(`akta_dokumenty?id=in.(${plan.zmiany.map((z) => z.id).join(",")})&status=eq.przypisany`, pola, true);
+      if (!r.ok) { console.error("przenies", r.status); await r.body?.cancel(); return json({ error: "Nie udało się przenieść dokumentów." }, 502, origin); }
+      const zrobione = new Set((await r.json()).map((x: Any) => x.id));
+      const zmiany = plan.zmiany.filter((z) => zrobione.has(z.id));
+      // the originals of split files go with their documents when all of them now lie in one other person's file
+      const rodzice = [...new Set(docs.filter((d) => zrobione.has(d.id) && d.rodzic).map((d) => d.rodzic))];
+      const zrodla = worker && rodzice.length ? L.zrodlaZaDokumentami(
+        await rows(`akta_dokumenty?id=in.(${rodzice.join(",")})&select=id,status,worker_id`),
+        await rows(`akta_dokumenty?rodzic=in.(${rodzice.join(",")})&select=id,rodzic,status,worker_id`)) : [];
+      for (const s of zrodla) await (await patch(`akta_dokumenty?id=eq.${s.id}&status=eq.zrodlo`, { worker_id: worker!.id, worker_name: worker!.worker_name, nip: worker!.nip, firma: worker!.firma })).body?.cancel();
+      const log = [
+        ...zmiany.map((z) => ({ akcja: "przeniesiono", kto: me, skan_id: null, link_id: null, info: { dokument_id: z.id, droga: "teczki", z: z.z, na: z.na } })),
+        ...zrodla.map((s) => ({ akcja: "przeniesiono", kto: me, skan_id: null, link_id: null, info: { dokument_id: s.id, droga: "zrodlo", z: { worker_id: s.z }, na: { worker_id: s.worker_id } } })),
+      ];
+      const lg = await db("akta_skany_log", { method: "POST", body: JSON.stringify(log) });
+      if (!lg.ok) console.error("log przeniesiono", lg.status);
+      await lg.body?.cancel();
+      return json({ ok: true, przeniesiono: zmiany.length, zrodel: zrodla.length, pominiete: [...plan.pominiete, ...plan.zmiany.filter((z) => !zrobione.has(z.id)).map((z) => ({ id: z.id, powod: "dokument nie jest już w teczce" }))] }, 200, origin);
+    }
+    if (akcja === "pliki") {
+      const zla = L.zlaListaId(body.ids, 500);
+      if (zla) return json({ error: zla }, 400, origin);
+      const cel = L.CELE_PLIKOW[body.cel];
+      if (!cel) return json({ error: "Nieprawidłowe żądanie." }, 400, origin);
+      const ids: string[] = [...new Set(body.ids as string[])];
+      const docs = await rows(`akta_dokumenty?id=in.(${ids.join(",")})&select=id,path,nazwa,worker_id`);
+      if (!docs.length) return json({ error: "Nie znaleziono dokumentów." }, 404, origin);
+      // one request signs them all; an address lives minutes, never longer (no public links)
+      const r = await st(`object/sign/${AKTA}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expiresIn: cel.ttl, paths: docs.map((d) => d.path) }) });
+      const podp: Any[] = r.ok ? await r.json() : (await r.body?.cancel(), []);
+      const po = new Map(podp.filter((x) => x?.signedURL && !x.error).map((x) => [x.path, x.signedURL]));
+      const pliki = docs.filter((d) => po.has(d.path)).map((d) => {
+        const u = `${SUPABASE_URL}/storage/v1${po.get(d.path)}`;
+        return { id: d.id, url: body.cel === "pobranie" ? `${u}${u.includes("?") ? "&" : "?"}download=${enc(L.nazwaPobrania(d.nazwa))}` : u };
+      });
+      if (!pliki.length) return json({ error: "Nie udało się otworzyć plików." }, 502, origin);
+      await wpis(cel.log, me, null, { dokumentow: pliki.length, osoby: [...new Set(docs.map((d) => d.worker_id).filter(Boolean))], ids: pliki.map((p) => p.id).slice(0, 500) });
+      return json({ ok: true, pliki, wazne_s: cel.ttl }, 200, origin);
+    }
+
     if (!UUID.test(body.id ?? "")) return json({ error: "Nieprawidłowe żądanie." }, 400, origin);
     if (akcja === "rozdziel") {
       // the Akta page after a document was filed there (by the reading or by a person): split it when the setting says so
@@ -925,7 +971,7 @@ Deno.serve(async (req) => {
     if (akcja === "przyjmij") {
       if (!otwarty) return json({ error: "Ten skan został już rozpatrzony.", kod: "zamkniety" }, 409, origin);
       if (!UUID.test(body.worker_id ?? "")) return json({ error: "Wybierz pracownika z listy." }, 400, origin);
-      if (!/^[A-EZ]$/.test(body.czesc ?? "")) return json({ error: "Wybierz część akt." }, 400, origin);
+      if (!L.CZESC.test(body.czesc ?? "")) return json({ error: "Wybierz część akt." }, 400, origin);
       const w = (await rows(`zatrudnienie_zgloszenia?id=eq.${body.worker_id}&select=id,worker_name,payload->>z_nip,payload->>z_nazwa`))[0];
       if (!w) return json({ error: "Nie ma takiej osoby w Rejestrze." }, 404, origin);
       // one conditional update takes the scan, so two people cannot file it twice

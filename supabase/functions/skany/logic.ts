@@ -440,3 +440,51 @@ export function porzadekCzesci<T extends { data_dok?: string | null; zakres?: st
   const od = (d: T) => Number(String(d.zakres ?? "").split("-")[0]) || 0;
   return [...docs].sort((a, b) => (a.data_dok ? 0 : 1) - (b.data_dok ? 0 : 1) || String(a.data_dok ?? "").localeCompare(String(b.data_dok ?? "")) || String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")) || od(a) - od(b));
 }
+
+// ---------------------------------------------------------------- the file explorer: moving and opening documents
+/** Parts a filed document may be in: A–E of the personnel file (§ 3 of the regulation), P — documents of a worker
+ *  outside the personnel file (§ 6: working time, leave, pay; certificates, tax forms), Z — a civil contract. */
+export const CZESC = /^[A-EPZ]$/;
+export type Cel = { worker?: { id: string; worker_name: string | null; nip: string | null; firma: string | null } | null; czesc?: string | null };
+export type Przeniesienie = { id: string; z: { worker_id: string | null; worker_name: string | null; czesc: string | null }; na: { worker_id: string | null; worker_name: string | null; czesc: string | null } };
+/** Which of the chosen documents really move. Only documents in a file (status przypisany) move; the originals of
+ *  split files follow their documents (zrodlaZaDokumentami), never on their own. */
+export function planPrzeniesienia(docs: Any[], ids: string[], cel: Cel): { zmiany: Przeniesienie[]; pominiete: { id: string; powod: string }[] } {
+  const po = new Map(docs.map((d) => [d.id, d])), zmiany: Przeniesienie[] = [], pominiete: { id: string; powod: string }[] = [];
+  for (const id of [...new Set(ids)]) {
+    const d = po.get(id);
+    if (!d) { pominiete.push({ id, powod: "nie ma takiego dokumentu" }); continue; }
+    if (d.status !== "przypisany") { pominiete.push({ id, powod: "dokument nie jest w teczce" }); continue; }
+    const na = { worker_id: cel.worker ? cel.worker.id : d.worker_id ?? null, worker_name: cel.worker ? cel.worker.worker_name : d.worker_name ?? null, czesc: cel.czesc ?? d.czesc ?? null };
+    if (na.worker_id === (d.worker_id ?? null) && na.czesc === (d.czesc ?? null)) { pominiete.push({ id, powod: "bez zmian" }); continue; }
+    zmiany.push({ id, z: { worker_id: d.worker_id ?? null, worker_name: d.worker_name ?? null, czesc: d.czesc ?? null }, na });
+  }
+  return { zmiany, pominiete };
+}
+/** An original (status zrodlo) whose every document now lies in another person's file goes with them: the whole scan
+ *  holds that person's papers only, so it must not stay in the file of the person it was misfiled to. While its
+ *  documents are split between people it stays where it is. */
+export function zrodlaZaDokumentami(zrodla: Any[], dzieci: Any[]): { id: string; worker_id: string; z: string | null }[] {
+  const out: { id: string; worker_id: string; z: string | null }[] = [];
+  for (const s of zrodla) {
+    if (s.status !== "zrodlo") continue;
+    const moje = dzieci.filter((d) => d.rodzic === s.id && d.status === "przypisany");
+    const osoby = new Set(moje.map((d) => d.worker_id));
+    if (!moje.length || osoby.size !== 1) continue;
+    const w = [...osoby][0];
+    if (w && w !== s.worker_id) out.push({ id: s.id, worker_id: w, z: s.worker_id ?? null });
+  }
+  return out;
+}
+/** Why a list of document ids from the page cannot be taken (null when it can). */
+export function zlaListaId(ids: unknown, max: number): string | null {
+  if (!Array.isArray(ids) || !ids.length) return "Zaznacz co najmniej jeden dokument.";
+  if (ids.length > max) return `Jednorazowo najwyżej ${max} dokumentów.`;
+  return ids.every((x) => typeof x === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x)) ? null : "Nieprawidłowe żądanie.";
+}
+/** What a person opens: one look in the viewer, a download, or a whole file (ZIP / PDF) — the trail says which. */
+export const CELE_PLIKOW: Record<string, { ttl: number; log: string }> = {
+  podglad: { ttl: 300, log: "otwarto" }, pobranie: { ttl: 600, log: "pobrano" }, teczka: { ttl: 900, log: "pobrano_teczke" },
+};
+/** The file name a download is saved under: the document's own name, nothing that could break a header. */
+export const nazwaPobrania = (s: unknown) => String(s ?? "").replace(/[\p{Cc}"\\/]+/gu, "_").slice(0, 160) || "dokument";

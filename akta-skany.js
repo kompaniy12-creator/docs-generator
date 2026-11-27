@@ -14,7 +14,7 @@
   function pl(iso) { var p = (iso || '').slice(0, 10).split('-'); return p.length === 3 ? p[2] + '.' + p[1] + '.' + p[0] : ''; }
   function plt(iso) { var d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }); }
   function moze(k) { return !window.PortalUpr || window.PortalUpr.moze(k); }
-  var PARTS = { A: 'A — ubieganie się o zatrudnienie, badania wstępne', B: 'B — nawiązanie i przebieg zatrudnienia', C: 'C — ustanie zatrudnienia', D: 'D — kary porządkowe', E: 'E — kontrola trzeźwości', Z: 'Z — dokumenty zleceniobiorcy' };
+  var PARTS = { A: 'A — ubieganie się o zatrudnienie, badania wstępne', B: 'B — nawiązanie i przebieg zatrudnienia', C: 'C — ustanie zatrudnienia', D: 'D — kary porządkowe', E: 'E — kontrola trzeźwości', P: 'Dokumenty pracownicze (poza aktami osobowymi)', Z: 'Z — dokumenty zleceniobiorcy' };
   var ST = { nowy: ['czeka na odczyt', 'p-grey'], analiza: ['odczytuję…', 'p-navy'], do_przypisania: ['do przypisania', 'p-amber'], do_podzialu: ['do podziału', 'p-amber'], nieczytelne: ['nieczytelne', 'p-red'],
     do_konwersji: ['zły format', 'p-red'], blad: ['błąd odczytu', 'p-red'], przyjety: ['w aktach', 'p-ok'], odrzucony: ['odrzucony', 'p-grey'], duplikat: ['duplikat', 'p-grey'], podzielony: ['podzielony', 'p-grey'] };
   var KOLEJKA = ['do_przypisania', 'do_podzialu', 'nieczytelne', 'do_konwersji', 'blad'];

@@ -1,13 +1,33 @@
 // Run in the owner's Chrome on a wfirma.pl tab (logged in to the office account) via javascript_tool.
 // Starts in the background and returns at once; poll window.__wf.fin, then read window.__wf.linie in slices.
 // Read only: it switches the active firm (as clicking "Wejdź do firmy" does) and returns to the office firm at the end.
+// Only a table whose header has "Nazwisko i imię" and "Rodzaj umowy" is read (wFirma may serve another Kadry tab);
+// a firm whose list fills a whole page is reported in `bledy` and left out (a partial list would raise false tasks).
 (() => {
   if (window.__wf && !window.__wf.fin) return 'already running ' + window.__wf.done;
   const BIURO = '767942';
-  const wf = window.__wf = { done: 0, firm: 0, linie: [], bledy: [], fin: false, start: new Date().toISOString() };
+  const wf = window.__wf = { done: 0, firm: 0, linie: [], bledy: [], pominiete: [], fin: false, start: new Date().toISOString() };
   const html = async (u) => new DOMParser().parseFromString(await (await fetch(u, { credentials: 'include' })).text(), 'text/html');
-  const wiersze = (d) => [...d.querySelectorAll('table tbody tr')].map((r) => [...r.querySelectorAll('td')].map((t) => t.innerText.trim().replace(/\s+/g, ' ')).filter(Boolean)).filter((c) => c.length >= 3 && /^\d+$/.test(c[0]));
   const typ = (s) => /pracę/.test(s) ? 'P' : /zlecen/.test(s) ? 'Z' : /dzieło/.test(s) ? 'D' : /organu|menedż/.test(s) ? 'O' : '?';
+  const data = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+  // wFirma draws the header and the rows as two tables; the header has one more leading cell than each row
+  function pracownicy(d) {
+    const tabele = [...d.querySelectorAll('table')];
+    const naglowek = tabele.find((t) => [...t.querySelectorAll('thead th')].some((x) => /Rodzaj umowy/.test(x.innerText)));
+    if (!naglowek) return null;
+    const th = [...naglowek.querySelectorAll('thead th')].map((x) => x.innerText.trim());
+    const iN = th.findIndex((x) => /Nazwisko i imi/.test(x)), iU = th.findIndex((x) => /Rodzaj umowy/.test(x));
+    const iOd = th.findIndex((x) => /Zatrudnienie od/.test(x)), iDo = th.findIndex((x) => /Zatrudnienie do/.test(x));
+    if (iN < 0 || iU < 0) return null;
+    const out = [];
+    for (const t of tabele) for (const r of t.querySelectorAll('tbody tr')) {
+      const c = [...r.querySelectorAll('td')].map((x) => x.innerText.trim().replace(/\s+/g, ' '));
+      const o = th.length - c.length; // 0 or 1
+      if (!c.length || o < 0 || o > 1 || !c[iN - o]) continue;
+      out.push({ n: c[iN - o], u: typ(c[iU - o]), od: iOd >= 0 ? data(c[iOd - o]) : '', do: iDo >= 0 ? data(c[iDo - o]) : '' });
+    }
+    return out;
+  }
   (async () => {
     try {
       const firmy = new Map(); // nip -> {id, prac}
@@ -29,16 +49,17 @@
         try {
           if (!f.prac || f.prac === '-') { wf.done++; continue; } // no staff this month in the office overview
           await fetch('/user_companies/login/' + f.id, { credentials: 'include' });
-          for (let p = 1; p <= 10; p++) {
-            const rows = wiersze(await html('/staff_employees/index' + (p > 1 ? '/page:' + p : '')));
-            for (const c of rows) { const r = c.slice(1), d = r.filter((v) => /^\d{4}-\d{2}-\d{2}$/.test(v)); wf.linie.push([nip, f.id, r[0], typ(r[1] || ''), d[0] || '', d[1] || ''].join(';')); }
-            if (rows.length < 10) break;
-          }
+          const d = await html('/staff_employees/index');
+          const lista = pracownicy(d);
+          const naStrone = Number((d.querySelector('select:not([name])') || {}).value || 0);
+          if (!lista) wf.bledy.push(nip + ': brak tabeli pracowników');
+          else if (naStrone && lista.length >= naStrone) { wf.pominiete.push(nip + ': lista pełna (' + lista.length + '/' + naStrone + ') — ustaw 100 na stronę'); }
+          else for (const x of lista) wf.linie.push([nip, f.id, x.n, x.u, x.od, x.do].join(';'));
         } catch (e) { wf.bledy.push(nip + ': ' + e); }
         wf.done++;
       }
     } catch (e) { wf.bledy.push('lista firm: ' + e); }
-    try { await fetch('/user_companies/login/' + BIURO, { credentials: 'include' }); } catch (e) { /* the office firm is chosen again on the next login */ }
+    try { await fetch('/user_companies/login/' + BIURO, { credentials: 'include' }); } catch (e) { /* chosen again on the next login */ }
     wf.linie = [...new Set(wf.linie)];
     wf.fin = true;
   })();

@@ -9,8 +9,11 @@
 //   - one claim per NIP (primary key of klienci_ze_skanow), so two scans read side by side cannot add it twice;
 //     a NIP the register does not know is remembered and not asked again
 // The rules are here; every request goes through `Zaleznosci`, so the tests run without any network.
+// Used by the scans (skany) and by the comparison with wFirma (wfirma-zgodnosc, zrodlo_nip "wfirma", own history label).
 import { digits, norm } from "../akta/odczyt.ts";
-import { bezDanychOsobowych, FORMY_LISTA, odcisk, walidujKlienta, type Wyciag, zmianyKlienta } from "../klienci-baza/logic.ts";
+import { firmaConfigured, getFirma } from "../_shared/firma.ts";
+import { BladJdg, doZapisu, pobierzJdg } from "../_shared/jdg.ts";
+import { bezDanychOsobowych, FORMY_LISTA, MF_DZIENNIE_POJEDYNCZE, MF_KLUCZ, odcisk, walidujKlienta, type Wyciag, wyciagJdg, wyciagKrs, zmianyKlienta } from "../klienci-baza/logic.ts";
 import { nipOk, rdzenNazwy } from "./logic.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -54,6 +57,27 @@ export function daneKlienta(w: Wyciag, nip: string, rejestr: string, f: Any = nu
 }
 
 export type ZRejestru = { stan: "ok"; rejestr: "krs" | "ceidg" | "gus" | "mf"; wyciag: Wyciag; dane: Any; surowe?: Any } | { stan: "brak"; powod: string } | { stan: "blad"; blad: string };
+/** The register for one NIP, as both callers ask it: KRS first (rejestr.io, the portal's cache before a paid request),
+ *  then the sole traders' chain CEIDG -> GUS -> MF. Every request is counted against the day's cap of register
+ *  requests (key "rejestr", shared with Baza klientów); `limit` is the caller's counter. */
+export function rejestr(limit: (klucz: string, max: number) => Promise<boolean>, maxDzien = 300): (nip: string) => Promise<ZRejestru> {
+  return async (nip) => {
+    if (firmaConfigured()) {
+      if (!(await limit("rejestr", maxDzien))) return { stan: "blad", blad: "dzienny limit zapytań do rejestrów" };
+      const f = await getFirma(nip, false);
+      if (f.found !== false) return { stan: "ok", rejestr: "krs", wyciag: wyciagKrs(f), dane: f };
+    }
+    if (!(await limit("rejestr", maxDzien))) return { stan: "blad", blad: "dzienny limit zapytań do rejestrów" };
+    try {
+      const j = await pobierzJdg(nip, { mfWolno: () => limit(MF_KLUCZ, MF_DZIENNIE_POJEDYNCZE) });
+      if (!j.znaleziono) return { stan: "brak", powod: j.powod ?? "brak w rejestrach" };
+      return { stan: "ok", rejestr: j.zrodlo, wyciag: wyciagJdg(j), dane: { ...doZapisu(j), proby: j.proby } };
+    } catch (e) {
+      if (e instanceof BladJdg) return { stan: "blad", blad: e.message };
+      throw e;
+    }
+  };
+}
 export type Zaleznosci = {
   db: (path: string, init?: RequestInit) => Promise<Response>;
   limit: (klucz: string, max: number, ile?: number) => Promise<boolean>;
@@ -68,7 +92,7 @@ export type Wynik =
 const dzien = (d: Date) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Warsaw" }).format(d);
 
 /** Adds the employer under `nip` to the clients base, once. `dry`: only says what would be added. */
-export async function zalozKlienta(nip: string, ctx: { skan_id?: string | null; link_id?: string | null; zrodlo_nip: "dokument" | "nazwa" | "krs"; maxDzien: number; dry?: boolean }, z: Zaleznosci): Promise<Wynik & { dane?: Record<string, string> }> {
+export async function zalozKlienta(nip: string, ctx: { skan_id?: string | null; link_id?: string | null; zrodlo_nip: "dokument" | "nazwa" | "krs" | "wfirma"; maxDzien: number; dry?: boolean; kto?: string }, z: Zaleznosci): Promise<Wynik & { dane?: Record<string, string> }> {
   const teraz = (z.teraz ?? (() => new Date()))();
   if (!nipOk(nip)) return { stan: "blad", nip, powod: "Nieprawidłowy NIP pracodawcy." };
   const jest = async () => (await (await z.db(`klienci_baza?id=eq.${nip}&select=id,nazwa`)).json().catch(() => []))[0];
@@ -110,7 +134,8 @@ export async function zalozKlienta(nip: string, ctx: { skan_id?: string | null; 
     return { stan: "blad", nip, powod: "Dane pracodawcy z rejestru są niepełne — dodaj klienta ręcznie w Bazie klientów." };
   }
   if (ctx.dry) return { stan: "utworzony", nip, nazwa: dane.nazwa, rejestr: r.rejestr, dane };
-  const kto = "system: skany (dodany automatycznie ze skanów " + dzien(teraz) + ")";
+  // who added it, in the client's history (Baza klientów); the scans' label unless the caller names itself
+  const kto = (ctx.kto ? `${ctx.kto} (${dzien(teraz)})` : "system: skany (dodany automatycznie ze skanów " + dzien(teraz) + ")").slice(0, 200);
   const s = await z.db("rpc/klienci_zapisz", { method: "POST", body: JSON.stringify({ p_id: null, p_nowe_id: nip, p_dane: dane, p_kto: kto, p_zmiany: zmianyKlienta({}, dane) }) });
   if (!s.ok) {
     const t = await s.text().catch(() => "");

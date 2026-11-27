@@ -7,7 +7,14 @@
    state of each file (completeness from `skany`), the documents of the chosen part in the order of § 4 ust. 1 of
    the regulation (by date, numbered), and the viewer (akta-podglad.js); Do sprawdzenia — uploads and the inbox of
    scans sent through a link; Kompletność; Link i ustawienia and Raport skanowania for an administrator
-   (the last three are drawn by akta-skany.js / akta-raport.js). */
+   (the last three are drawn by akta-skany.js / akta-raport.js).
+   Teczki works like a file manager: parts A–E of the personnel file, "Dokumenty pracownicze" (P — papers outside
+   the personnel file, § 6 of the regulation) and Z (civil contracts), each shown even when empty; search, filters by
+   the document's year and month, sorting; checkboxes for several documents at once; moving to another part or to
+   another person's file (also by dragging rows onto the tree); files dropped onto a file or a part go straight there;
+   the whole file as a ZIP or one PDF with the list of every part, and the printed list (wykaz, § 4 ust. 1).
+   Addresses of files come from `skany` (action pliki): signed for minutes, and who opened or downloaded what is in
+   the trail. The list is loaded without the readings (light columns); a document's full row comes when it is edited. */
 (function () {
   'use strict';
   var FN = 'https://dpfxwkxpzqqjtmgqwozw.supabase.co/functions/v1/akta';
@@ -18,15 +25,29 @@
   function esc(s) { return (s == null ? '' : String(s)).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function pl(iso) { var p = (iso || '').slice(0, 10).split('-'); return p.length === 3 ? p[2] + '.' + p[1] + '.' + p[0] : ''; }
   function norm(s) { return String(s == null ? '' : s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ł/g, 'l'); }
-  var PARTS = { A: 'A — ubieganie się o zatrudnienie, badania lekarskie', B: 'B — nawiązanie i przebieg zatrudnienia', C: 'C — ustanie zatrudnienia', D: 'D — kary porządkowe', E: 'E — kontrola trzeźwości', Z: 'Z — dokumenty zleceniobiorcy (poza aktami osobowymi)' };
-  var KROTKO = { A: 'A — zatrudnienie, badania', B: 'B — przebieg zatrudnienia', C: 'C — ustanie zatrudnienia', D: 'D — kary porządkowe', E: 'E — kontrola trzeźwości', Z: 'Z — zlecenie' };
+  // § 3 of the regulation on employee documentation (t.j. Dz.U. 2026 poz. 474); P and Z are the portal's own, outside the personnel file
+  var ORDER = ['A', 'B', 'C', 'D', 'E', 'P', 'Z'], AKTA = { A: 1, B: 1, C: 1, D: 1, E: 1 };
+  var TYTUL = {
+    A: 'Część A — oświadczenia lub dokumenty zgromadzone w związku z ubieganiem się o zatrudnienie oraz skierowania i orzeczenia lekarskie',
+    B: 'Część B — oświadczenia lub dokumenty dotyczące nawiązania stosunku pracy oraz przebiegu zatrudnienia',
+    C: 'Część C — oświadczenia lub dokumenty związane z rozwiązaniem albo wygaśnięciem stosunku pracy',
+    D: 'Część D — odpis zawiadomienia o ukaraniu i inne dokumenty związane z odpowiedzialnością porządkową',
+    E: 'Część E — dokumenty związane z kontrolą trzeźwości lub kontrolą na obecność środków działających podobnie do alkoholu',
+    P: 'Dokumenty pracownicze poza aktami osobowymi — czas pracy, urlopy, wynagrodzenie (§ 6 rozporządzenia), zaświadczenia, PIT, PPK',
+    Z: 'Dokumenty zleceniobiorcy — umowy cywilnoprawne (poza aktami osobowymi)',
+  };
+  var KROTKO = { A: 'A — ubieganie się o zatrudnienie', B: 'B — nawiązanie i przebieg zatrudnienia', C: 'C — ustanie zatrudnienia', D: 'D — odpowiedzialność porządkowa', E: 'E — kontrola trzeźwości', P: 'Dokumenty pracownicze', Z: 'Z — umowy cywilnoprawne' };
+  var WYBOR = { A: 'A — ubieganie się o zatrudnienie, badania', B: 'B — nawiązanie i przebieg zatrudnienia', C: 'C — ustanie zatrudnienia', D: 'D — odpowiedzialność porządkowa', E: 'E — kontrola trzeźwości', P: 'P — dokumenty pracownicze (poza aktami)', Z: 'Z — dokumenty zleceniobiorcy (poza aktami)' };
   var ST = { nowy: ['czeka na odczyt', 'p-grey'], analiza: ['odczytuję…', 'p-navy'], przypisany: ['przypisany', 'p-ok'], do_sprawdzenia: ['do sprawdzenia', 'p-amber'], blad: ['błąd odczytu', 'p-red'] };
   var STAN = { ok: 'komplet', brak: 'braki', konczy: 'kończy się (≤ 30 dni)', niewazny: 'nieważny dokument', pusta: 'bez skanów' };
   var STAN_POZ = { jest: 'jest', brak: 'brak', niewazny: 'nieważny', konczy_sie: 'kończy się' };
+  var MIES = ['styczeń', 'luty', 'marzec', 'kwiecień', 'maj', 'czerwiec', 'lipiec', 'sierpień', 'wrzesień', 'październik', 'listopad', 'grudzień'];
   var TABS = [['teczki', 'Teczki'], ['sprawdzenie', 'Do sprawdzenia'], ['kompletnosc', 'Kompletność'], ['ustawienia', 'Link i ustawienia'], ['raport', 'Raport skanowania']];
+  // what the list needs of a document; the reading (spis, ai) only for what waits for a person and for editing
+  var KOL = 'id,path,nazwa,mime,rozmiar,status,nip,firma,worker_id,worker_name,czesc,rodzaj,data_dok,strony,uwagi,created_at,rodzic,zakres,sprawdzil,typ:spis->0->>typ,wazny_do:spis->0->>wazny_do,podzial:ai->podzial->czesci';
 
   var rows = [], workers = [], kompl = null, tab = 'teczki', me = '', editing = null, picked = null, zHasha = false, wanted = null;
-  var ex = { q: '', braki: false, terminy: false, open: {}, sel: null, lista: [], otwarty: null };
+  var ex = { q: '', braki: false, terminy: false, open: {}, sel: null, lista: [], otwarty: null, zazn: {}, dq: '', rok: '', mies: '', sort: 'chron', msg: '', glowa: '' };
 
   // Uprawnienia szczegółowe (portal-shell.js: PortalUpr): buttons of a switched-off function carry data-upr and are
   // hidden by the shell; the page asks before what it does on its own
@@ -34,7 +55,9 @@
   async function token() { var s = await window.sb.auth.getSession(); return s && s.data && s.data.session ? s.data.session.access_token : ''; }
   async function wolaj(url, body) {
     var res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: window.sb.supabaseKey || '', Authorization: 'Bearer ' + await token() }, body: JSON.stringify(body) });
-    return res.json().catch(function () { return {}; });
+    var j = await res.json().catch(function () { return {}; });
+    if (!res.ok && !j.error) j.error = 'Błąd ' + res.status;
+    return j;
   }
   function recognise(id) { return wolaj(FN, { action: 'rozpoznaj', id: id }); }
   // a filed file with several documents inside: one file per document (when the setting says so; no new reading)
@@ -44,23 +67,59 @@
     if (out && out.stan === 'podzielono') { await przeladuj(); }
     return out;
   }
+  // a full row (from an upload, an edit) gets the same light fields as the list
+  function lekki(r) {
+    if (r && r.spis !== undefined && r.typ === undefined) { var s = (r.spis || [])[0] || {}; r.typ = s.typ || null; r.wazny_do = s.wazny_do || null; r.podzial = (r.ai && r.ai.podzial && r.ai.podzial.czesci) || null; }
+    return r;
+  }
   async function refreshRow(id) {
     var r = await window.sb.from(T).select('*').eq('id', id).single();
-    if (r.data) { var i = rows.findIndex(function (x) { return x.id === id; }); if (i >= 0) rows[i] = r.data; else rows.unshift(r.data); }
+    if (r.data) { lekki(r.data); var i = rows.findIndex(function (x) { return x.id === id; }); if (i >= 0) rows[i] = r.data; else rows.unshift(r.data); }
     render();
     return r.data;
   }
+  async function wczytaj() {
+    var t0 = performance.now(), out = [];
+    // what waits for a person: whole rows (few); the files: light columns, page by page (the API gives 1000 at most)
+    var cz = await window.sb.from(T).select('*').not('status', 'in', '(przypisany,zrodlo)').order('created_at', { ascending: false }).limit(1000);
+    if (cz.error) throw cz.error;
+    out = (cz.data || []).map(lekki);
+    for (var from = 0; ; from += 1000) {
+      var r = await window.sb.from(T).select(KOL).in('status', ['przypisany', 'zrodlo']).order('created_at', { ascending: false }).range(from, from + 999);
+      if (r.error) throw r.error;
+      out = out.concat(r.data || []);
+      if (!r.data || r.data.length < 1000) break;
+    }
+    ex.czas = Math.round(performance.now() - t0);
+    return out;
+  }
   async function przeladuj() {
-    var r = await window.sb.from(T).select('*').order('created_at', { ascending: false }).limit(5000);
-    if (!r.error) rows = r.data || [];
+    try { rows = await wczytaj(); } catch (e) { /* the list stays as it was */ }
     await wczytajKompl();
     render();
   }
   async function wczytajKompl() {
     try { var k = await wolaj(SKANY, { action: 'kompletnosc', pelna: true }); kompl = k && k.firmy ? k : kompl; } catch (e) { /* the tree works without the marks */ }
   }
+  /** Short-lived addresses of documents: { id: url }. From `skany` (logged); before that function is redeployed,
+   *  signed here as before. */
+  async function adresy(ids, cel) {
+    var m = {};
+    for (var i = 0; i < ids.length; i += 500) {
+      var out = await wolaj(SKANY, { action: 'pliki', ids: ids.slice(i, i + 500), cel: cel });
+      if (out && out.pliki) { out.pliki.forEach(function (p) { m[p.id] = p.url; }); continue; }
+      if (!(out && out.error === 'Nieznana akcja.')) throw new Error((out && out.error) || 'Nie udało się otworzyć pliku.');
+      for (var j = i; j < Math.min(ids.length, i + 500); j++) {
+        var d = dokument(ids[j]); if (!d) continue;
+        var s = await window.sb.storage.from(BUCKET).createSignedUrl(d.path, cel === 'podglad' ? 300 : 600, cel === 'pobranie' ? { download: d.nazwa } : undefined);
+        if (!s.error) m[d.id] = s.data.signedUrl;
+      }
+    }
+    return m;
+  }
+  async function adres(d, cel) { var m = await adresy([d.id], cel); if (!m[d.id]) throw new Error('Nie udało się otworzyć pliku.'); return m[d.id]; }
 
-  // ---------------- upload ----------------
+  // ---------------- upload (AI path, Do sprawdzenia) ----------------
   var queue = [], running = 0;
   function drawQueue() {
     $('queue').innerHTML = queue.slice(-12).map(function (x) { return '<div class="q"><span>' + esc(x.name) + '</span><span class="pill ' + x.cls + '">' + esc(x.state) + '</span></div>'; }).join('');
@@ -72,19 +131,21 @@
       running++; run(job).then(function () { running--; drawQueue(); pump(); });
     }
   }
+  function bezpiecznaSciezka(name) { return name.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w.\-]+/g, '_').slice(-80) || 'skan'; }
+  function typPliku(f) { return f.type || (/\.pdf$/i.test(f.name) ? 'application/pdf' : 'image/jpeg'); }
+  // what the bucket takes: PDF and JPG / PNG / WEBP / GIF (not HEIC — the reader cannot open it)
+  function przyjmie(f) { return f.size <= MAX && (/^image\/(jpeg|png|webp|gif)$/.test(f.type) || f.type === 'application/pdf' || /\.pdf$/i.test(f.name)); }
+  var ODMOWA = 'przyjmujemy PDF oraz zdjęcia JPG, PNG i WEBP do 24 MB (zdjęcie HEIC z iPhone’a zapisz najpierw jako JPG albo PDF)';
   async function run(job) {
     var set = function (state, cls) { job.state = state; job.cls = cls || 'p-grey'; drawQueue(); };
     try {
       set('wysyłam…', 'p-navy');
-      var id = crypto.randomUUID();
-      var safe = job.file.name.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w.\-]+/g, '_').slice(-80) || 'skan';
-      var path = id + '/' + safe;
-      var mime = job.file.type || (/\.pdf$/i.test(job.file.name) ? 'application/pdf' : 'image/jpeg');
+      var id = crypto.randomUUID(), path = id + '/' + bezpiecznaSciezka(job.file.name), mime = typPliku(job.file);
       var up = await window.sb.storage.from(BUCKET).upload(path, job.file, { contentType: mime, upsert: false });
       if (up.error) throw new Error(up.error.message);
       var ins = await window.sb.from(T).insert({ id: id, path: path, nazwa: job.file.name.slice(0, 200), rozmiar: job.file.size, mime: mime, uploaded_by: me, nip: job.nip || null, firma: job.firma || null }).select().single();
       if (ins.error) throw new Error(ins.error.message);
-      rows.unshift(ins.data); render();
+      rows.unshift(lekki(ins.data)); render();
       // reading by AI switched off for this account: the scan waits to be described by hand
       if (!uprMoze('kadry.akta.ai')) { set(uprMoze('kadry.akta.edycja') ? 'dodany — przypisz ręcznie' : 'dodany — czeka na przypisanie', 'p-amber'); return; }
       set('odczytuję…', 'p-navy');
@@ -102,15 +163,15 @@
     var sel = $('hintFirm'), nip = sel.value, firma = nip ? sel.options[sel.selectedIndex].textContent : '';
     var skipped = 0;
     Array.prototype.forEach.call(list, function (f) {
-      // what the bucket takes: PDF and JPG / PNG / WEBP / GIF (not HEIC — the reader cannot open it)
-      if (f.size > MAX || !(/^image\/(jpeg|png|webp|gif)$/.test(f.type) || f.type === 'application/pdf' || /\.pdf$/i.test(f.name))) { skipped++; return; }
+      if (!przyjmie(f)) { skipped++; return; }
       queue.push({ file: f, name: f.name, state: 'w kolejce', cls: 'p-grey', nip: nip, firma: firma });
     });
-    $('upMsg').textContent = skipped ? skipped + ' plik(ów) pominięto — przyjmujemy PDF oraz zdjęcia JPG, PNG i WEBP do 24 MB (zdjęcie HEIC z iPhone’a zapisz najpierw jako JPG albo PDF).' : '';
+    $('upMsg').textContent = skipped ? skipped + ' plik(ów) pominięto — ' + ODMOWA + '.' : '';
     drawQueue(); pump();
   }
   var drop = $('drop');
   drop.addEventListener('click', function () { $('file').click(); });
+  drop.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } });
   $('file').addEventListener('change', function () { addFiles(this.files); this.value = ''; });
   ['dragenter', 'dragover'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
   ['dragleave', 'drop'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
@@ -129,6 +190,7 @@
   }
   function doSprawdzenia() { return rows.filter(function (r) { return r.status !== 'przypisany' && r.status !== 'zrodlo'; }); }
   function render() {
+    ex.glowa = ''; // the data may have changed: the head of the right pane is drawn anew
     var tabs = widoczne();
     // a tab asked for in the address (admin tabs appear only once the account is known) is kept until it shows up
     if (zHasha && wanted && tabs.some(function (t) { return t[0] === wanted; })) { tab = wanted; wanted = null; }
@@ -136,7 +198,7 @@
     var s = S(), z = s ? s.zakladki() : [], ile = function (k) { var x = z.filter(function (t) { return t[0] === k; })[0]; return x ? x[2] : 0; };
     var liczby = { teczki: '', sprawdzenie: doSprawdzenia().length + (Number(ile('skany')) || 0), kompletnosc: '', ustawienia: '', raport: '' };
     $('tabs').innerHTML = tabs.map(function (t) {
-      return '<button type="button" role="tab" id="tab-' + t[0] + '" aria-controls="p-' + t[0] + '" aria-selected="' + (tab === t[0]) + '" data-t="' + t[0] + '" class="' + (tab === t[0] ? 'on' : '') + '">' + t[1] + (liczby[t[0]] ? '<b>' + liczby[t[0]] + '</b>' : '') + '</button>';
+      return '<button type="button" role="tab" id="tab-' + t[0] + '" aria-controls="p-' + t[0] + '" aria-selected="' + (tab === t[0]) + '" tabindex="' + (tab === t[0] ? 0 : -1) + '" data-t="' + t[0] + '" class="' + (tab === t[0] ? 'on' : '') + '">' + t[1] + (liczby[t[0]] ? '<b>' + liczby[t[0]] + '</b>' : '') + '</button>';
     }).join('');
     TABS.forEach(function (t) { var p = $('p-' + t[0]); if (p) p.hidden = t[0] !== tab; });
     if (tab === 'teczki') rysujTeczki();
@@ -156,7 +218,10 @@
     var l = widoczne().map(function (t) { return t[0]; }), i = l.indexOf(tab) + (e.key === 'ArrowRight' ? 1 : -1);
     ustawTab(l[(i + l.length) % l.length]); var b = $('tab-' + tab); if (b) b.focus();
   });
-  window.addEventListener('hashchange', function () { var h = czytajHash(); if (h.tab && h.tab !== tab) { tab = h.tab; if (h.w) ex.sel = { w: h.w }; render(); } });
+  window.addEventListener('hashchange', function () {
+    var h = czytajHash();
+    if (h.tab && (h.tab !== tab || (h.w && (!ex.sel || ex.sel.w !== h.w)))) { tab = h.tab; if (h.w) { ex.sel = { w: h.w }; ex.zazn = {}; } render(); }
+  });
   function czytajHash() {
     var m = /^#([a-z]+)(?:&w=([0-9a-f-]{36}))?/i.exec(location.hash || '');
     return m && TABS.some(function (t) { return t[0] === m[1]; }) ? { tab: m[1], w: m[2] || null } : {};
@@ -192,9 +257,7 @@
   });
   async function zobaczWOknie(r) {
     var okno = window.open('', '_blank'); // opened before the request, or the browser blocks it
-    var s = await window.sb.storage.from(BUCKET).createSignedUrl(r.path, 300);
-    if (s.error) { if (okno) okno.close(); return alert('Nie udało się otworzyć pliku: ' + s.error.message); }
-    if (okno) { okno.opener = null; okno.location = s.data.signedUrl; }
+    try { var u = await adres(r, 'podglad'); if (okno) { okno.opener = null; okno.location = u; } } catch (e) { if (okno) okno.close(); alert(e.message); }
   }
   async function usun(r) {
     if (!confirm('Usunąć dokument „' + (r.rodzaj || r.nazwa) + '” z portalu? Tej operacji nie można cofnąć.')) return;
@@ -202,7 +265,7 @@
     await window.sb.storage.from(BUCKET).remove([r.path]);
     var d = await window.sb.from(T).delete().eq('id', r.id);
     if (d.error) return alert('Błąd: ' + d.error.message);
-    rows = rows.filter(function (x) { return x.id !== r.id; }); render();
+    rows = rows.filter(function (x) { return x.id !== r.id; }); delete ex.zazn[r.id]; render();
   }
 
   // ---------------- Teczki: the model ----------------
@@ -221,6 +284,9 @@
       return (a.data_dok ? 0 : 1) - (b.data_dok ? 0 : 1) || String(a.data_dok || '').localeCompare(String(b.data_dok || '')) || String(a.created_at || '').localeCompare(String(b.created_at || '')) || od(a) - od(b);
     });
   }
+  function czescDok(d) { return ORDER.indexOf(d.czesc) !== -1 ? d.czesc : 'B'; }
+  function tekstDok(d) { return norm([d.rodzaj, d.nazwa, d.typ || '', d.uwagi || ''].join(' ')); }
+  function umowaTxt(w) { return w.k && w.k.umowa === 'praca' ? 'umowa o pracę' : w.k && w.k.umowa === 'zlecenie' ? 'umowa zlecenie' : ''; }
   function model() {
     var firmy = {}, lista = [];
     function firma(nip, nazwa) {
@@ -240,20 +306,20 @@
       f.osoby = Object.keys(f.w).map(function (k) { return f.w[k]; }).sort(function (a, b) { return a.nazwa.localeCompare(b.nazwa, 'pl'); });
       f.osoby.forEach(function (w) {
         var umowa = w.k ? w.k.umowa : '', pz = w.k ? w.k.pozycje : [];
-        w.czesci = Object.keys(PARTS).filter(function (p) {
-          if (w.docs.some(function (d) { return (d.czesc || 'B') === p; })) return true;
-          if (umowa === 'praca') return p !== 'Z';
-          if (umowa === 'zlecenie') return p === 'Z';
-          return pz.some(function (x) { return x.czesc === p; });
+        // every part of the personnel file is shown, also an empty one (an inspector looks for all five)
+        var stale = umowa === 'praca' ? 'ABCDEP' : umowa === 'zlecenie' ? 'Z' : 'ABCDEPZ';
+        w.czesci = ORDER.filter(function (p) {
+          return stale.indexOf(p) !== -1 || w.docs.some(function (d) { return czescDok(d) === p; }) || pz.some(function (x) { return x.czesc === p; });
         }).map(function (p) {
-          var docs = porzadek(w.docs.filter(function (d) { return (d.czesc || 'B') === p; })), pp = pz.filter(function (x) { return x.czesc === p; });
+          var docs = porzadek(w.docs.filter(function (d) { return czescDok(d) === p; })), pp = pz.filter(function (x) { return x.czesc === p; });
+          docs.forEach(function (d, i) { d._nr = i + 1; d._cz = p; }); // numbering restarts in every part (§ 4 ust. 1)
           return { cz: p, docs: docs, pozycje: pp, stan: pp.length ? stanPozycji(pp) : docs.length ? 'ok' : '' };
         });
         w.stan = !w.k ? '' : !w.k.dokumentow && !w.docs.length ? 'pusta' : stanPozycji(pz);
         w.terminy = pz.some(function (x) { return x.stan === 'konczy_sie' || x.stan === 'niewazny'; });
         w.braki = pz.some(function (x) { return x.stan !== 'jest' && (x.poziom === 'wymagany' || x.stan === 'niewazny' || x.stan === 'konczy_sie'); }) || w.stan === 'pusta';
-        var szukaj = [f.nazwa, f.nip, w.nazwa].concat(w.docs.map(function (d) { return [d.rodzaj, d.nazwa, (d.spis && d.spis[0] && d.spis[0].typ) || ''].join(' '); })).join(' ');
-        w.tekst = norm(szukaj);
+        w.tekst = norm([f.nazwa, f.nip, w.nazwa].join(' ')) + ' ' + w.docs.map(tekstDok).join(' ');
+        w.f = f;
       });
       f.stan = f.osoby.reduce(function (s, w) { return w.stan ? gorszy(s, w.stan) : s; }, '');
     });
@@ -264,7 +330,23 @@
     if (ex.terminy && !w.terminy) return false;
     return !ex.q || ex.q.split(/\s+/).every(function (s) { return w.tekst.indexOf(s) !== -1; });
   }
-  function trafiaDok(d) { if (!ex.q) return false; var t = norm([d.rodzaj, d.nazwa, (d.spis && d.spis[0] && d.spis[0].typ) || ''].join(' ')); return ex.q.split(/\s+/).some(function (s) { return t.indexOf(s) !== -1; }); }
+  function trafiaDok(d) { if (!ex.q) return false; var t = tekstDok(d); return ex.q.split(/\s+/).some(function (s) { return t.indexOf(s) !== -1; }); }
+  // the filters of the right pane: text, the document's year and month, the order
+  function filtrDok(d) {
+    var dd = String(d.data_dok || '');
+    if (ex.rok === '-' ? !!dd : ex.rok && dd.slice(0, 4) !== ex.rok) return false;
+    if (ex.mies && dd.slice(5, 7) !== ex.mies) return false;
+    if (ex.dq) { var t = tekstDok(d); if (!ex.dq.split(/\s+/).every(function (s) { return t.indexOf(s) !== -1; })) return false; }
+    return true;
+  }
+  function filtrAktywny() { return !!(ex.dq || ex.rok || ex.mies); }
+  function sortuj(l) {
+    var n = function (d) { return d.rodzaj || d.nazwa || ''; };
+    if (ex.sort === 'nowe') return l.slice().sort(function (a, b) { return (a.data_dok ? 0 : 1) - (b.data_dok ? 0 : 1) || String(b.data_dok || '').localeCompare(String(a.data_dok || '')); });
+    if (ex.sort === 'nazwa') return l.slice().sort(function (a, b) { return n(a).localeCompare(n(b), 'pl'); });
+    if (ex.sort === 'dodane') return l.slice().sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); });
+    return l; // chronologically, as kept (§ 4 ust. 1)
+  }
 
   // ---------------- Teczki: the tree ----------------
   var M = [];
@@ -289,12 +371,12 @@
         if (!wo) return;
         w.czesci.forEach(function (c) {
           var pk = 'p|' + w.id + '|' + c.cz;
-          h.push('<div class="ti l3' + (sk === pk ? ' on' : '') + '" role="treeitem" aria-level="3" aria-selected="' + (sk === pk) + '" tabindex="-1" data-tk="' + esc(pk) + '" data-f="' + esc(f.key) + '"><span class="tw"></span>' + mk(c.stan) + '<span class="tn">' + esc(KROTKO[c.cz]) + '</span><span class="tc">' + c.docs.length + '</span></div>');
+          h.push('<div class="ti l3' + (sk === pk ? ' on' : '') + (c.docs.length ? '' : ' pusta') + '" role="treeitem" aria-level="3" aria-selected="' + (sk === pk) + '" tabindex="-1" data-tk="' + esc(pk) + '" data-f="' + esc(f.key) + '" title="' + esc(TYTUL[c.cz]) + '"><span class="tw"></span>' + mk(c.stan) + '<span class="tn">' + esc(KROTKO[c.cz]) + '</span><span class="tc">' + c.docs.length + '</span></div>');
         });
       });
     });
     var tree = $('tree');
-    tree.innerHTML = h.length ? h.join('') : '<div class="empty">' + (filtr ? 'Nic nie pasuje do wyszukiwania i filtrów.' : 'Nie ma jeszcze przypisanych dokumentów.') + '</div>';
+    tree.innerHTML = h.length ? h.join('') : '<div class="empty">' + (filtr ? 'Nic nie pasuje do wyszukiwania i filtrów.' : 'Nie ma jeszcze przypisanych dokumentów.<br><button type="button" class="mini ok" data-go-tab="sprawdzenie" style="margin-top:8px">Wgraj skany</button>') + '</div>';
     // roving focus: one item of the tree takes Tab
     var on = tree.querySelector('.ti.on') || tree.querySelector('.ti');
     if (on) on.setAttribute('tabindex', '0');
@@ -306,17 +388,21 @@
     return { f: f, w: w, c: w && sel.p ? w.czesci.filter(function (c) { return c.cz === sel.p; })[0] : null };
   }
   function wybierz(k, f, fokus) {
-    var p = k.split('|');
-    ex.sel = p[0] === 'f' ? { f: p[1] } : p[0] === 'w' ? { f: f, w: p[1] } : { f: f, w: p[1], p: p[2] };
+    var p = k ? k.split('|') : [];
+    var nowy = !k ? null : p[0] === 'f' ? { f: p[1] } : p[0] === 'w' ? { f: f, w: p[1] } : { f: f, w: p[1], p: p[2] };
+    // another person: the ticks of the previous one go (moving them by mistake would be easy)
+    if (!nowy || !ex.sel || nowy.w !== ex.sel.w) { ex.zazn = {}; ex.dq = ''; ex.dqRaw = ''; ex.rok = ''; ex.mies = ''; }
+    ex.sel = nowy; ex.msg = '';
     if (window.AktaPodglad && window.AktaPodglad.otwarty()) window.AktaPodglad.zamknij();
-    try { history.replaceState(null, '', '#teczki' + (ex.sel.w ? '&w=' + ex.sel.w : '')); } catch (e) { /* the address stays */ }
+    try { history.replaceState(null, '', '#teczki' + (ex.sel && ex.sel.w ? '&w=' + ex.sel.w : '')); } catch (e) { /* the address stays */ }
     rysujTeczki();
-    if (fokus) { var el = $('tree').querySelector('[data-tk="' + CSS.escape(k) + '"]'); if (el) el.focus(); }
+    if (fokus && k) { var el = $('tree').querySelector('[data-tk="' + CSS.escape(k) + '"]'); if (el) el.focus(); }
     // on a phone the documents are below the tree: bring them into view
     if (!fokus && window.matchMedia('(max-width:860px)').matches) $('exR').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
   function przelacz(k) { ex.open[k] = !ex.open[k]; }
   $('tree').addEventListener('click', function (e) {
+    var t = e.target.closest('[data-go-tab]'); if (t) return ustawTab(t.getAttribute('data-go-tab'));
     var it = e.target.closest('.ti'); if (!it) return;
     var k = it.getAttribute('data-tk');
     if (e.target.closest('.tw') || (k[0] !== 'p' && selKey() === k)) przelacz(k);
@@ -342,21 +428,24 @@
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       if (k[0] !== 'p') { przelacz(k); wybierz(k, it.getAttribute('data-f'), true); }
-      else { var pierwszy = ex.lista[0]; if (pierwszy) otworzDok(pierwszy.id); }
+      else { var pierwszy = $('exDocs').querySelector('.dr[data-id]'); if (pierwszy) pierwszy.focus(); }
     }
   });
-  $('exQ').addEventListener('input', function () { ex.q = norm(this.value.trim()); rysujTeczki(); });
+  $('exQ').addEventListener('input', function () { ex.qRaw = this.value.trim(); ex.q = norm(ex.qRaw); rysujTeczki(); });
   $('fBraki').addEventListener('change', function () { ex.braki = this.checked; rysujTeczki(); });
   $('fTerminy').addEventListener('change', function () { ex.terminy = this.checked; rysujTeczki(); });
 
   // ---------------- Teczki: the right pane ----------------
-  function wiersz(d, nr) {
-    var sp = (d.spis && d.spis[0]) || {}, wazny = sp.wazny_do && /^\d{4}-\d{2}-\d{2}$/.test(sp.wazny_do) ? sp.wazny_do : '';
+  var moznaEdytowac = function () { return uprMoze('kadry.akta.edycja'); }, moznaDodac = function () { return uprMoze('kadry.akta.dodaj'); };
+  function wiersz(d, opis) {
+    var wazny = d.wazny_do && /^\d{4}-\d{2}-\d{2}$/.test(d.wazny_do) ? d.wazny_do : '';
     var dzis = (kompl && kompl.dzis) || new Date().toISOString().slice(0, 10), dni = wazny ? Math.round((Date.parse(wazny) - Date.parse(dzis)) / 86400000) : null;
     var termin = wazny ? '<span class="pill ' + (dni < 0 ? 'p-red' : dni <= 30 ? 'p-amber' : 'p-grey') + '">ważny do ' + pl(wazny) + '</span>' : '';
-    return '<div class="dr' + (ex.otwarty === d.id ? ' on' : '') + (trafiaDok(d) ? ' hit' : '') + '" data-id="' + d.id + '" tabindex="0" role="button" aria-label="Otwórz: ' + esc(d.rodzaj || d.nazwa) + '">' +
-      '<span class="nr">' + nr + '.</span><div class="n"><b>' + esc(d.rodzaj || d.nazwa) + '</b><small>' + [d.data_dok ? 'z dnia ' + pl(d.data_dok) : 'bez daty', d.strony && d.strony + ' str.', d.uwagi && esc(d.uwagi)].filter(Boolean).join(' · ') + '</small></div>' +
-      termin + '<span class="acts"><button type="button" class="mini" data-d="pobierz" title="Pobierz">Pobierz</button><button type="button" class="mini" data-d="edit" data-upr="kadry.akta.edycja">Zmień</button><button type="button" class="mini del" data-d="del" data-upr="kadry.akta.usun">Usuń</button></span></div>';
+    var nazwa = d.rodzaj || d.nazwa, z = !!ex.zazn[d.id];
+    return '<div class="dr' + (ex.otwarty === d.id ? ' on' : '') + (z ? ' zaz' : '') + (trafiaDok(d) ? ' hit' : '') + '" data-id="' + d.id + '" tabindex="0" draggable="true" aria-label="' + esc(d._nr + '. ' + nazwa) + '">' +
+      '<input type="checkbox" class="cb" data-cb="' + d.id + '"' + (z ? ' checked' : '') + ' aria-label="Zaznacz: ' + esc(nazwa) + '" tabindex="-1" />' +
+      '<span class="nr" title="Numer w części (§ 4 ust. 1)">' + (d._nr || '') + '.</span><div class="n"><b>' + esc(nazwa) + '</b><small>' + [opis, d.data_dok ? 'z dnia ' + pl(d.data_dok) : 'bez daty', d.strony && d.strony + ' str.', d.uwagi && esc(d.uwagi)].filter(Boolean).join(' · ') + '</small></div>' +
+      termin + '<span class="acts"><button type="button" class="mini" data-d="pobierz">Pobierz</button><button type="button" class="mini" data-d="przenies" data-upr="kadry.akta.edycja">Przenieś</button><button type="button" class="mini" data-d="edit" data-upr="kadry.akta.edycja">Zmień</button><button type="button" class="mini del" data-d="del" data-upr="kadry.akta.usun">Usuń</button></span></div>';
   }
   function braki(pz) {
     var l = pz.filter(function (x) { return x.stan !== 'jest' && (x.poziom === 'wymagany' || x.stan !== 'brak'); });
@@ -364,49 +453,106 @@
       return '<li><span class="pill ' + (x.stan === 'konczy_sie' ? 'p-amber' : 'p-red') + '">' + STAN_POZ[x.stan] + '</span>' + esc(x.nazwa) + (x.czesc ? ' (część ' + esc(x.czesc) + ')' : '') + (x.wazny_do ? ' — do ' + pl(x.wazny_do) : '') + '</li>';
     }).join('') + '</ul>' : '';
   }
+  // breadcrumbs as in a file manager: Teczki › Firma › Osoba › Akta osobowe › Część A
+  function okruszki(z) {
+    var l = ['<a data-go="">Teczki</a>'];
+    if (z.f) l.push('<a data-go="f|' + esc(z.f.key) + '">' + esc(z.f.nazwa) + '</a>');
+    if (z.w) l.push('<a data-go="w|' + esc(z.w.id) + '">' + esc(z.w.nazwa) + '</a>');
+    if (z.c) l.push(AKTA[z.c.cz] ? 'Akta osobowe › część ' + z.c.cz : esc(KROTKO[z.c.cz]));
+    return '<nav class="crumb" aria-label="Ścieżka">' + l.join(' › ') + '</nav>';
+  }
+  function filtryHtml(docs) {
+    var lata = {}; docs.forEach(function (d) { lata[d.data_dok ? String(d.data_dok).slice(0, 4) : '-'] = 1; });
+    var opt = function (v, t, s) { return '<option value="' + v + '"' + (s === v ? ' selected' : '') + '>' + t + '</option>'; };
+    return '<div class="fl">' +
+      '<input type="search" id="dQ" placeholder="Szukaj w dokumentach…" aria-label="Szukaj w dokumentach" value="' + esc(ex.dqRaw || '') + '" />' +
+      '<select id="dRok" aria-label="Rok dokumentu">' + opt('', 'Każdy rok', ex.rok) + Object.keys(lata).filter(function (x) { return x !== '-'; }).sort().reverse().map(function (y) { return opt(y, y, ex.rok); }).join('') + (lata['-'] ? opt('-', 'bez daty', ex.rok) : '') + '</select>' +
+      '<select id="dMies" aria-label="Miesiąc dokumentu">' + opt('', 'Każdy miesiąc', ex.mies) + MIES.map(function (m, i) { var v = (i < 9 ? '0' : '') + (i + 1); return opt(v, m, ex.mies); }).join('') + '</select>' +
+      '<select id="dSort" aria-label="Kolejność">' + opt('chron', 'Chronologicznie (§ 4)', ex.sort) + opt('nowe', 'Najnowsze najpierw', ex.sort) + opt('nazwa', 'Według nazwy', ex.sort) + opt('dodane', 'Ostatnio dodane', ex.sort) + '</select>' +
+      '</div>';
+  }
+  function zaznaczone() { return Object.keys(ex.zazn).filter(function (id) { return ex.zazn[id] && dokument(id); }); }
+  // always in its place (ticking a document must not move the list under the pointer); greyed out until something is ticked
+  function bulkHtml() {
+    var n = zaznaczone().length, off = n ? '' : ' disabled';
+    return '<div class="bulk' + (n ? ' ma' : '') + '" id="bulk" role="region" aria-label="Zaznaczone dokumenty"><b>' + (n ? 'Zaznaczono: ' + n : 'Zaznacz dokumenty, aby przenieść lub pobrać kilka naraz (w liście: Spacja)') + '</b>' +
+      '<button type="button" class="mini ok" data-t="przenies" data-upr="kadry.akta.edycja"' + off + '>Przenieś…</button><button type="button" class="mini" data-t="zipZazn"' + off + '>Pobierz (ZIP)</button><button type="button" class="mini" data-t="odznacz"' + off + '>Odznacz</button></div>';
+  }
   function rysujPrawy() {
     var head = $('exHead'), body = $('exDocs');
-    if (!ex.sel) {
-      ex.lista = [];
-      head.innerHTML = '<h2>Teczki pracowników</h2><p class="hint">Wybierz firmę, pracownika albo część akt po lewej (strzałki ↑ ↓ ← → też działają). Dokument otwiera się w podglądzie poniżej; ← → przechodzą do poprzedniego i następnego dokumentu.</p>';
-      body.innerHTML = ''; return;
-    }
-    var z = znajdz(ex.sel);
-    if (!z.f) { ex.sel = null; return rysujPrawy(); }
-    var crumb = '<p class="crumb"><a data-go="f|' + esc(z.f.key) + '">' + esc(z.f.nazwa) + '</a>' + (z.w ? ' › <a data-go="w|' + esc(z.w.id) + '">' + esc(z.w.nazwa) + '</a>' : '') + (z.c ? ' › część ' + z.c.cz : '') + '</p>';
-    if (!z.w) {
-      ex.lista = [];
-      var os = z.f.osoby.filter(pasuje);
-      head.innerHTML = crumb + '<div class="ex-h"><h2>' + esc(z.f.nazwa) + '</h2><span class="hint">' + (z.f.nip ? 'NIP ' + esc(z.f.nip) + ' · ' : '') + os.length + ' os.</span></div>';
-      body.innerHTML = os.map(function (w) {
-        return '<div class="dr" data-go="w|' + esc(w.id) + '" tabindex="0" role="button">' + mk(w.stan) + '<div class="n"><b>' + esc(w.nazwa) + '</b><small>' + [w.docs.length + ' dok.', w.stan && STAN[w.stan], w.k && w.k.umowa === 'praca' ? 'umowa o pracę' : w.k && w.k.umowa === 'zlecenie' ? 'umowa zlecenie' : ''].filter(Boolean).join(' · ') + '</small></div></div>';
-      }).join('') || '<div class="empty">Brak osób.</div>';
-      return;
-    }
-    var w = z.w, czesci = z.c ? [z.c] : w.czesci;
-    ex.lista = [];
-    var info = [w.k && w.k.umowa === 'praca' ? 'umowa o pracę' : w.k && w.k.umowa === 'zlecenie' ? 'umowa zlecenie — dokumenty poza aktami osobowymi (Z)' : '', w.k && w.k.status === 'archiwum' ? 'archiwum' : '', w.docs.length + ' dok.'].filter(Boolean).join(' · ');
-    head.innerHTML = crumb + '<div class="ex-h"><h2>' + esc(z.c ? PARTS[z.c.cz] : w.nazwa) + '</h2><span>' + (w.stan ? '<span class="pill ' + ({ ok: 'p-ok', brak: 'p-red', niewazny: 'p-red', konczy: 'p-amber', pusta: 'p-grey' }[z.c ? z.c.stan || 'ok' : w.stan]) + '">' + STAN[z.c ? z.c.stan || 'ok' : w.stan] + '</span>' : '') + '</span></div>' +
-      '<p class="hint" style="margin:0">' + (z.c ? esc(w.nazwa) + ' · ' : '') + esc(info) + '</p>' + braki(z.c ? z.c.pozycje : (w.k ? w.k.pozycje : []));
-    var h = czesci.map(function (c) {
-      var l = c.docs.map(function (d, j) { ex.lista.push(d); return wiersz(d, j + 1); });
-      return (z.c ? '' : '<div class="ph">' + mk(c.stan) + esc(PARTS[c.cz]) + ' · ' + c.docs.length + '</div>') + (l.join('') || '<div class="hint" style="padding:6px 8px">Brak dokumentów w tej części.</div>');
-    }).join('');
-    // numbering restarts in every part (§ 4 ust. 1)
-    body.innerHTML = h;
-    if (!z.c && w.zrodla.length) {
-      body.insertAdjacentHTML('beforeend', '<details class="src"><summary>Pliki źródłowe — całe skany przed podziałem (' + w.zrodla.length + ')</summary>' + w.zrodla.map(function (d) {
-        return '<div class="dr" data-id="' + d.id + '" tabindex="0" role="button"><span class="nr"></span><div class="n"><b>' + esc(d.nazwa) + '</b><small>' + [d.strony && d.strony + ' str.', 'wgrano ' + pl(d.created_at), ((d.ai || {}).podzial || {}).czesci ? 'podzielono na ' + d.ai.podzial.czesci.length + ' dok.' : ''].filter(Boolean).join(' · ') + '</small></div><span class="acts"><button type="button" class="mini" data-d="pobierz">Pobierz</button></span></div>';
-      }).join('') + '</details>');
-    }
+    var z = ex.sel ? znajdz(ex.sel) : { f: null, w: null, c: null };
+    if (ex.sel && !z.f) { ex.sel = null; z = { f: null, w: null, c: null }; }
+    var klucz = selKey() + '|' + (ex.q ? 'q' : '');
+    // the head (with the filter inputs) is drawn again only when the place changes: typing keeps its focus
+    if (ex.glowa !== klucz || !head.firstChild) { ex.glowa = klucz; head.innerHTML = glowaHtml(z); }
+    else { var bl = $('bulk'); if (bl) bl.outerHTML = bulkHtml(); var m = $('exMsg'); if (m) m.innerHTML = ex.msg; }
+    body.innerHTML = listaHtml(z);
     body.classList.toggle('zp', !!ex.otwarty);
+    $('exR').classList.toggle('dropok', !!z.w && moznaDodac() && !/^n:/.test(z.w.id));
   }
+  function glowaHtml(z) {
+    var tb = function (dodaj) {
+      return '<div class="tb">' + (dodaj ? '<button type="button" class="mini ok" data-t="dodaj" data-upr="kadry.akta.dodaj">+ Dodaj dokumenty</button>' : '') +
+        (z.w && z.w.docs.length ? '<button type="button" class="mini" data-t="zip">Pobierz teczkę (ZIP)</button><button type="button" class="mini" data-t="pdf">Teczka w jednym PDF</button><button type="button" class="mini" data-t="wykaz">Drukuj wykaz</button>' : '') + '</div>';
+    };
+    var msg = '<div id="exMsg" class="exmsg" role="status">' + ex.msg + '</div>';
+    if (!z.f) {
+      var docs = rows.filter(function (r) { return r.status === 'przypisany'; }), osob = M.reduce(function (s, f) { return s + f.osoby.length; }, 0);
+      if (ex.q) return okruszki(z) + '<div class="ex-h"><h2>Wyniki wyszukiwania</h2></div>' + filtryHtml(docs) + bulkHtml() + msg;
+      return okruszki(z) + '<div class="ex-h"><h2>Teczki pracowników</h2>' + (docs.length ? '<span class="hint">' + M.length + ' firm · ' + osob + ' os. · ' + docs.length + ' dok.</span>' : '') + '</div>' +
+        '<p class="hint">' + (docs.length ? 'Wybierz firmę, pracownika albo część akt po lewej (↑ ↓ ← → też działają) albo wpisz w wyszukiwarkę rodzaj dokumentu — znajdzie go we wszystkich teczkach. W liście: Spacja zaznacza, Enter otwiera podgląd; ← → w podglądzie przechodzą między dokumentami. Pliki przeciągnięte na pracownika lub część w drzewie trafiają prosto tam.' : 'Nie ma jeszcze dokumentów w teczkach. Wgraj skany — portal sam je odczyta i ułoży — albo dodaj pliki prosto do teczki wybranej osoby.') + '</p>' +
+        (docs.length ? '' : '<div class="acts"><button type="button" class="mini ok" data-go-tab="sprawdzenie">Wgraj skany do odczytu</button>' + (moznaDodac() ? '<button type="button" class="mini" data-t="dodaj" data-upr="kadry.akta.dodaj">Dodaj pliki do teczki osoby</button>' : '') + '</div>') + msg;
+    }
+    if (!z.w) {
+      var os = z.f.osoby.filter(pasuje);
+      return okruszki(z) + '<div class="ex-h"><h2>' + esc(z.f.nazwa) + '</h2><span class="hint">' + (z.f.nip ? 'NIP ' + esc(z.f.nip) + ' · ' : '') + os.length + ' os.</span></div>' + msg;
+    }
+    var w = z.w, c = z.c, wszystkie = c ? c.docs : w.docs;
+    var info = [umowaTxt(w) === 'umowa zlecenie' ? 'umowa zlecenie — dokumenty poza aktami osobowymi (Z)' : umowaTxt(w), w.k && w.k.status === 'archiwum' ? 'archiwum' : '', w.docs.length + ' dok.'].filter(Boolean).join(' · ');
+    var stan = c ? c.stan || (c.docs.length ? 'ok' : '') : w.stan;
+    return okruszki(z) + '<div class="ex-h"><h2>' + esc(c ? TYTUL[c.cz] : w.nazwa) + '</h2><span>' + (stan ? '<span class="pill ' + ({ ok: 'p-ok', brak: 'p-red', niewazny: 'p-red', konczy: 'p-amber', pusta: 'p-grey' }[stan]) + '">' + STAN[stan] + '</span>' : '') + '</span></div>' +
+      '<p class="hint" style="margin:0">' + (c ? esc(w.nazwa) + ' · ' : '') + esc(info) + '</p>' + braki(c ? c.pozycje : (w.k ? w.k.pozycje : [])) +
+      tb(moznaDodac() && !/^n:/.test(w.id)) + (wszystkie.length > 1 ? filtryHtml(wszystkie) : '') + (wszystkie.length ? bulkHtml() : '') + msg;
+  }
+  function pustaCzesc(c, w) {
+    var dod = moznaDodac() && !/^n:/.test(w.id);
+    return '<div class="pusto">' + (AKTA[c.cz] ? 'Brak dokumentów w tej części.' : 'Brak dokumentów.') + (dod ? ' Przeciągnij plik tutaj albo <button type="button" class="lnk" data-t="dodaj" data-cz="' + c.cz + '" data-upr="kadry.akta.dodaj">dodaj z dysku</button>.' : '') + '</div>';
+  }
+  function listaHtml(z) {
+    ex.lista = [];
+    if (!z.f) {
+      if (!ex.q) return '';
+      // search across every file: documents whose kind, file name or remark matches
+      var traf = sortuj(porzadekWszystkich().filter(function (d) { return trafiaDokWszystkie(d) && filtrDok(d); }));
+      var l = traf.slice(0, 300).map(function (d) { ex.lista.push(d); return wiersz(d, esc(d.worker_name || '—') + ' · ' + esc(d.firma || '') + ' · ' + (AKTA[d._cz] ? 'część ' + d._cz : KROTKO[d._cz])); });
+      return l.length ? l.join('') + (traf.length > 300 ? '<p class="hint">Pokazano 300 z ' + traf.length + ' — zawęź wyszukiwanie.</p>' : '') : '<div class="empty">Żaden dokument nie pasuje do „' + esc(ex.qRaw || '') + '”.' + (filtrAktywny() ? ' <button type="button" class="lnk" data-t="czysc">Wyczyść filtry</button>' : '') + '</div>';
+    }
+    if (!z.w) {
+      return z.f.osoby.filter(pasuje).map(function (w) {
+        return '<div class="dr" data-go="w|' + esc(w.id) + '" tabindex="0" role="button">' + mk(w.stan) + '<div class="n"><b>' + esc(w.nazwa) + '</b><small>' + [w.docs.length + ' dok.', w.stan && STAN[w.stan], umowaTxt(w)].filter(Boolean).join(' · ') + '</small></div></div>';
+      }).join('') || '<div class="empty">Brak osób.</div>';
+    }
+    var w = z.w, czesci = z.c ? [z.c] : w.czesci, ile = 0;
+    var h = czesci.map(function (c) {
+      var docs = sortuj(c.docs.filter(filtrDok)); ile += docs.length;
+      var l = docs.map(function (d) { ex.lista.push(d); return wiersz(d, ''); });
+      var wszystkieZ = docs.length && docs.every(function (d) { return ex.zazn[d.id]; });
+      var glowka = z.c ? '' : '<div class="ph">' + (docs.length ? '<input type="checkbox" class="cb" data-cbcz="' + c.cz + '"' + (wszystkieZ ? ' checked' : '') + ' aria-label="Zaznacz wszystkie w: ' + esc(KROTKO[c.cz]) + '" />' : '') + mk(c.stan) + '<span title="' + esc(TYTUL[c.cz]) + '">' + esc(TYTUL[c.cz]) + '</span><span class="tc">' + c.docs.length + '</span></div>';
+      if (filtrAktywny() && !docs.length && c.docs.length) return '';
+      return '<section class="cz" data-cz="' + c.cz + '">' + glowka + (l.join('') || pustaCzesc(c, w)) + '</section>';
+    }).join('');
+    if (filtrAktywny() && !ile) h = '<div class="empty">Nic nie pasuje do filtrów. <button type="button" class="lnk" data-t="czysc">Wyczyść filtry</button></div>';
+    if (!z.c && w.zrodla.length) {
+      h += '<details class="src"><summary>Pliki źródłowe — całe skany przed podziałem (' + w.zrodla.length + ')</summary>' + w.zrodla.map(function (d) {
+        return '<div class="dr" data-id="' + d.id + '" tabindex="0"><span class="nr"></span><div class="n"><b>' + esc(d.nazwa) + '</b><small>' + [d.strony && d.strony + ' str.', 'wgrano ' + pl(d.created_at), d.podzial && d.podzial.length ? 'podzielono na ' + d.podzial.length + ' dok.' : ''].filter(Boolean).join(' · ') + '</small></div><span class="acts"><button type="button" class="mini" data-d="pobierz">Pobierz</button></span></div>';
+      }).join('') + '</details>';
+    }
+    return h;
+  }
+  // every filed document with its part and number, for the search across all files
+  function porzadekWszystkich() { var l = []; M.forEach(function (f) { f.osoby.forEach(function (w) { w.czesci.forEach(function (c) { l = l.concat(c.docs); }); }); }); return l; }
+  function trafiaDokWszystkie(d) { var t = tekstDok(d) + ' ' + norm((d.worker_name || '') + ' ' + (d.firma || '')); return ex.q.split(/\s+/).every(function (s) { return t.indexOf(s) !== -1; }); }
   function dokument(id) { return rows.filter(function (x) { return x.id === id; })[0]; }
-  async function podpis(d, pobierz) {
-    var s = await window.sb.storage.from(BUCKET).createSignedUrl(d.path, 600, pobierz ? { download: d.nazwa } : undefined);
-    if (s.error) throw new Error('Nie udało się otworzyć pliku: ' + s.error.message);
-    return s.data.signedUrl;
-  }
   async function otworzDok(id) {
     var d = dokument(id); if (!d) return;
     var i = ex.lista.findIndex(function (x) { return x.id === id; });
@@ -415,14 +561,14 @@
     $('exDocs').classList.add('zp');
     var on = $('exDocs').querySelector('.dr.on'); if (on) on.scrollIntoView({ block: 'nearest' });
     try {
-      var url = await podpis(d);
+      var url = await adres(d, 'podglad');
       window.AktaPodglad.otworz($('viewer'), {
         url: url, mime: d.mime, nazwa: d.nazwa, tytul: (i >= 0 ? (i + 1) + '/' + ex.lista.length + ' · ' : '') + (d.rodzaj || d.nazwa),
-        opis: [d.worker_name, d.czesc && 'część ' + d.czesc, d.data_dok && 'z dnia ' + pl(d.data_dok), d.strony && d.strony + ' str.'].filter(Boolean).join(' · '),
+        opis: [d.worker_name, d._cz && (AKTA[d._cz] ? 'część ' + d._cz + (d._nr ? ', nr ' + d._nr : '') : KROTKO[d._cz]), d.data_dok && 'z dnia ' + pl(d.data_dok), d.strony && d.strony + ' str.'].filter(Boolean).join(' · '),
       }, {
         maPoprzedni: i > 0, maNastepny: i >= 0 && i < ex.lista.length - 1,
         poprzedni: function () { otworzDok(ex.lista[i - 1].id); }, nastepny: function () { otworzDok(ex.lista[i + 1].id); },
-        onZamknij: function () { ex.otwarty = null; $('exDocs').classList.remove('zp'); $('exDocs').querySelectorAll('.dr.on').forEach(function (el) { el.classList.remove('on'); }); },
+        onZamknij: function () { var was = ex.otwarty; ex.otwarty = null; $('exDocs').classList.remove('zp'); $('exDocs').querySelectorAll('.dr.on').forEach(function (el) { el.classList.remove('on'); }); var r = was && $('exDocs').querySelector('.dr[data-id="' + was + '"]'); if (r) r.focus(); },
       });
       // the viewer sits under the list: bring it into sight when its top is not on the screen
       var vr = $('viewer').getBoundingClientRect();
@@ -430,25 +576,291 @@
     } catch (e) { alert(e.message); }
   }
   async function pobierz(d) {
-    try { var a = document.createElement('a'); a.href = await podpis(d, true); a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); } catch (e) { alert(e.message); }
+    try { var a = document.createElement('a'); a.href = await adres(d, 'pobranie'); a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); } catch (e) { alert(e.message); }
   }
+  function komunikat(t) { ex.msg = t; var m = $('exMsg'); if (m) m.innerHTML = t; }
+  function ustawZazn(id, v) { if (v) ex.zazn[id] = true; else delete ex.zazn[id]; }
   $('exR').addEventListener('click', function (e) {
+    var t = e.target.closest('[data-go-tab]'); if (t) return ustawTab(t.getAttribute('data-go-tab'));
     var go = e.target.closest('[data-go]');
-    if (go) { var k = go.getAttribute('data-go'); ex.open[k] = true; return wybierz(k, ex.sel && ex.sel.f, false); }
+    if (go) { var k = go.getAttribute('data-go'); if (k) ex.open[k] = true; return wybierz(k, ex.sel && ex.sel.f, false); }
+    var tb = e.target.closest('[data-t]');
+    if (tb) return narzedzie(tb.getAttribute('data-t'), tb);
+    var cb = e.target.closest('.cb');
+    if (cb) {
+      if (cb.hasAttribute('data-cbcz')) { var c = (biezacy().w || { czesci: [] }).czesci.filter(function (x) { return x.cz === cb.getAttribute('data-cbcz'); })[0]; if (c) c.docs.filter(filtrDok).forEach(function (d) { ustawZazn(d.id, cb.checked); }); }
+      else ustawZazn(cb.getAttribute('data-cb'), cb.checked);
+      return rysujPrawy();
+    }
     var b = e.target.closest('[data-d]'), row = e.target.closest('.dr[data-id]');
     if (!row || !$('exDocs').contains(row)) return;
     var d = dokument(row.getAttribute('data-id')); if (!d) return;
     if (!b) return otworzDok(d.id);
     var a = b.getAttribute('data-d');
     if (a === 'pobierz') return pobierz(d);
+    if (a === 'przenies') return otworzPrzenies([d.id]);
     if (a === 'edit') return openEdit(d);
     if (a === 'del') return usun(d);
   });
   $('exR').addEventListener('keydown', function (e) {
-    if (e.key !== 'Enter' && e.key !== ' ') return;
-    var row = e.target.closest('.dr'); if (!row || e.target.closest('button')) return;
-    e.preventDefault(); row.click();
+    var row = e.target.closest('.dr'); if (!row || e.target.closest('button,input,select')) return;
+    if (e.key === 'Enter') { e.preventDefault(); row.click(); return; }
+    if (e.key === ' ' && row.hasAttribute('data-id') && !row.closest('.src')) { e.preventDefault(); var id = row.getAttribute('data-id'); ustawZazn(id, !ex.zazn[id]); rysujPrawy(); var r = $('exDocs').querySelector('.dr[data-id="' + id + '"]'); if (r) r.focus(); return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (window.AktaPodglad && window.AktaPodglad.otwarty() && row.closest('#viewer')) return;
+      var l = Array.prototype.slice.call($('exDocs').querySelectorAll('.dr')), i = l.indexOf(row), n = l[i + (e.key === 'ArrowDown' ? 1 : -1)];
+      if (n) { e.preventDefault(); n.focus(); }
+    }
   });
+  $('exR').addEventListener('input', function (e) {
+    if (e.target.id === 'dQ') { ex.dqRaw = e.target.value; ex.dq = norm(e.target.value.trim()); $('exDocs').innerHTML = listaHtml(biezacy()); }
+  });
+  $('exR').addEventListener('change', function (e) {
+    var id = e.target.id;
+    if (id === 'dRok') ex.rok = e.target.value; else if (id === 'dMies') ex.mies = e.target.value; else if (id === 'dSort') ex.sort = e.target.value; else return;
+    $('exDocs').innerHTML = listaHtml(biezacy());
+  });
+  function biezacy() { return ex.sel ? znajdz(ex.sel) : { f: null, w: null, c: null }; }
+  function narzedzie(t, el) {
+    var z = biezacy();
+    if (t === 'czysc') { ex.dq = ''; ex.dqRaw = ''; ex.rok = ''; ex.mies = ''; ex.glowa = ''; return rysujPrawy(); }
+    if (t === 'odznacz') { ex.zazn = {}; return rysujPrawy(); }
+    if (t === 'przenies') return otworzPrzenies(zaznaczone());
+    if (t === 'dodaj') return otworzDodaj(z.w ? z.w.id : null, el.getAttribute('data-cz') || (z.c ? z.c.cz : ''), null);
+    if (!z.w) { if (t === 'zipZazn') return pobierzTeczke('zip', null, zaznaczone()); return; }
+    if (t === 'wykaz') return drukujWykaz(z.w, z.c ? z.c.cz : null);
+    if (t === 'zip' || t === 'pdf') return pobierzTeczke(t, z.w, null, el);
+    if (t === 'zipZazn') return pobierzTeczke('zip', z.w, zaznaczone());
+  }
+
+  // ---------------- the whole file: printed list, ZIP, one PDF ----------------
+  function teczka(w, tylko, ids) {
+    var doc = function (d) { return { id: d.id, nr: d._nr, rodzaj: d.rodzaj, nazwa: d.nazwa, data_dok: d.data_dok, strony: d.strony, mime: d.mime, uwagi: d.uwagi, rozmiar: d.rozmiar }; };
+    return {
+      firma: w.f.nazwa === '—' ? '' : w.f.nazwa, nip: w.f.nip, osoba: w.nazwa, umowa: umowaTxt(w), dzis: (kompl && kompl.dzis) || new Date().toISOString().slice(0, 10),
+      czesci: w.czesci.filter(function (c) { return !tylko || c.cz === tylko; }).map(function (c) {
+        return { cz: c.cz, tytul: TYTUL[c.cz], krotko: KROTKO[c.cz], akta: !!AKTA[c.cz], docs: c.docs.filter(function (d) { return !ids || ids.indexOf(d.id) !== -1; }).map(doc) };
+      }).filter(function (c) { return !ids || c.docs.length; }),
+    };
+  }
+  function drukujWykaz(w, tylko) {
+    if (!window.AktaTeczka) return;
+    $('druk').innerHTML = window.AktaTeczka.wykazHtml(teczka(w, tylko));
+    document.body.classList.add('druk'); window.print();
+    setTimeout(function () { document.body.classList.remove('druk'); }, 500);
+  }
+  var pracuje = false;
+  async function pobierzTeczke(rodzaj, w, ids, el) {
+    if (pracuje || !window.AktaTeczka) return;
+    // selected documents of several people (search results): one folder per person
+    var tz = [];
+    if (w) tz.push(teczka(w, null, ids));
+    else { M.forEach(function (f) { f.osoby.forEach(function (o) { if (o.docs.some(function (d) { return ids.indexOf(d.id) !== -1; })) tz.push(teczka(o, null, ids)); }); }); }
+    var wszystkie = []; tz.forEach(function (t) { t.czesci.forEach(function (c) { c.docs.forEach(function (d) { wszystkie.push(d); }); }); });
+    if (!wszystkie.length) return;
+    var mb = wszystkie.reduce(function (s, d) { return s + (d.rozmiar || 0); }, 0) / 1048576;
+    if (rodzaj === 'pdf' && mb > 150 && !confirm('Pliki tej teczki mają razem ok. ' + Math.round(mb) + ' MB — jeden PDF może być za duży dla przeglądarki. Spróbować mimo to? (Bezpieczniej: „Pobierz teczkę (ZIP)”.)')) return;
+    pracuje = true; if (el) el.disabled = true;
+    try {
+      komunikat('Przygotowuję adresy plików…');
+      var urls = await adresy(wszystkie.map(function (d) { return d.id; }), 'teczka');
+      var postep = function (n, z) { komunikat((rodzaj === 'pdf' ? 'Składam PDF' : 'Pakuję ZIP') + ': ' + n + ' z ' + z + ' dok.…'); };
+      var data = (tz.length === 1 ? tz[0].osoba : 'wybrane dokumenty') + ' ' + tz[0].dzis, nazwa = window.AktaTeczka.bezpieczna('Akta ' + data, 90);
+      if (rodzaj === 'pdf') {
+        var p = await window.AktaTeczka.pdfTeczki(tz[0], urls, postep);
+        window.AktaTeczka.zapisz(new Blob([p.bytes], { type: 'application/pdf' }), nazwa + '.pdf');
+        komunikat('Gotowe: PDF, ' + p.stron + ' str.' + (p.bledow ? ' — ' + p.bledow + ' plik(ów) nie dało się dołączyć (strona z informacją w środku).' : ''));
+      } else {
+        var pliki = [], braki = 0;
+        for (var i = 0; i < tz.length; i++) { var r = await window.AktaTeczka.zipTeczki(tz[i], urls, postep); pliki.push(r.blob); braki += r.braki; }
+        var blob = pliki.length === 1 ? pliki[0] : await polaczZipy(tz, urls, postep);
+        window.AktaTeczka.zapisz(blob, nazwa + '.zip');
+        komunikat('Gotowe: ZIP, ' + wszystkie.length + ' dok.' + (braki ? ' — ' + braki + ' nie udało się pobrać (lista w BRAKI.txt).' : '') + ' W środku wykaz dokumentów każdej części.');
+      }
+    } catch (e) { komunikat('<span class="err">Nie udało się: ' + esc(e.message || e) + '</span>'); }
+    pracuje = false; if (el) el.disabled = false;
+  }
+  // several people in one ZIP: the files are fetched once more inside one archive (addresses live 15 minutes)
+  async function polaczZipy(tz, urls, postep) {
+    var A = window.AktaTeczka, files = [], enc = new TextEncoder();
+    for (var i = 0; i < tz.length; i++) {
+      var os = A.bezpieczna(tz[i].osoba, 60);
+      files.push({ nazwa: os + '/00 Wykaz dokumentów.html', bytes: enc.encode(A.wykazHtml(tz[i], true)) });
+      var l = A._plikiZip(tz[i]);
+      for (var j = 0; j < l.length; j++) {
+        if (postep) postep(j, l.length);
+        try { var r = await fetch(urls[l[j].d.id], { credentials: 'omit', cache: 'no-store' }); if (r.ok) files.push({ nazwa: l[j].nazwa, bytes: new Uint8Array(await r.arrayBuffer()) }); } catch (e) { /* listed as missing in the person's own ZIP */ }
+      }
+    }
+    return A._zip(files);
+  }
+
+  // ---------------- picking a person (move and upload dialogs) ----------------
+  function kandydaci(q, wybrany, obecny) {
+    var term = norm(q.trim());
+    var l = workers.filter(function (w) { return term ? norm(w.worker_name + ' ' + w.firma).indexOf(term) !== -1 : w.id === obecny; })
+      .sort(function (a, b) { return (b.id === obecny) - (a.id === obecny) || a.worker_name.localeCompare(b.worker_name, 'pl'); }).slice(0, 40);
+    return l.length ? l.map(function (w) {
+      return '<button type="button" class="cand' + (wybrany && wybrany.id === w.id ? ' on' : '') + '" data-w="' + w.id + '" aria-pressed="' + !!(wybrany && wybrany.id === w.id) + '"><b>' + esc(w.worker_name) + '</b> <small>' + esc(w.firma) + (w.status === 'archiwum' ? ' · archiwum' : '') + (w.id === obecny ? ' · obecna teczka' : '') + '</small></button>';
+    }).join('') : '<div class="empty" style="padding:14px">' + (term ? 'Brak takiej osoby w Rejestrze.' : 'Wpisz nazwisko, aby wyszukać pracownika.') + '</div>';
+  }
+  function pracownik(id) { return workers.filter(function (w) { return w.id === id; })[0] || null; }
+  var otwieracz = null;
+  function pokaz(id, fokus) { otwieracz = document.activeElement; $(id).hidden = false; setTimeout(function () { var f = $(fokus); if (f) f.focus(); }, 0); }
+  function schowaj(id) { $(id).hidden = true; if (otwieracz && document.contains(otwieracz)) otwieracz.focus(); otwieracz = null; }
+  function opcjeCzesci(wybrana, bezZmian) { return (bezZmian ? '<option value="">— bez zmian —</option>' : '') + ORDER.map(function (p) { return '<option value="' + p + '"' + (wybrana === p ? ' selected' : '') + '>' + WYBOR[p] + '</option>'; }).join(''); }
+
+  // ---------------- moving documents ----------------
+  var prz = { ids: [], w: null, obecny: null };
+  function otworzPrzenies(ids, cel) {
+    ids = ids.filter(function (id) { var d = dokument(id); return d && d.status === 'przypisany'; });
+    if (!ids.length) return;
+    if (!moznaEdytowac()) return komunikat(esc(window.PortalUpr ? window.PortalUpr.komunikat('kadry.akta.edycja') : 'Brak uprawnienia.'));
+    var osoby = {}; ids.forEach(function (id) { osoby[dokument(id).worker_id] = 1; });
+    prz = { ids: ids, obecny: Object.keys(osoby).length === 1 ? Object.keys(osoby)[0] : null, w: cel && cel.w ? pracownik(cel.w) : null };
+    var czesci = {}; ids.forEach(function (id) { czesci[czescDok(dokument(id))] = 1; });
+    $('przIle').textContent = (ids.length === 1 ? 'Dokument: ' + (dokument(ids[0]).rodzaj || dokument(ids[0]).nazwa) : 'Dokumentów: ' + ids.length) + ' · teraz: ' + Object.keys(czesci).map(function (c) { return AKTA[c] ? 'część ' + c : KROTKO[c]; }).join(', ');
+    $('przPart').innerHTML = opcjeCzesci(cel && cel.p ? cel.p : '', true);
+    $('przQ').value = prz.w && prz.w.id !== prz.obecny ? prz.w.worker_name : '';
+    $('przCands').innerHTML = kandydaci($('przQ').value, prz.w, prz.obecny);
+    $('przMsg').textContent = '';
+    pokaz('prz', cel && cel.p ? 'przSave' : 'przPart');
+  }
+  $('przQ').addEventListener('input', function () { prz.w = null; $('przCands').innerHTML = kandydaci(this.value, prz.w, prz.obecny); });
+  $('przCands').addEventListener('click', function (e) { var b = e.target.closest('[data-w]'); if (!b) return; prz.w = pracownik(b.getAttribute('data-w')); $('przCands').innerHTML = kandydaci($('przQ').value, prz.w, prz.obecny); });
+  $('przCancel').addEventListener('click', function () { schowaj('prz'); });
+  $('przSave').addEventListener('click', async function () {
+    var cz = $('przPart').value, w = prz.w && prz.w.id !== prz.obecny ? prz.w : null;
+    if (!cz && !w) { $('przMsg').textContent = 'Wybierz część albo osobę, do której mają trafić dokumenty.'; return; }
+    if (w && !confirm('Przenieść ' + (prz.ids.length === 1 ? 'dokument' : prz.ids.length + ' dok.') + ' do teczki: ' + w.worker_name + (w.firma ? ' (' + w.firma + ')' : '') + '?')) return;
+    this.disabled = true; $('przMsg').textContent = 'Przenoszę…';
+    var out = await wolaj(SKANY, { action: 'przenies', ids: prz.ids, worker_id: w ? w.id : null, czesc: cz || null });
+    if (out && out.error === 'Nieznana akcja.') out = await przeniesTutaj(prz.ids, w, cz);
+    this.disabled = false;
+    if (!out || out.error) { $('przMsg').textContent = 'Błąd: ' + ((out && out.error) || 'nie udało się'); return; }
+    schowaj('prz'); ex.zazn = {};
+    var dokad = [w ? 'do teczki: ' + esc(w.worker_name) : '', cz ? (AKTA[cz] ? 'do części ' + cz : 'do: ' + esc(KROTKO[cz])) : ''].filter(Boolean).join(', ');
+    ex.msg = 'Przeniesiono ' + out.przeniesiono + ' dok. ' + dokad + '.' + (out.pominiete && out.pominiete.filter(function (x) { return x.powod !== 'bez zmian'; }).length ? ' Pominięto: ' + out.pominiete.filter(function (x) { return x.powod !== 'bez zmian'; }).length + '.' : '');
+    var msg = ex.msg;
+    await przeladuj(); komunikat(msg);
+  });
+  // before `skany` is redeployed: the same change through the table (the database trail notes it)
+  async function przeniesTutaj(ids, w, cz) {
+    var pola = {}; if (w) { pola.worker_id = w.id; pola.worker_name = w.worker_name; pola.nip = w.nip || null; pola.firma = w.firma || null; } if (cz) pola.czesc = cz;
+    var u = await window.sb.from(T).update(pola).in('id', ids).eq('status', 'przypisany').select('id');
+    return u.error ? { error: u.error.message } : { ok: true, przeniesiono: (u.data || []).length, pominiete: [] };
+  }
+
+  // ---------------- adding files straight into a file ----------------
+  var dod = { w: null, pliki: [] };
+  function otworzDodaj(workerId, cz, pliki) {
+    if (!moznaDodac()) return komunikat(esc(window.PortalUpr ? window.PortalUpr.komunikat('kadry.akta.dodaj') : 'Brak uprawnienia.'));
+    dod = { w: workerId ? pracownik(workerId) : null, pliki: [] };
+    $('dodQ').value = dod.w ? dod.w.worker_name : '';
+    $('dodCands').innerHTML = kandydaci($('dodQ').value, dod.w, null);
+    $('dodPart').innerHTML = opcjeCzesci(cz || domyslnaCzesc(workerId), false);
+    $('dodDate').value = ''; $('dodKind').value = ''; $('dodMsg').textContent = ''; $('dodSave').disabled = false;
+    dodajPliki(pliki || []);
+    pokaz('dod', dod.w ? (pliki && pliki.length ? 'dodKind' : 'dodDrop') : 'dodQ');
+  }
+  function domyslnaCzesc(workerId) {
+    var w = null; M.forEach(function (f) { if (f.w[workerId]) w = f.w[workerId]; });
+    return w && w.k && w.k.umowa === 'zlecenie' ? 'Z' : 'B';
+  }
+  function dodajPliki(list) {
+    var pominiete = 0;
+    Array.prototype.forEach.call(list, function (f) { if (przyjmie(f)) dod.pliki.push({ file: f, state: '', cls: 'p-grey' }); else pominiete++; });
+    rysujDod(pominiete ? pominiete + ' plik(ów) pominięto — ' + ODMOWA + '.' : '');
+  }
+  function rysujDod(msg) {
+    $('dodLista').innerHTML = dod.pliki.map(function (x, i) { return '<div class="q"><span>' + esc(x.file.name) + ' <small>' + Math.max(1, Math.round(x.file.size / 1024)) + ' KB</small></span>' + (x.state ? '<span class="pill ' + x.cls + '">' + esc(x.state) + '</span>' : '<button type="button" class="mini del" data-usun="' + i + '" aria-label="Usuń z listy: ' + esc(x.file.name) + '">×</button>') + '</div>'; }).join('');
+    if (msg != null) $('dodMsg').textContent = msg;
+  }
+  $('dodQ').addEventListener('input', function () { dod.w = null; $('dodCands').innerHTML = kandydaci(this.value, null, null); });
+  $('dodCands').addEventListener('click', function (e) { var b = e.target.closest('[data-w]'); if (!b) return; dod.w = pracownik(b.getAttribute('data-w')); $('dodCands').innerHTML = kandydaci($('dodQ').value, dod.w, null); $('dodPart').value = domyslnaCzesc(dod.w.id); });
+  $('dodLista').addEventListener('click', function (e) { var b = e.target.closest('[data-usun]'); if (b) { dod.pliki.splice(Number(b.getAttribute('data-usun')), 1); rysujDod(); } });
+  var dodDrop = $('dodDrop');
+  dodDrop.addEventListener('click', function () { $('dodFile').click(); });
+  dodDrop.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('dodFile').click(); } });
+  $('dodFile').addEventListener('change', function () { dodajPliki(this.files); this.value = ''; });
+  ['dragenter', 'dragover'].forEach(function (ev) { dodDrop.addEventListener(ev, function (e) { e.preventDefault(); dodDrop.classList.add('over'); }); });
+  ['dragleave', 'drop'].forEach(function (ev) { dodDrop.addEventListener(ev, function (e) { e.preventDefault(); dodDrop.classList.remove('over'); }); });
+  dodDrop.addEventListener('drop', function (e) { if (e.dataTransfer && e.dataTransfer.files) dodajPliki(e.dataTransfer.files); });
+  $('dodCancel').addEventListener('click', function () { schowaj('dod'); });
+  $('dodSave').addEventListener('click', async function () {
+    var w = dod.w, cz = $('dodPart').value, data = $('dodDate').value || null, rodzaj = $('dodKind').value.trim();
+    if (!w) { $('dodMsg').textContent = 'Wybierz osobę z Rejestru.'; return; }
+    var doWyslania = dod.pliki.filter(function (x) { return x.state !== 'dodany'; });
+    if (!doWyslania.length) { $('dodMsg').textContent = 'Dodaj co najmniej jeden plik.'; return; }
+    this.disabled = true; var bledow = 0, ok = 0;
+    for (var i = 0; i < doWyslania.length; i++) {
+      var x = doWyslania[i]; x.state = 'wysyłam…'; x.cls = 'p-navy'; rysujDod('');
+      try {
+        var id = crypto.randomUUID(), path = id + '/' + bezpiecznaSciezka(x.file.name), mime = typPliku(x.file);
+        var up = await window.sb.storage.from(BUCKET).upload(path, x.file, { contentType: mime, upsert: false });
+        if (up.error) throw new Error(up.error.message);
+        // filed at once, as the person said: no reading, no proposal; the description is the person's
+        var ins = await window.sb.from(T).insert({ id: id, path: path, nazwa: x.file.name.slice(0, 200), rozmiar: x.file.size, mime: mime, status: 'przypisany',
+          worker_id: w.id, worker_name: w.worker_name, nip: w.nip || null, firma: w.firma || null, czesc: cz, data_dok: data, rodzaj: (rodzaj || x.file.name.replace(/\.[a-z0-9]{2,5}$/i, '')).slice(0, 200) }).select().single();
+        if (ins.error) { await window.sb.storage.from(BUCKET).remove([path]); throw new Error(ins.error.message); }
+        rows.unshift(lekki(ins.data)); x.state = 'dodany'; x.cls = 'p-ok'; ok++;
+      } catch (e) { x.state = 'błąd: ' + (e.message || e); x.cls = 'p-red'; bledow++; }
+      rysujDod();
+    }
+    this.disabled = false;
+    if (bledow) { $('dodMsg').textContent = 'Dodano ' + ok + ', błędów: ' + bledow + ' — popraw i kliknij jeszcze raz (dodane pliki nie zostaną wysłane drugi raz).'; await wczytajKompl(); render(); return; }
+    schowaj('dod');
+    // the person sees where the files went
+    ex.open['w|' + w.id] = true; ex.sel = { w: w.id, p: cz }; ex.glowa = '';
+    await przeladuj();
+    komunikat('Dodano ' + ok + ' dok. do: ' + esc(w.worker_name) + ' › ' + (AKTA[cz] ? 'część ' + cz : esc(KROTKO[cz])) + '. Rodzaj i datę możesz poprawić przyciskiem „Zmień”.');
+  });
+
+  // ---------------- dragging: files from the disk, documents onto the tree ----------------
+  var TYP_DOK = 'application/x-akta-dokumenty';
+  function maPliki(e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') !== -1; }
+  function maDok(e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], TYP_DOK) !== -1; }
+  function celTree(e) {
+    var it = e.target.closest && e.target.closest('.ti.l2,.ti.l3'); if (!it) return null;
+    var p = it.getAttribute('data-tk').split('|');
+    return /^n:/.test(p[1]) ? null : { el: it, w: p[1], p: p[0] === 'p' ? p[2] : '' };
+  }
+  $('exDocs').addEventListener('dragstart', function (e) {
+    var row = e.target.closest('.dr[data-id]'); if (!row || row.closest('.src')) return;
+    var id = row.getAttribute('data-id'), ids = ex.zazn[id] ? zaznaczone() : [id];
+    e.dataTransfer.setData(TYP_DOK, JSON.stringify(ids)); e.dataTransfer.effectAllowed = 'move';
+  });
+  var tree = $('tree');
+  tree.addEventListener('dragover', function (e) {
+    var c = celTree(e); tree.querySelectorAll('.ti.over').forEach(function (x) { if (!c || x !== c.el) x.classList.remove('over'); });
+    if (!c || !((maPliki(e) && moznaDodac()) || (maDok(e) && moznaEdytowac()))) return;
+    e.preventDefault(); c.el.classList.add('over'); e.dataTransfer.dropEffect = maDok(e) ? 'move' : 'copy';
+  });
+  tree.addEventListener('dragleave', function (e) { var c = celTree(e); if (c && !c.el.contains(e.relatedTarget)) c.el.classList.remove('over'); });
+  tree.addEventListener('drop', function (e) {
+    var c = celTree(e); tree.querySelectorAll('.ti.over').forEach(function (x) { x.classList.remove('over'); });
+    if (!c) return;
+    e.preventDefault();
+    if (maDok(e)) { try { otworzPrzenies(JSON.parse(e.dataTransfer.getData(TYP_DOK)), { w: c.w, p: c.p }); } catch (x) { /* nothing dragged */ } return; }
+    if (maPliki(e)) otworzDodaj(c.w, c.p, e.dataTransfer.files);
+  });
+  var exR = $('exR');
+  exR.addEventListener('dragover', function (e) {
+    if (!maPliki(e) || !exR.classList.contains('dropok')) return;
+    e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
+    exR.classList.add('over');
+    var s = e.target.closest && e.target.closest('section.cz'); exR.querySelectorAll('section.cz.over').forEach(function (x) { if (x !== s) x.classList.remove('over'); }); if (s) s.classList.add('over');
+  });
+  exR.addEventListener('dragleave', function (e) { if (!exR.contains(e.relatedTarget)) { exR.classList.remove('over'); exR.querySelectorAll('section.cz.over').forEach(function (x) { x.classList.remove('over'); }); } });
+  exR.addEventListener('drop', function (e) {
+    exR.classList.remove('over'); var s = e.target.closest && e.target.closest('section.cz'); exR.querySelectorAll('section.cz.over').forEach(function (x) { x.classList.remove('over'); });
+    if (!maPliki(e) || !exR.classList.contains('dropok')) return;
+    e.preventDefault();
+    var z = biezacy(); if (!z.w) return;
+    otworzDodaj(z.w.id, s ? s.getAttribute('data-cz') : z.c ? z.c.cz : '', e.dataTransfer.files);
+  });
+  // a file dropped next to the targets must not replace the page with itself
+  ['dragover', 'drop'].forEach(function (ev) { $('p-teczki').addEventListener(ev, function (e) { if (maPliki(e)) e.preventDefault(); }); });
 
   // ---------------- manual assignment / correction ----------------
   function drawCands() {
@@ -460,20 +872,21 @@
       return '<button type="button" class="cand' + (picked && picked.id === w.id ? ' on' : '') + '" data-w="' + w.id + '"><b>' + esc(w.worker_name) + '</b> <small>' + esc(w.firma) + (w.status === 'archiwum' ? ' · archiwum' : '') + (ai.indexOf(w.id) !== -1 ? ' · podpowiedź' : '') + '</small></button>';
     }).join('') : '<div class="empty" style="padding:14px">' + (term ? 'Brak takiej osoby w rejestrze.' : 'Wpisz nazwisko, aby wyszukać pracownika.') + '</div>';
   }
-  function openEdit(r) {
+  async function openEdit(r) {
+    // the list holds light rows: the reading (candidates, what was read) comes with the full row
+    if (r.ai === undefined) { var f = await window.sb.from(T).select('*').eq('id', r.id).single(); if (f.data) Object.assign(r, f.data); }
     editing = r; picked = r.worker_id ? workers.filter(function (w) { return w.id === r.worker_id; })[0] || null : null;
     var ai = r.ai || {};
     $('edFile').textContent = 'Plik: ' + r.nazwa;
     $('edAi').textContent = ai.pracownik ? 'Odczytano: ' + [[ai.pracownik.imie, ai.pracownik.nazwisko].filter(Boolean).join(' '), ai.pracodawca && ai.pracodawca.nazwa].filter(Boolean).join(' · ') + (ai.pewnosc ? ' (pewność: ' + ai.pewnosc + ')' : '') : '';
     $('edQ').value = picked ? picked.worker_name : '';
-    $('edPart').innerHTML = Object.keys(PARTS).map(function (p) { return '<option value="' + p + '"' + ((r.czesc || 'B') === p ? ' selected' : '') + '>' + PARTS[p] + '</option>'; }).join('');
+    $('edPart').innerHTML = opcjeCzesci(r.czesc || 'B', false);
     $('edDate').value = r.data_dok || ''; $('edKind').value = r.rodzaj || ''; $('edMsg').textContent = '';
-    drawCands(); $('edit').hidden = false;
+    drawCands(); pokaz('edit', 'edKind');
   }
   $('edQ').addEventListener('input', function () { picked = null; drawCands(); });
   $('edCands').addEventListener('click', function (e) { var b = e.target.closest('[data-w]'); if (!b) return; picked = workers.filter(function (w) { return w.id === b.getAttribute('data-w'); })[0]; $('edQ').value = picked.worker_name; drawCands(); });
-  $('edCancel').addEventListener('click', function () { $('edit').hidden = true; });
-  $('edit').addEventListener('click', function (e) { if (e.target === $('edit')) $('edit').hidden = true; });
+  $('edCancel').addEventListener('click', function () { schowaj('edit'); });
   $('edSave').addEventListener('click', async function () {
     if (!picked) { $('edMsg').textContent = 'Wybierz pracownika z listy.'; return; }
     this.disabled = true;
@@ -483,9 +896,19 @@
     }).eq('id', editing.id).select().single();
     this.disabled = false;
     if (u.error) { $('edMsg').textContent = 'Błąd: ' + u.error.message; return; }
-    Object.assign(editing, u.data); $('edit').hidden = true;
+    Object.assign(editing, u.data); editing.typ = undefined; lekki(editing); schowaj('edit');
     await wczytajKompl(); render();
     rozdziel(editing);
+  });
+  // dialogs: a click beside the sheet or Esc closes them; Esc also clears the ticks; / goes to the search
+  ['edit', 'prz', 'dod'].forEach(function (id) { $(id).addEventListener('click', function (e) { if (e.target === $(id)) schowaj(id); }); });
+  document.addEventListener('keydown', function (e) {
+    var otw = document.querySelector('.modal:not([hidden])');
+    if (e.key === 'Escape' && otw) { e.preventDefault(); schowaj(otw.id); return; }
+    var t = e.target, pisze = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+    if (otw || pisze || tab !== 'teczki' || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === '/') { e.preventDefault(); $('exQ').focus(); }
+    else if (e.key === 'Escape' && zaznaczone().length && !(window.AktaPodglad && window.AktaPodglad.otwarty())) { ex.zazn = {}; rysujPrawy(); }
   });
 
   // ---------------- load ----------------
@@ -494,14 +917,12 @@
     me = (window.PortalUser && window.PortalUser.email) || '';
     var h = czytajHash();
     if (h.tab) { tab = h.tab; wanted = h.tab; zHasha = true; if (h.w) ex.sel = { w: h.w }; }
-    var r = await window.sb.from(T).select('*').order('created_at', { ascending: false }).limit(5000);
-    if (r.error) { $('tree').innerHTML = '<div class="empty">Błąd: ' + esc(r.error.message) + '</div>'; return; }
-    rows = r.data || [];
+    try { rows = await wczytaj(); } catch (e) { $('tree').innerHTML = '<div class="empty">Błąd: ' + esc(e.message || e) + '</div>'; return; }
     if (!zHasha && doSprawdzenia().length && !rows.some(function (x) { return x.status === 'przypisany'; })) tab = 'sprawdzenie';
     render();
     await wczytajKompl(); render();
     if (window.AktaSkany) window.AktaSkany.start();
-    // workers for manual assignment (all, also the archive)
+    // workers for manual assignment, moving and adding (all, also the archive)
     for (var from = 0; ; from += 1000) {
       var w = await window.sb.from('zatrudnienie_zgloszenia').select('id,worker_name,status,nip:payload->>z_nip,firma:payload->>z_nazwa').range(from, from + 999);
       if (w.error || !w.data) break;
@@ -521,7 +942,8 @@
     zakladka: function (t, sam) { if (sam && zHasha) return render(); ustawTab(t === 'skany' ? 'sprawdzenie' : t === 'kompl' ? 'kompletnosc' : t, !!sam); },
     odswiez: przeladuj,
     dodajPracownika: function (w) { workers.push(w); },
+    czas: function () { return ex.czas; },
   };
-  document.addEventListener('portal:access', function () { me = (window.PortalUser && window.PortalUser.email) || me; });
+  document.addEventListener('portal:access', function () { me = (window.PortalUser && window.PortalUser.email) || me; if (tab === 'teczki') { ex.glowa = ''; rysujPrawy(); } });
   load();
 })();

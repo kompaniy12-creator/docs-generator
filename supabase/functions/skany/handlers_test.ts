@@ -33,6 +33,7 @@ const USERS: Record<string, Any> = {
   szef: { email: "szef@example.test", app_metadata: { portal: true, portal_admin: true } },
   kadrowa: { email: "kadrowa@example.test", app_metadata: { portal: true, portal_sections: ["kadry"] } },
   bezskanow: { email: "b@example.test", app_metadata: { portal: true, portal_sections: ["kadry"], portal_wylaczone: ["kadry.akta.skany"] } },
+  bezedycji: { email: "be@example.test", app_metadata: { portal: true, portal_sections: ["kadry"], portal_wylaczone: ["kadry.akta.edycja"] } },
   ksiegowa: { email: "ks@example.test", app_metadata: { portal: true, portal_sections: ["onboarding"] } },
 };
 let odczytow = 0, mfPytan = 0, BEZ_FUNKCJI = false, przedZapisem: (() => void) | null = null;
@@ -76,6 +77,8 @@ globalThis.fetch = (async (input: Any, init: Any = {}) => {
     const p = decodeURIComponent(url.pathname.slice("/storage/v1/object/".length));
     if (p === "copy") { const b = JSON.parse(init.body), src = PLIKI.get(b.bucketId + "/" + b.sourceKey); if (!src) return J({}, 404); PLIKI.set(b.destinationBucket + "/" + b.destinationKey, src); return J({ Key: "x" }); }
     if (p.startsWith("upload/sign/")) return J({ url: "/object/upload/sign/" + p.slice(12) + "?token=jednorazowy" });
+    // several files in one request (the explorer): [{ path, signedURL, error }]
+    if (/^sign\/[\w-]+$/.test(p)) { const b = JSON.parse(init.body), k = p.slice(5); return J(b.paths.map((x: string) => PLIKI.has(k + "/" + x) ? { path: x, signedURL: "/object/sign/" + k + "/" + x + "?token=t" + b.expiresIn, error: null } : { path: x, signedURL: null, error: "Not found" })); }
     if (p.startsWith("sign/")) return PLIKI.has(p.slice(5)) ? J({ signedURL: "/object/sign/" + p.slice(5) + "?token=podglad" }) : J({}, 404);
     const f = PLIKI.get(p);
     if (metoda === "POST") { PLIKI.set(p, { bytes: new Uint8Array(init.body), mime: h.get("Content-Type") ?? "" }); return J({ Key: p }); }
@@ -641,5 +644,57 @@ Deno.test("teczka ze strony Akta: podział na żądanie strony; wyłączone usta
   const rap = await wolaj({ action: "raport" }, jako("szef"));
   assertEquals(rap.kadry.find((k: Any) => k.kto === "kadrowa@example.test")?.akta_dodane ?? 0, 3); // the three files added "on the Akta page" here
   for (const id of [b, c]) T.akta_dokumenty.find((x) => x.id === id).status = "do_sprawdzenia";
+  assertEquals(naZewnatrz, []);
+});
+
+Deno.test("teczki: przeniesienie do innej części i osoby (zaznaczone naraz), oryginał idzie za dokumentami, ślad; pliki tylko przez krótkie podpisane adresy z wpisem kto", opts, async () => {
+  const [jan, anna] = T.zatrudnienie_zgloszenia;
+  const dok = (o: Any) => {
+    const id = crypto.randomUUID(), path = id + "/dok.pdf";
+    PLIKI.set("akta-osobowe/" + path, { bytes: new TextEncoder().encode("%PDF-1.4 x"), mime: "application/pdf" });
+    T.akta_dokumenty.push({ id, path, nazwa: "Umowa \"zlecenia\".pdf", mime: "application/pdf", status: "przypisany", nip: NIP, firma: "TEST PORTALU Przykładowa Sp. z o.o.", worker_id: jan.id, worker_name: "Jan Testowy", czesc: "B", spis: [], created_at: new Date().toISOString(), ...o });
+    return id;
+  };
+  // a scan of Anna's papers misfiled to Jan: the original and its two documents
+  const zr = dok({ status: "zrodlo" }), d1 = dok({ rodzic: zr, zakres: "1" }), d2 = dok({ rodzic: zr, zakres: "2" }), d3 = dok({ czesc: "A" }), czeka = dok({ status: "do_sprawdzenia" });
+  const r = (id: string) => T.akta_dokumenty.find((x) => x.id === id);
+  // who may: editing switched off, another section, nonsense
+  assertEquals((await wolaj({ action: "przenies", ids: [d3], czesc: "P" }, jako("bezedycji"))).kod, "wylaczone");
+  assertEquals((await wolaj({ action: "przenies", ids: [d3], czesc: "P" }, jako("ksiegowa"))).http, 403);
+  assertEquals((await wolaj({ action: "przenies", ids: [d3], czesc: "X" }, jako("kadrowa"))).http, 400);
+  assertEquals((await wolaj({ action: "przenies", ids: [d3] }, jako("kadrowa"))).http, 400);
+  assertEquals((await wolaj({ action: "przenies", ids: ["../x"], czesc: "P" }, jako("kadrowa"))).http, 400);
+  assertEquals((await wolaj({ action: "przenies", ids: [d3], worker_id: crypto.randomUUID() }, jako("kadrowa"))).http, 404);
+  // one document to "Dokumenty pracownicze" (P)
+  const p = await wolaj({ action: "przenies", ids: [d3], czesc: "P" }, jako("kadrowa"));
+  assertEquals([p.http, p.przeniesiono, r(d3).czesc, r(d3).worker_id], [200, 1, "P", jan.id]);
+  // the misfiled documents to Anna at once, as Z; the waiting scan is not touched; the original follows them
+  const m = await wolaj({ action: "przenies", ids: [d1, d2, czeka, d1], worker_id: anna.id, czesc: "Z" }, jako("kadrowa"));
+  assertEquals([m.przeniesiono, m.zrodel, m.pominiete.map((x: Any) => x.powod)], [2, 1, ["dokument nie jest w teczce"]]);
+  for (const id of [d1, d2]) assertEquals([r(id).worker_id, r(id).worker_name, r(id).czesc, r(id).nip], [anna.id, "Anna Przykładowa", "Z", NIP]);
+  assertEquals([r(zr).worker_id, r(zr).status, r(czeka).worker_id, r(czeka).czesc], [anna.id, "zrodlo", jan.id, "B"]);
+  const sl = T.akta_skany_log.filter((x) => x.akcja === "przeniesiono");
+  assertEquals(sl.map((x) => [x.kto, x.info.dokument_id, x.info.z.czesc ?? null, x.info.na.czesc ?? null, x.info.droga]), [
+    ["kadrowa@example.test", d3, "A", "P", "teczki"], ["kadrowa@example.test", d1, "B", "Z", "teczki"], ["kadrowa@example.test", d2, "B", "Z", "teczki"], ["kadrowa@example.test", zr, null, null, "zrodlo"]]);
+  // again: nothing changes, nothing is logged
+  assertEquals((await wolaj({ action: "przenies", ids: [d1, d2], worker_id: anna.id, czesc: "Z" }, jako("kadrowa"))).przeniesiono, 0);
+  assertEquals(T.akta_skany_log.filter((x) => x.akcja === "przeniesiono").length, 4);
+  // one of two documents back to Jan: the original stays with Anna (its pages are now with two people)
+  await wolaj({ action: "przenies", ids: [d1], worker_id: jan.id }, jako("kadrowa"));
+  assertEquals([r(d1).worker_id, r(d1).czesc, r(zr).worker_id], [jan.id, "Z", anna.id]);
+
+  // files: short-lived addresses only, a download carries the file name, every request is in the trail
+  assertEquals((await wolaj({ action: "pliki", ids: [d3], cel: "wszystko" }, jako("kadrowa"))).http, 400);
+  assertEquals((await wolaj({ action: "pliki", ids: [d3], cel: "podglad" }, jako("ksiegowa"))).http, 403);
+  const o = await wolaj({ action: "pliki", ids: [d3], cel: "podglad" }, jako("bezedycji"));
+  assertEquals([o.http, o.wazne_s, o.pliki.length], [200, 300, 1]);
+  assert(o.pliki[0].url.startsWith("http://db.test/storage/v1/object/sign/akta-osobowe/" + d3) && !o.pliki[0].url.includes("download="));
+  const pb = await wolaj({ action: "pliki", ids: [d3], cel: "pobranie" }, jako("kadrowa"));
+  assert(pb.pliki[0].url.endsWith("&download=" + encodeURIComponent("Umowa _zlecenia_.pdf")), pb.pliki[0].url);
+  const t = await wolaj({ action: "pliki", ids: [d1, d2, d3, crypto.randomUUID()], cel: "teczka" }, jako("kadrowa"));
+  assertEquals([t.pliki.length, t.wazne_s], [3, 900]);
+  const wp = T.akta_skany_log.filter((x) => ["otwarto", "pobrano", "pobrano_teczke"].includes(x.akcja));
+  assertEquals(wp.map((x) => [x.akcja, x.kto, x.info.dokumentow]), [["otwarto", "be@example.test", 1], ["pobrano", "kadrowa@example.test", 1], ["pobrano_teczke", "kadrowa@example.test", 3]]);
+  assert(!JSON.stringify(wp).includes("token="), "adresy nie trafiają do śladu");
   assertEquals(naZewnatrz, []);
 });

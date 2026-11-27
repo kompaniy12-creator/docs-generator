@@ -323,3 +323,17 @@ Deno.test("decyzja: część pojedynczego dokumentu wg umowy osoby (zleceniobior
   assertEquals(L.zdecyduj(szk, [{ ...ws[0], u_typ: "praca" }], KL, null).propozycja.czesc, "B");
   assertEquals(L.zdecyduj(A({ czesc: "Z" }), [{ ...ws[0], u_typ: "praca" }], KL, null).propozycja.czesc, "B"); // umowa o pracę read as Z
 });
+
+Deno.test("teczki: plan przeniesienia, oryginał za dokumentami, lista id, nazwa pobrania", () => {
+  const W = "00000000-0000-4000-8000-00000000000a", V = "00000000-0000-4000-8000-00000000000b";
+  const docs = [{ id: "a", status: "przypisany", worker_id: W, worker_name: "X", czesc: "B" }, { id: "b", status: "zrodlo", worker_id: W, czesc: "B" }, { id: "c", status: "przypisany", worker_id: W, czesc: "P" }];
+  const p = L.planPrzeniesienia(docs, ["a", "b", "c", "zz", "a"], { czesc: "P" });
+  assertEquals(p.zmiany.map((z) => [z.id, z.z.czesc, z.na.czesc, z.na.worker_id]), [["a", "B", "P", W]]);
+  assertEquals(p.pominiete.map((x) => x.powod), ["dokument nie jest w teczce", "bez zmian", "nie ma takiego dokumentu"]);
+  assertEquals(L.planPrzeniesienia(docs, ["c"], { worker: { id: V, worker_name: "Y", nip: null, firma: null } }).zmiany[0].na, { worker_id: V, worker_name: "Y", czesc: "P" });
+  const zr = [{ id: "s", status: "zrodlo", worker_id: W }, { id: "t", status: "zrodlo", worker_id: W }, { id: "u", status: "przypisany", worker_id: W }];
+  const dz = [{ rodzic: "s", status: "przypisany", worker_id: V }, { rodzic: "s", status: "przypisany", worker_id: V }, { rodzic: "t", status: "przypisany", worker_id: V }, { rodzic: "t", status: "przypisany", worker_id: W }, { rodzic: "u", status: "przypisany", worker_id: V }];
+  assertEquals(L.zrodlaZaDokumentami(zr, dz), [{ id: "s", worker_id: V, z: W }]);
+  assertEquals([L.zlaListaId([], 5), L.zlaListaId([W, W, W], 2), L.zlaListaId(["x"], 5), L.zlaListaId([W], 5)], ["Zaznacz co najmniej jeden dokument.", "Jednorazowo najwyżej 2 dokumentów.", "Nieprawidłowe żądanie.", null]);
+  assertEquals([L.nazwaPobrania('a/b"c\n.pdf'), L.nazwaPobrania(""), L.CZESC.test("P"), L.CZESC.test("F")], ["a_b_c_.pdf", "dokument", true, false]);
+});
