@@ -8,6 +8,7 @@
 
 import nodemailer from "npm:nodemailer@6.9.14";
 import { firstMail, loadKlienciRows } from "../_shared/klienci.ts";
+import { jestWewnetrzny, zbior } from "../klienci-baza/wewnetrzne.ts";
 import { pierwszyNumer, wGodzinach } from "../sms/logic.ts";
 import { ustawieniaSms, wyslijSms } from "../sms/wyslij.ts";
 import {
@@ -95,14 +96,17 @@ export async function ustawienia(): Promise<Ust> {
   return czytajUst(w ? { ...w.value, updated_at: w.updated_at } : null);
 }
 // The clients base (shared loader) joined with the service status and scope (view klienci_obsluga).
+// The office's own firm (internal entity, klienci_baza.wewnetrzny) is not a client: never a recipient, never listed.
 export async function klienci(): Promise<KlientR[]> {
-  const [rows, obs, sms] = await Promise.all([loadKlienciRows(), czytaj("klienci_obsluga?select=id,nip,nazwa,status,obslugiwany,zakres_ksiegowosc,zakres_kadry&limit=5000"), ustawieniaSms().catch(() => null)]);
+  const [rows, obs, sms] = await Promise.all([loadKlienciRows(), czytaj("klienci_obsluga?select=id,nip,nazwa,status,obslugiwany,zakres_ksiegowosc,zakres_kadry,wewnetrzny&limit=5000"), ustawieniaSms().catch(() => null)]);
   const poNip = new Map<string, Any>(), poNazwie = new Map<string, Any>();
+  const wewn = zbior(obs);
   for (const o of obs) { if (o.nip) poNip.set(String(o.nip), o); poNazwie.set(String(o.nazwa ?? "").trim().toLowerCase(), o); }
   const out: KlientR[] = [], seen = new Set<string>();
   for (const k of rows) {
     const o = (k.nip.length === 10 ? poNip.get(k.nip) : null) ?? poNazwie.get(k.nazwa.trim().toLowerCase());
     const id = o?.id ?? (k.nip.length === 10 ? k.nip : "nazwa:" + k.nazwa.trim().toLowerCase());
+    if (jestWewnetrzny(wewn, id, k.nip)) continue;
     if (!k.nazwa.trim() || seen.has(id)) continue;
     seen.add(id);
     const tel = pierwszyNumer(k.telefon, sms?.zagranica ?? false);

@@ -70,11 +70,13 @@ const dzien = (d: Date) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/
 /** Adds the employer under `nip` to the clients base, once. `dry`: only says what would be added. */
 export async function zalozKlienta(nip: string, ctx: { skan_id?: string | null; link_id?: string | null; zrodlo_nip: "dokument" | "nazwa" | "krs"; maxDzien: number; dry?: boolean }, z: Zaleznosci): Promise<Wynik & { dane?: Record<string, string> }> {
   const teraz = (z.teraz ?? (() => new Date()))();
-  // the office's own NIP only in a dry run (the live check of the registers), never as a client
-  if (!nipOk(nip) || (nip === BIURO_NIP && !ctx.dry)) return { stan: "blad", nip, powod: "Nieprawidłowy NIP pracodawcy." };
+  if (!nipOk(nip)) return { stan: "blad", nip, powod: "Nieprawidłowy NIP pracodawcy." };
   const jest = async () => (await (await z.db(`klienci_baza?id=eq.${nip}&select=id,nazwa`)).json().catch(() => []))[0];
   const k0 = ctx.dry ? null : await jest();
+  // already in the base — the office's own firm too (internal entity): its staff's scans are filed to it like any firm's
   if (k0) return { stan: "istnieje", nip, nazwa: k0.nazwa };
+  // the office's own NIP is never ADDED as a client (only checked in a dry run of the registers)
+  if (nip === BIURO_NIP && !ctx.dry) return { stan: "blad", nip, powod: "NIP biura — biuro nie jest dodawane jako klient (dodaj je w Bazie klientów jako podmiot wewnętrzny)." };
   const prev = (await (await z.db(`klienci_ze_skanow?nip=eq.${nip}&select=stan,updated_at,powod`)).json().catch(() => []))[0];
   // a NIP the register did not know is not asked again for 30 days
   if (!ctx.dry && prev?.stan === "nie_znaleziono" && teraz.getTime() - Date.parse(prev.updated_at) < 30 * 86400000) return { stan: "nie_znaleziono", nip, powod: prev.powod ?? "Pracodawca spoza bazy — nie znaleziono w rejestrze." };

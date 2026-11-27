@@ -24,6 +24,7 @@
 // the portal) — and all it can do is move that row forward: wyslany -> dostarczony / blad.
 
 import { loadKlienciRows } from "../_shared/klienci.ts";
+import { BIURO_NIP } from "../klienci-baza/wewnetrzne.ts";
 import { analiza, czytajUst, dzienPL, maska, nadawcaOk, MAX_CZESCI, MAX_CZESCI_ADMIN, MAX_TRESC, numer, pierwszyNumer, poczatekDnia, przygotuj, sprawdzUst, statusDoreczenia, SZABLONY, wGodzinach } from "./logic.ts";
 import { smsapi, smsSkonfigurowane, ustawieniaSms, wyslijSms } from "./wyslij.ts";
 import { kluczAkcji, mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
@@ -163,12 +164,14 @@ Deno.serve(zCzasem(async (req) => {
 
     if (action === "klienci") {
       const ust = await ustawieniaSms();
-      const [rows, zak] = await Promise.all([loadKlienciRows(), db("klienci_baza?select=nip&status=eq.zakonczony")]);
+      const [rows, zak, wew] = await Promise.all([loadKlienciRows(), db("klienci_baza?select=nip&status=eq.zakonczony"), db("klienci_baza?select=nip&wewnetrzny=is.true")]);
       const koniec = new Set<string>(zak.ok ? (await zak.json()).map((k: Any) => String(k.nip)) : []);
+      // the office's own firm (internal entity) is not a client to pick; an unreadable flag leaves it out anyway
+      const wewnetrzne = new Set<string>(wew.ok ? (await wew.json()).map((k: Any) => String(k.nip)) : [BIURO_NIP]);
       const seen = new Set<string>();
       const out = [];
       for (const k of rows) {
-        if (k.nip.length !== 10 || seen.has(k.nip)) continue;
+        if (k.nip.length !== 10 || seen.has(k.nip) || wewnetrzne.has(k.nip)) continue;
         seen.add(k.nip);
         const n = pierwszyNumer(k.telefon, ust.zagranica);
         out.push({ nip: k.nip, nazwa: k.nazwa, telefon: n.ok ? (kontakty(ja) ? n.e164 : maska(n.e164)) : null, brak: n.ok ? null : (k.telefon.trim() ? n.error : "Brak numeru telefonu w bazie klientów."), zakonczony: koniec.has(k.nip) });

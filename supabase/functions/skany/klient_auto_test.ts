@@ -3,6 +3,7 @@
 // scans ask together, the day's cap, a register that does not know the firm or does not answer. Fictional firms only.
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import * as K from "./klient_auto.ts";
+import * as L from "./logic.ts";
 import { wyciagJdg, wyciagKrs } from "../klienci-baza/logic.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -111,4 +112,15 @@ Deno.test("brak w rejestrze -> zapamiętane, rejestr nie odpowiada -> spróbuje 
   assertEquals((await K.zalozKlienta(K.BIURO_NIP, ctx, b.z)).stan, "blad");
   assertEquals((await K.zalozKlienta(K.BIURO_NIP, { ...ctx, dry: true }, b.z)).stan, "utworzony");
   assertEquals(b.T.klienci_baza.length, 0);
+});
+
+Deno.test("biuro jako podmiot wewnętrzny: skan pracownika biura trafia do istniejącego wpisu biura, nic nie jest zakładane", async () => {
+  const b = baza();
+  b.T.klienci_baza.push({ id: K.BIURO_NIP, nip: K.BIURO_NIP, nazwa: "Biuro Testowe Sp. z o.o.", wewnetrzny: true });
+  const w = await K.zalozKlienta(K.BIURO_NIP, ctx, b.z);
+  assertEquals([w.stan, (w as Any).nazwa, b.pytan(), b.T.klienci_baza.length], ["istnieje", "Biuro Testowe Sp. z o.o.", 0, 1]);
+  // the firm of the scan is found among the base's firms by the NIP on the paper — the auto-create path is never reached
+  const kl = [{ nip: "1234567802", nazwa: "Firma Testowa" }, { nip: K.BIURO_NIP, nazwa: "Biuro Testowe Sp. z o.o." }];
+  const z = L.znajdzFirme({ nazwa: "Biuro Testowe Sp. z o.o.", nip: K.BIURO_NIP }, null, kl);
+  assertEquals([z.firma?.nip, z.firma?.zrodlo, z.nieznana], [K.BIURO_NIP, "nip", false]);
 });

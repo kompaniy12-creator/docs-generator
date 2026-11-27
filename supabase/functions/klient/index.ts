@@ -30,6 +30,7 @@ import nodemailer from "npm:nodemailer@6.9.14";
 import { BIURO_AKCJE, biuroAkcja, klientAkcja, MAX_BODY, MAX_PLIKOW, okSciezka, type Plik, type Staff } from "./portal.ts";
 import { store } from "./store.ts";
 import { wylaczone } from "../_shared/uprawnienia.ts";
+import { BIURO_NIP } from "../klienci-baza/wewnetrzne.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -404,6 +405,10 @@ Deno.serve(zCzasem(async (req) => {
         const have = new Set((known.ok ? await known.json() : []).map((x: Any) => x.nip));
         const missing = nip.filter((n) => !have.has(n));
         if (missing.length) return json({ error: "Tych NIP nie ma w bazie klientów: " + missing.join(", ") }, 400, origin);
+        // the office's own firm (internal entity) is not a client: no client account for it
+        const wew = await db(`klienci_baza?nip=in.(${nip.join(",")})&wewnetrzny=is.true&select=nip`);
+        const wewnetrzne = wew.ok ? (await wew.json()).map((x: Any) => x.nip) : nip.filter((n) => n === BIURO_NIP);
+        if (wewnetrzne.length) return json({ error: "To podmiot wewnętrzny (biuro), nie klient — konta klienta się dla niego nie zakłada: " + wewnetrzne.join(", ") }, 400, origin);
         const r = await db("klient_konta?on_conflict=email", {
           method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=representation" },
           body: JSON.stringify({ email, nip, nazwa: String(body.nazwa ?? "").trim().slice(0, 120) || null, aktywny: body.aktywny !== false, created_by: admin }),

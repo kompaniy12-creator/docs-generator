@@ -37,6 +37,7 @@
 // IMAP_USER_KSIEGOWOSC. E-mail leaves only through wysylka.ts (a person's send, or the queue above).
 
 import { loadKlienciRows } from "../_shared/klienci.ts";
+import { jestWewnetrzny, wczytajWewnetrzne } from "../klienci-baza/wewnetrzne.ts";
 import nodemailer from "npm:nodemailer@6.9.14";
 import { Imap } from "./imap.ts";
 import { ImapZapis } from "./imapw.ts";
@@ -290,7 +291,10 @@ async function ask(req: unknown): Promise<unknown> {
 const deps: Deps = {
   cronKey: Deno.env.get("CRON_KEY") ?? "", webhookKey: Deno.env.get("POCZTA_WEBHOOK_KEY") ?? "", model: MODEL, modelReady: !!ANTHROPIC_KEY,
   konta: { kadry: !!KONTA.kadry.pass, ksiegowosc: !!KONTA.ksiegowosc.pass },
-  store, ask, klienci: loadKlienciRows, portalUser, portalUsers, now: () => Date.now(),
+  store, ask, portalUser,
+  // mail is matched to clients only: the office's own firm (internal entity, e.g. the office's own domain) is not one
+  async klienci() { const [k, wewn] = await Promise.all([loadKlienciRows(), wczytajWewnetrzne((p) => db(p))]); return k.filter((x) => !jestWewnetrzny(wewn, x.nip)); },
+  portalUsers, now: () => Date.now(),
   async imap(s, maxLiteral) {
     const im = await Imap.connect(IMAP_HOST, IMAP_PORT, 20000, maxLiteral);
     try { await im.login(KONTA[s].user, KONTA[s].pass); } catch (err) { im.close(); throw err; }

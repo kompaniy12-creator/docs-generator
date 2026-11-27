@@ -30,6 +30,7 @@ import {
   adresSiedziby, cyfry, czyRodzaj, dzisPl, type Formularz, isDate, nazwaPliku, numerZNazwy, type Osoba, porownajPlaceholdery, type Pozycja, reprezentacja, type Reprezentacja,
   RODZAJE, type Rodzaj, roznice, type Sad, stanMigracji, stanowiskoBiernik, t, ustalSad, wartosci,
 } from "./logic.ts";
+import { KOMUNIKAT as KOMUNIKAT_WEWN } from "../klienci-baza/wewnetrzne.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -270,13 +271,14 @@ Deno.serve(zCzasem(async (req) => {
       const [szablony, numeracja, cennik, sady, dokumenty, baza, lista, umowy, migracja] = await Promise.all([
         all("umowy_szablony?select=*&order=rodzaj,wersja.desc"), all("umowy_numeracja?select=*&order=rok.desc,rodzina.desc"), all("umowy_cennik?select=*&order=rodzina.desc,kolejnosc"),
         all("umowy_sady?select=*&order=nazwa"), all(`umowy_dokumenty?select=${DOK_KOL}&order=created_at.desc`),
-        all("klienci_baza?select=id,nip,nazwa,forma,adres,miasto,opiekun,kadrowy,status&order=nazwa"), all("portal_klienci?select=id,dane"),
+        all("klienci_baza?select=id,nip,nazwa,forma,adres,miasto,opiekun,kadrowy,status,wewnetrzny&order=nazwa"), all("portal_klienci?select=id,dane"),
         all("klienci_umowy?select=id,klient,rodzaj,status,sprawdzil,data_zawarcia,nazwa,wynagrodzenie,zakres,uwagi&klient=not.is.null&order=data_zawarcia.desc.nullslast"),
         all("umowy_migracja?select=*"),
       ]);
       const dane = new Map(lista.map((l: Any) => [l.id, l.dane ?? {}]));
       const reczny = new Map(migracja.map((m: Any) => [m.klient, m]));
-      const klienci = baza.map((k: Any) => {
+      // the office's own firm (internal entity) signs no client contract with itself: not offered here
+      const klienci = baza.filter((k: Any) => k.wewnetrzny !== true).map((k: Any) => {
         const d: Any = dane.get(k.id) ?? {}, um = umowy.filter((u: Any) => u.klient === k.id), dok = dokumenty.filter((x: Any) => x.klient === k.id), m: Any = reczny.get(k.id);
         const ks = um.find((u: Any) => u.rodzaj === "ksiegowosc" && u.status === "przypisany");
         const wlasna = dok.find((x: Any) => x.numer != null && x.status !== "anulowana");
@@ -299,8 +301,9 @@ Deno.serve(zCzasem(async (req) => {
       let nip = cyfry(body.nip), krs = cyfry(body.krs);
       let baza: Any = null, kontakt: Any = {}, typ: "krs" | "jdg" | "inne" = "krs", umowa: Any = null, gus: Any = null;
       if (klient) {
-        baza = await jeden(`klienci_baza?id=eq.${enc(klient)}&select=id,nip,nazwa,forma,adres,miasto,opiekun,status`);
+        baza = await jeden(`klienci_baza?id=eq.${enc(klient)}&select=id,nip,nazwa,forma,adres,miasto,opiekun,status,wewnetrzny`);
         if (!baza) return zle("Nie ma takiego klienta w bazie.", 404);
+        if (baza.wewnetrzny === true) return zle(KOMUNIKAT_WEWN, 409);
         const d = (await jeden(`portal_klienci?id=eq.${enc(klient)}&select=dane`))?.dane ?? {};
         kontakt = { email: t(d.email, 200), telefon: t(d.telefon, 40), osoba: t(d.kontakt, 120) };
         typ = formaTyp(baza.forma); nip = cyfry(baza.nip); krs = "";
@@ -368,7 +371,9 @@ Deno.serve(zCzasem(async (req) => {
       const f = czystyFormularz(body.formularz);
       if (!f) return zle("Nieprawidłowy formularz — wybierz rodzaj dokumentu.");
       const R = RODZAJE[f.rodzaj];
-      if (f.klient && !(await jeden(`klienci_baza?id=eq.${enc(f.klient)}&select=id`))) return zle("Nie ma takiego klienta w bazie.", 404);
+      const fk = f.klient ? await jeden(`klienci_baza?id=eq.${enc(f.klient)}&select=id,wewnetrzny`) : null;
+      if (f.klient && !fk) return zle("Nie ma takiego klienta w bazie.", 404);
+      if (fk?.wewnetrzny === true) return zle(KOMUNIKAT_WEWN, 409);
       const akt = await aktywny(f.rodzaj);
       if (!akt) return zle("Brak aktywnego szablonu dla tego rodzaju dokumentu — wgraj szablon.", 409);
       const [cennik, sady] = await Promise.all([all("umowy_cennik?select=*&aktywna=is.true&order=kolejnosc") as Promise<Pozycja[]>, all("umowy_sady?select=nazwa,kod,powiaty") as Promise<Sad[]>]);

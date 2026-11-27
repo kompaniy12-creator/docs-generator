@@ -4,6 +4,7 @@
 // (client base, onboarding, client accounts).
 
 import { audytKlienta, zakres } from "../klienci-baza/logic.ts";
+import { BIURO_NIP, dlaObszaru, zbior } from "../klienci-baza/wewnetrzne.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -89,7 +90,7 @@ function czytaj(t: Stoper) {
     t.m("akty", all("portal_prawo_akty?select=skrot,zmiana_wykryta,checked_at")),
     t.m("faktury", db("invoices?select=synced_at&order=synced_at.desc&limit=1").then((r) => (r.ok ? r.json() : []))),
     t.m("hist", all(`portal_doc_history?select=doc_type,created_at,user_email,title,subject&created_at=gte.${ago(30)}`)),
-    t.m("baza", soft("klienci_baza?select=id,nip,nazwa,forma,opiekun,kadrowy,status")),
+    t.m("baza", soft("klienci_baza?select=id,nip,nazwa,forma,opiekun,kadrowy,status,wewnetrzny")),
     t.m("umowy", soft("klienci_umowy?select=klient,status,rodzaj,podtyp,obejmuje,data_zawarcia,obowiazuje_od,obowiazuje_do,bezterminowa,kontrahent,kontrahent_krs,kontrahent_nip,reprezentanci,sprawdzil")),
     t.m("tgWyniki", soft("klienci_telegram?select=klient,chat_id,status")),
     t.m("podpisy", soft("podpisy_dokumenty?select=pakiet_id,pd_status,pr_status")),
@@ -118,7 +119,10 @@ async function obsluz(req: Request, t: Stoper): Promise<Response> {
   if (!(await t.m("auth", isAdmin(req)))) return json({ error: "Tylko administrator." }, 403, origin);
   try {
     const dzis = today();
-    const [rows, zadania, onb, klienci, konta, klog, joby, powiad, wiedza, akty, faktury, hist, baza, umowy, tgWyniki, podpisy, pakiety, poczta, sms, smsUst, prac, konta_portalu, wizyty, zapytania] = await czytaj(t);
+    const [rows, zadania, onb, klienciWsz, konta, klog, joby, powiad, wiedza, akty, faktury, hist, bazaWsz, umowy, tgWyniki, podpisy, pakiety, poczta, sms, smsUst, prac, konta_portalu, wizyty, zapytania] = await czytaj(t);
+    // the office's own firm (internal entity) is not a client: no client tile counts it (its workers stay in Kadry)
+    const wewn = bazaWsz.length ? zbior(bazaWsz) : new Set([BIURO_NIP]);
+    const klienci = dlaObszaru("klienci", klienciWsz, wewn, (k) => [k.id, k.nip]), baza = dlaObszaru("klienci", bazaWsz, wewn, (k) => [k.id, k.nip]);
 
     // ---- Kadry
     const st: Record<string, number> = {};

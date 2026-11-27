@@ -3,7 +3,8 @@
 // pickers of rejestr / akta / import / dokumenty / ksiegowosc, so it does NOT depend on the page "Baza klientów"
 // (klienci.baza) being switched on for the person.
 //   -> { clients: [{ nazwa, nip, adres, forma, opodatkowanie, miasto, opiekun, kadrowy,
-//                    telefon, email, kontakt, telegram, jezyk }], kontakty: boolean }
+//                    telefon, email, kontakt, telegram, jezyk, wewnetrzny }], kontakty: boolean }
+// wewnetrzny: the office's own firm (klienci_baza.wewnetrzny) — HR and accounting cover it like a client.
 // Contact data (telefon, email, kontakt, telegram, jezyk) are filled only for a person who has the section
 // Kadry AND the function "Dane kontaktowe klientów" (klienci.baza.kontakty) — the same rule as the `lista`
 // action of klienci-baza. For everybody else the five fields come back empty and `kontakty` is false: an
@@ -11,6 +12,7 @@
 // nothing more.
 
 import { type KlientRow, loadKlienciRows } from "../_shared/klienci.ts";
+import { dbSerwis, wczytajWewnetrzne } from "../klienci-baza/wewnetrzne.ts";
 import { mozna, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -73,9 +75,10 @@ async function obsluz(req: Request, t: Stoper): Promise<Response> {
   const kontakty = ja.kadry && mozna(ja, KLUCZ_KONTAKTY);
 
   try {
-    const rows = await t.m("klienci", loadKlienciRows());
+    const [rows, wewn] = await Promise.all([t.m("klienci", loadKlienciRows()), t.m("wewnetrzne", wczytajWewnetrzne(dbSerwis()))]);
     if (!kontakty) for (const k of rows) for (const p of KONTAKTOWE) k[p] = "";
-    return json({ clients: rows, kontakty }, 200, origin);
+    // HR and accounting pages cover the office's own firm too; the flag lets them show it as the office
+    return json({ clients: rows.map((k) => ({ ...k, wewnetrzny: wewn.has(k.nip) })), kontakty }, 200, origin);
   } catch (e) {
     console.error(e);
     return json({ error: "Nie udało się odczytać bazy klientów." }, 502, origin);

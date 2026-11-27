@@ -60,6 +60,9 @@
   function odswiezPozniej() { clearTimeout(kolejka); kolejka = setTimeout(wczytaj, 500); }
 
   // ---------------- client list ----------------
+  // the office's own firm (internal entity): kept for HR and accounting, not a client — not listed, counted or audited here
+  function czyKlient(k) { return !k.wewnetrzny; }
+  function samiKlienci() { return klienci.filter(czyKlient); }
   function ostrz(k) { return (k.ostrzezenia || []).length; }
   // scope of service, from the caretakers in the clients sheet: 'oba' | 'ks' (accounting only) | 'kd' (HR only) | 'brak'
   function zakres(k) {
@@ -75,7 +78,7 @@
   }
   function tgProblem(k) { return !!(k.tg && k.tg.status && k.tg.status !== 'ok'); }
   // a group can be created from the portal (administrators) for a client in service that has none
-  function mozeGrupe(k) { return !!(ja.admin && window.TgGrupa && k.tg && k.tg.status === 'brak_grupy' && k.w_arkuszu); }
+  function mozeGrupe(k) { return !!(ja.admin && !k.wewnetrzny && window.TgGrupa && k.tg && k.tg.status === 'brak_grupy' && k.w_arkuszu); }
   function nowaGrupa(k) {
     window.TgGrupa.otworz({ id: k.id, nazwa: k.nazwa, nip: k.nip }, { po: async function () {
       // the group exists and its chat id is in the client's data: read it back and let the audit look at it
@@ -84,7 +87,7 @@
   }
   // a client added automatically from personnel-file scans, nobody assigned yet: to be settled, not "not served"
   function doUstalenia(k) { return !!(k.ze_skanow && k.ze_skanow.do_ustalenia); }
-  function zakresPill(k) { if (doUstalenia(k)) return '<span class="pill p-amber">do ustalenia — nowy ze skanów</span>'; var z = zakres(k); return '<span class="pill ' + (z === 'brak' ? 'p-amber' : 'p-navy') + '">' + ZAKRES[z] + '</span>'; }
+  function zakresPill(k) { if (k.wewnetrzny) return '<span class="pill p-navy">podmiot wewnętrzny — biuro</span>'; if (doUstalenia(k)) return '<span class="pill p-amber">do ustalenia — nowy ze skanów</span>'; var z = zakres(k); return '<span class="pill ' + (z === 'brak' ? 'p-amber' : 'p-navy') + '">' + ZAKRES[z] + '</span>'; }
   function pasuje(k) {
     if (f.status === 'czynni' ? k.status === 'zakonczony' : f.status !== 'wszyscy' && k.status !== f.status) return false;
     if (f.opiekun && (k.opiekun || '—') !== f.opiekun) return false;
@@ -147,7 +150,7 @@
   }
   function rysujKafelki() {
     var n = { obs: 0, wstrz: 0, zak: 0, bezU: 0, bezP: 0, ostrz: 0, spr: 0, nikt: 0, tg: 0 };
-    klienci.forEach(function (k) {
+    samiKlienci().forEach(function (k) {
       if (k.status === 'obslugiwany') n.obs++; else if (k.status === 'wstrzymany') n.wstrz++; else n.zak++;
       if (k.status !== 'zakonczony') { if (ostrz(k)) n.ostrz++; if (tgProblem(k)) n.tg++; if (zakres(k) === 'brak') n.nikt++; else if (k.audyt) { if (!k.audyt.ma.umowa) n.bezU++; if (!k.audyt.ma.powierzenie) n.bezP++; } }
     });
@@ -182,12 +185,12 @@
     $('tools').innerHTML = ja.admin ? '<button type="button" class="mini ok" id="klNowy">Dodaj klienta</button><button type="button" class="mini" id="rejAll">Pobierz dane z rejestrów…</button><button type="button" class="mini" id="tgOtw">Telegram — kontrola grup…</button>' + (window.TgGrupa ? '<button type="button" class="mini" id="tgSzablon">Szablon grupy Telegram…</button>' : '') : '';
   }
   function rysujListe() {
-    var l = klienci.filter(pasuje).sort(function (a, b) { return kolumna(a).localeCompare(kolumna(b), 'pl') * f.dir; });
+    var kl = samiKlienci(), l = kl.filter(pasuje).sort(function (a, b) { return kolumna(a).localeCompare(kolumna(b), 'pl') * f.dir; });
     var strz = function (c) { return f.sort === c ? (f.dir > 0 ? ' ▲' : ' ▼') : ''; };
     $('tbl').querySelector('thead').innerHTML = '<tr><th data-sort="nazwa">Klient' + strz('nazwa') + '</th><th class="c-forma" data-sort="forma">Forma' + strz('forma') + '</th><th class="c-opiekun" data-sort="opiekun">Opiekun' + strz('opiekun') + '</th><th data-sort="status">Obsługa' + strz('status') + '</th><th>Rejestr</th><th class="c-tg">Telegram</th>' + (ja.admin ? '<th>Umowy</th>' : '') + '</tr>';
     var cols = ja.admin ? 7 : 6;
     $('tbl').querySelector('tbody').innerHTML = !wczytano ? '<tr><td class="empty" colspan="' + cols + '">Ładowanie…</td></tr>'
-      : !klienci.length ? '<tr><td class="empty" colspan="' + cols + '">' + esc(blad || 'Brak klientów w bazie.') + '</td></tr>'
+      : !kl.length ? '<tr><td class="empty" colspan="' + cols + '">' + esc(blad || 'Brak klientów w bazie.') + '</td></tr>'
       : !l.length ? '<tr><td class="empty" colspan="' + cols + '">Żaden klient nie pasuje do filtrów.</td></tr>'
       : l.map(function (k) {
         return '<tr class="kl" data-k="' + klienci.indexOf(k) + '" tabindex="0"><td class="kn"><b>' + esc(k.nazwa) + '</b><small>' + (k.nip ? 'NIP ' + esc(k.nip) : 'brak NIP') + (k.miasto ? ' · ' + esc(k.miasto) : '') + '</small>' +
@@ -195,7 +198,17 @@
           '<td class="c-forma">' + esc(k.forma || '—') + '</td><td class="c-opiekun">' + esc(k.opiekun || '—') + (k.kadrowy ? '<small>kadry: ' + esc(k.kadrowy) + '</small>' : '') + '</td>' +
           '<td>' + statusPill(k) + (k.status !== 'zakonczony' ? zakresPill(k) : '') + '</td><td>' + rejPill(k) + '</td><td class="c-tg">' + tgPill(k) + (mozeGrupe(k) ? '<button type="button" class="mini" data-tgn="' + klienci.indexOf(k) + '">Utwórz…</button>' : '') + '</td>' + (ja.admin ? '<td>' + umPills(k) + '</td>' : '') + '</tr>';
       }).join('');
-    $('count').textContent = wczytano && klienci.length ? 'Pokazano ' + l.length + ' z ' + klienci.length + ' klientów' + (blad ? ' · ' + blad : '') : '';
+    $('count').textContent = wczytano && kl.length ? 'Pokazano ' + l.length + ' z ' + kl.length + ' klientów' + (blad ? ' · ' + blad : '') : '';
+    rysujBiuro();
+  }
+  // the office's own firm: a small section of its own under the list, never mixed in nor counted with the clients
+  function rysujBiuro() {
+    var b = klienci.filter(function (k) { return k.wewnetrzny; });
+    $('biuroBox').hidden = !b.length;
+    $('btbl').querySelector('tbody').innerHTML = b.map(function (k) {
+      return '<tr class="kl" data-k="' + klienci.indexOf(k) + '" tabindex="0"><td class="kn"><b>' + esc(k.nazwa) + '</b><small>' + (k.nip ? 'NIP ' + esc(k.nip) : 'brak NIP') + (k.miasto ? ' · ' + esc(k.miasto) : '') + '</small></td>' +
+        '<td class="c-opiekun">' + esc(k.opiekun || '—') + (k.kadrowy ? '<small>kadry: ' + esc(k.kadrowy) + '</small>' : '') + '</td><td>' + statusPill(k) + zakresPill(k) + '</td><td>' + rejPill(k) + '</td></tr>';
+    }).join('');
   }
 
   // ---------------- contracts tab ----------------
@@ -224,7 +237,7 @@
     $('ulist').innerHTML = l.length ? l.slice(0, 400).map(function (u) { return docRow(u, true); }).join('')
       : '<div class="empty">' + (f.utab === 'spr' ? 'Nic nie czeka na sprawdzenie.' : 'Nie ma jeszcze żadnych dokumentów.') + '</div>';
     var h = $('hintKl'), v = h.value;
-    h.innerHTML = '<option value="">— rozpoznaj automatycznie —</option>' + klienci.slice().sort(function (a, b) { return a.nazwa.localeCompare(b.nazwa, 'pl'); }).map(function (k) { return '<option value="' + esc(k.id) + '">' + esc(k.nazwa) + (k.nip ? ' (' + esc(k.nip) + ')' : '') + '</option>'; }).join('');
+    h.innerHTML = '<option value="">— rozpoznaj automatycznie —</option>' + samiKlienci().sort(function (a, b) { return a.nazwa.localeCompare(b.nazwa, 'pl'); }).map(function (k) { return '<option value="' + esc(k.id) + '">' + esc(k.nazwa) + (k.nip ? ' (' + esc(k.nip) + ')' : '') + '</option>'; }).join('');
     h.value = v;
   }
 
@@ -234,7 +247,7 @@
   // outside the scope of service a missing contract is not a gap; one that exists there is worth a look
   function wZakresie(w, jest) { return w ? znak(jest) : jest ? '<span class="pill p-amber">jest, poza zakresem</span>' : ND; }
   function rysujAudyt() {
-    var czynni = klienci.filter(function (k) { return k.status !== 'zakonczony' && k.audyt; });
+    var czynni = samiKlienci().filter(function (k) { return k.status !== 'zakonczony' && k.audyt; });
     var l = czynni.filter(function (k) { return k.audyt.wynik !== 'ok'; }).sort(function (a, b) { return (a.audyt.wynik === 'braki' ? 0 : 1) - (b.audyt.wynik === 'braki' ? 0 : 1) || a.nazwa.localeCompare(b.nazwa, 'pl'); });
     $('acount').textContent = czynni.length ? 'Z uwagami: ' + l.length + ' z ' + czynni.length + ' klientów · w porządku: ' + (czynni.length - l.length) : '';
     $('atbl').innerHTML = '<thead><tr><th>Klient</th><th>Zakres obsługi</th><th>Umowa: księgowość</th><th>Umowa: kadry</th><th>Powierzenie</th><th>Pełnomocnictwa</th><th>Telegram</th><th>Braki i uwagi</th></tr></thead><tbody>' +
@@ -244,7 +257,7 @@
           '<td>' + zakresPill(k) + '</td><td>' + wZakresie(z !== 'kd' && !nikt, a.ma.ksiegowosc) + '</td><td>' + wZakresie(z !== 'ks' && !nikt, a.ma.kadry) + '</td><td>' + (nikt ? ND : znak(a.ma.powierzenie)) + '</td><td>' + (nikt ? ND : a.ma.pelnomocnictwo ? znak(true) : '<span class="pill p-amber">brak w bazie</span>') + '</td><td>' + tgPill(k) + '</td>' +
           '<td>' + braki.map(function (p) { return '<small' + (p.stan === 'brak' ? ' class="warn"' : '') + '>' + (p.stan === 'brak' ? '✕ ' : '! ') + esc(p.tekst) + '</small>'; }).join('') + '</td></tr>';
       }).join('') : '<tr><td class="empty" colspan="8">' + (czynni.length ? 'Brak uwag — wszyscy obsługiwani klienci mają komplet dokumentów.' : 'Brak klientów.') + '</td></tr>') + '</tbody>';
-    var zak = klienci.filter(function (k) { return k.status === 'zakonczony'; }).sort(function (a, b) { return String(b.koniec_od).localeCompare(String(a.koniec_od)); });
+    var zak = samiKlienci().filter(function (k) { return k.status === 'zakonczony'; }).sort(function (a, b) { return String(b.koniec_od).localeCompare(String(a.koniec_od)); });
     $('ztbl').innerHTML = '<thead><tr><th>Klient</th><th>Koniec obsługi</th><th>Powód</th><th>Dokumenty w bazie</th></tr></thead><tbody>' +
       (zak.length ? zak.map(function (k) {
         var d = umowyKlienta(k.id), h = (k.historia || [])[0];
@@ -256,8 +269,8 @@
   function rysuj() {
     if (!ja.admin) f.tab = 'klienci'; // the other tabs exist only for administrators (also before the list has loaded)
     rysujKafelki();
-    var tabs = [['klienci', 'Klienci', klienci.length]];
-    if (ja.admin) tabs.push(['umowy', 'Umowy i pełnomocnictwa', umowy.length], ['audyt', 'Audyt — braki', klienci.filter(function (k) { return k.status !== 'zakonczony' && k.audyt && k.audyt.wynik !== 'ok'; }).length]);
+    var tabs = [['klienci', 'Klienci', samiKlienci().length]];
+    if (ja.admin) tabs.push(['umowy', 'Umowy i pełnomocnictwa', umowy.length], ['audyt', 'Audyt — braki', samiKlienci().filter(function (k) { return k.status !== 'zakonczony' && k.audyt && k.audyt.wynik !== 'ok'; }).length]);
     $('tabs').innerHTML = tabs.map(function (t) { return '<button type="button" data-t="' + t[0] + '" class="' + (f.tab === t[0] ? 'on' : '') + '">' + t[1] + '<b>' + t[2] + '</b></button>'; }).join('');
     ['klienci', 'umowy', 'audyt'].forEach(function (t) { $('t-' + t).hidden = f.tab !== t; });
     rysujFiltry(); rysujListe();
@@ -291,7 +304,7 @@
       ['Osoba kontaktowa', kt.kontakt], ['Telefon', kt.telefon], ['E-mail', kt.email], ['Język', kt.jezyk]]) || '<p class="hint">Brak danych.</p>';
     if (ja.kontakty === false) h += '<p class="hint">Dane kontaktowe klientów (telefon, e-mail, osoba kontaktowa) są ukryte dla Twojego konta.</p>';
     // one click to the SMS page with this client chosen (the number is read there from the base)
-    var smsLink = /^\d{10}$/.test(k.nip || '') && k.status !== 'zakonczony' ? '<a class="mini" href="sms.html?nip=' + esc(k.nip) + '">SMS</a>' : '';
+    var smsLink = /^\d{10}$/.test(k.nip || '') && k.status !== 'zakonczony' && !k.wewnetrzny ? '<a class="mini" href="sms.html?nip=' + esc(k.nip) + '">SMS</a>' : '';
     if (!(ja.admin && k.dane && k.w_arkuszu) && smsLink) h += '<div class="acts" style="margin-top:8px">' + smsLink + '</div>';
     if (ja.admin && k.dane && k.w_arkuszu) {
       h += '<div class="acts" style="margin-top:8px"><button type="button" class="mini" data-c="edytuj">Edytuj dane…</button>' + smsLink + '</div>';
@@ -301,12 +314,13 @@
       }).join('') + '</tbody></table></details>';
     }
 
-    h += '<h4>Obsługa</h4>' + dl([['Status', statusPill(k), true], ['Zakres obsługi', zakresPill(k) + (doUstalenia(k) ? ' <span class="sub">dodany automatycznie ze skanów akt ' + pl(k.ze_skanow.dodano) + ' — wpisz opiekuna i kadrową (puste pola = biuro nie prowadzi tego zakresu)</span>' : zakres(k) === 'brak' ? ' <span class="sub">klient nie ma ani opiekuna, ani kadrowej</span>' : ' <span class="sub">według opiekunów w danych klienta</span>'), true], ['Obsługa od', pl(k.obsluga_od)], ['Obsługa zakończona od', pl(k.koniec_od)], ['Ostatnia zmiana', k.zmieniono_at ? pl(k.zmieniono_at) + (k.zmienil ? ' — ' + k.zmienil : '') : '']]);
+    h += '<h4>Obsługa</h4>' + dl([['Status', statusPill(k), true], ['Zakres obsługi', zakresPill(k) + (k.wewnetrzny ? ' <span class="sub">własna firma biura — kadry i księgowość jak u klienta; poza listą klientów, rozsyłkami, umowami i grupami Telegram</span>' : doUstalenia(k) ? ' <span class="sub">dodany automatycznie ze skanów akt ' + pl(k.ze_skanow.dodano) + ' — wpisz opiekuna i kadrową (puste pola = biuro nie prowadzi tego zakresu)</span>' : zakres(k) === 'brak' ? ' <span class="sub">klient nie ma ani opiekuna, ani kadrowej</span>' : ' <span class="sub">według opiekunów w danych klienta</span>'), true], ['Obsługa od', pl(k.obsluga_od)], ['Obsługa zakończona od', pl(k.koniec_od)], ['Ostatnia zmiana', k.zmieniono_at ? pl(k.zmieniono_at) + (k.zmienil ? ' — ' + k.zmienil : '') : '']]);
     if (ja.admin) {
       h += '<div class="acts" style="margin-top:8px">' + (k.status !== 'zakonczony' ? '<button type="button" class="mini del" data-c="st" data-s="zakonczony">Zakończ obsługę…</button>' : '') +
         (k.status === 'obslugiwany' ? '<button type="button" class="mini" data-c="st" data-s="wstrzymany">Wstrzymaj…</button>' : '') +
         (k.status !== 'obslugiwany' ? '<button type="button" class="mini ok" data-c="st" data-s="obslugiwany">Przywróć obsługę…</button>' : '') +
-        '<button type="button" class="mini" data-c="st" data-s="' + esc(k.status) + '" data-od="1">Ustaw datę rozpoczęcia…</button></div>';
+        '<button type="button" class="mini" data-c="st" data-s="' + esc(k.status) + '" data-od="1">Ustaw datę rozpoczęcia…</button>' +
+        '<button type="button" class="mini" data-c="wewn">' + (k.wewnetrzny ? 'To nie jest podmiot wewnętrzny…' : 'Podmiot wewnętrzny — biuro…') + '</button></div>';
       if ((k.historia || []).length) h += '<table><thead><tr><th>Kiedy</th><th>Status</th><th>Powód / uwagi</th><th>Kto</th></tr></thead><tbody>' + k.historia.map(function (x) {
         return '<tr><td>' + pl(x.created_at) + '</td><td>' + esc((STATUS[x.status] || [x.status])[0]) + (x.koniec_od ? ' od ' + pl(x.koniec_od) : '') + (x.obsluga_od ? '<small>obsługa od ' + pl(x.obsluga_od) + '</small>' : '') + '</td><td>' + esc(x.powod || '—') + '</td><td>' + esc(x.zmienil) + '</td></tr>';
       }).join('') + '</tbody></table>';
@@ -390,6 +404,14 @@
       var c = b.getAttribute('data-c');
       if (c === 'close') { $('karta').hidden = true; otwarta = null; }
       else if (c === 'st') otworzStatus(k, b.getAttribute('data-s'), !!b.getAttribute('data-od'));
+      else if (c === 'wewn') {
+        var nowa = !k.wewnetrzny;
+        if (!confirm(nowa ? 'Oznaczyć „' + k.nazwa + '” jako podmiot wewnętrzny (własna firma biura)?\n\nKadry i księgowość obejmą ją jak klienta, ale zniknie z listy i liczników klientów, rozsyłek, SMS, generatora umów, audytu umów, grup Telegram i kont klientów.' : 'Przywrócić „' + k.nazwa + '” jako zwykłego klienta (lista, liczniki, rozsyłki, umowy, Telegram)?')) return;
+        b.disabled = true;
+        var w = await api('wewnetrzny', { id: k.id, wartosc: nowa });
+        if (w.error) { alert(w.error); b.disabled = false; return; }
+        await wczytaj();
+      }
       else if (c === 'odpis') odpis(k, b);
       else if (c === 'edytuj') otworzKlienta(k, b.getAttribute('data-tg'));
       else if (c === 'tgNowa') nowaGrupa(k);
@@ -794,7 +816,7 @@
     var tn = e.target.closest('[data-tgn]'); if (tn) { var kt = klienci[+tn.getAttribute('data-tgn')]; if (kt && e.type === 'click') nowaGrupa(kt); return; }
     var tr = e.target.closest('tr[data-k]'); if (tr) otworz(+tr.getAttribute('data-k'));
   }
-  ['tbl', 'atbl', 'ztbl'].forEach(function (id) { $(id).addEventListener('click', wiersz); $(id).addEventListener('keydown', wiersz); });
+  ['tbl', 'btbl', 'atbl', 'ztbl'].forEach(function (id) { $(id).addEventListener('click', wiersz); $(id).addEventListener('keydown', wiersz); });
   $('csvBtn').addEventListener('click', async function () {
     this.disabled = true;
     var r = await api('braki_csv');

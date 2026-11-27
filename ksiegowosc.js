@@ -173,6 +173,7 @@
       var o = {};
       ['nazwa', 'nip', 'adres', 'forma', 'opodatkowanie', 'telefon', 'email', 'kontakt', 'miasto', 'opiekun', 'kadrowy', 'telegram', 'jezyk'].forEach(function (p) { o[p] = c[p] == null ? '' : String(c[p]).trim(); });
       o.nip = o.nip.replace(/\D/g, '');
+      o.wewnetrzny = c.wewnetrzny === true; // the office's own firm: its books are kept here like a client's
       return o;
     }).filter(function (c) {
       if (!c.nazwa && !c.nip) return false;
@@ -191,7 +192,7 @@
     // the clients sheet — the others (HR only, or nobody assigned) are not on this board and are not counted.
     // When no client carries a caretaker at all (the column did not come through), everybody is shown as before.
     if (klienci.some(function (c) { return c.opiekun; })) {
-      klienci = klienci.filter(function (c) { return c.opiekun; });
+      klienci = klienci.filter(function (c) { return c.opiekun || c.wewnetrzny; });
       if (f.op === '—') f.op = ''; // the "Bez opiekuna" group no longer exists
     }
     wszyscy = klienci;

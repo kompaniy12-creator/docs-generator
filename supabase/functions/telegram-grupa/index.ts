@@ -138,7 +138,7 @@ function opisOdmowy(e: Odmowa): string {
 const aliasNorm = (a: unknown) => String(a ?? "").toLowerCase().replace(/[\s .]+/g, "");
 async function daneKlienta(id: string) {
   const [kb, pk, prac, stawki, grupy] = await Promise.all([
-    czytaj(`klienci_baza?id=eq.${enc(id)}&select=id,nip,nazwa,forma,opodatkowanie,miasto,opiekun,kadrowy,status,rachunek_zus`),
+    czytaj(`klienci_baza?id=eq.${enc(id)}&select=id,nip,nazwa,forma,opodatkowanie,miasto,opiekun,kadrowy,status,rachunek_zus,wewnetrzny`),
     czytaj(`portal_klienci?id=eq.${enc(id)}&select=dane`),
     czytaj("portal_pracownicy?select=email,imie_nazwisko,aliasy,aktywny,telegram_username"),
     czytaj("portal_stawki?select=valid_from,min_hourly&order=valid_from.desc"),
@@ -299,6 +299,7 @@ Deno.serve(async (req) => {
     const sz = await szablon();
     const { plan, podglad } = zbudujPlan(sz, s.d, zm);
     if (s.k.status === "zakonczony") podglad.blokady.push("Obsługa tego klienta jest zakończona.");
+    if (s.k.wewnetrzny === true) podglad.blokady.push("To podmiot wewnętrzny (biuro) — grupy klienta w Telegramie się dla niego nie tworzy.");
     const maGrupe = s.czat ? { chat_id: s.czat } : null;
 
     if (action === "podglad") {

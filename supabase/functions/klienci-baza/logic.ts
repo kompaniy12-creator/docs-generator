@@ -277,7 +277,9 @@ export type Zakres = { ksiegowosc: boolean; kadry: boolean };
 export type Audyt = { wynik: "ok" | "uwagi" | "braki"; zakres: Zakres; ma: { umowa: boolean; ksiegowosc: boolean; kadry: boolean; powierzenie: boolean; pelnomocnictwo: boolean }; pozycje: Poz[] };
 // What the office does for a client follows from its caretakers: no accounting
 // caretaker (opiekun) — no accounting; no HR caretaker (kadrowy) — no HR and payroll.
+// an internal entity (the office itself) is served in both scopes, whatever the carers' fields say
 export function zakres(k: Any): Zakres {
+  if (k?.wewnetrzny === true) return { ksiegowosc: true, kadry: true };
   return { ksiegowosc: String(k?.opiekun ?? "").trim() !== "", kadry: String(k?.kadrowy ?? "").trim() !== "" };
 }
 export function zakresOpis(z: Zakres): string {

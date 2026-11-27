@@ -28,6 +28,9 @@
 //                   when a provider refuses (inactive key, limit, outage) or the daily cap is reached
 //                   (`jutro: true` — MF's share of the day is used up: nothing is broken, go on tomorrow)
 //   status             { id, status, koniec_od?, obsluga_od?, powod? }   administrator
+//   wewnetrzny         { id, wartosc }     administrator — marks the office's own firm as an internal entity: HR and
+//                                          accounting cover it, client lists, mailings, contracts, Telegram groups and
+//                                          client accounts leave it out (see wewnetrzne.ts); recorded in the history
 //   rozpoznaj          { id, force? }      administrator — reads a contract scan and proposes the client.
 //                                          A document already filed or confirmed by a person is read again only
 //                                          with force, and then a confirmed one keeps every field: the new
@@ -227,8 +230,9 @@ async function tgZapisz(klient: string, w: Wynik, prev: Any | null): Promise<{ b
 async function tgPartia(od: string, tylko: string | null): Promise<{ sprawdzono: number; pozostalo: number; limit?: number; blad?: string }> {
   const bot = botId();
   if (!bot) return { sprawdzono: 0, pozostalo: 0, blad: "Brak konfiguracji bota Telegram (TELEGRAM_BOT_TOKEN)." };
-  const [baza, pk, wyniki, ust] = await Promise.all([all("klienci_baza?select=id,status"), listaKlientow(), all("klienci_telegram?select=*"), tgUstawienia()]);
-  const wSluzbie = new Set(baza.filter((k) => k.status !== "zakonczony").map((k) => k.id));
+  const [baza, pk, wyniki, ust] = await Promise.all([all("klienci_baza?select=id,status,wewnetrzny"), listaKlientow(), all("klienci_telegram?select=*"), tgUstawienia()]);
+  // an internal entity (the office itself) has no client group to audit
+  const wSluzbie = new Set(baza.filter((k) => k.status !== "zakonczony" && k.wewnetrzny !== true).map((k) => k.id));
   const prev = new Map<string, Any>(wyniki.map((w) => [w.klient, w]));
   const wymagane = wymaganeBoty(ust.boty);
   const kolejka = pk.filter((k) => wSluzbie.has(k.id) && (tylko ? k.id === tylko : !prev.has(k.id) || prev.get(k.id).sprawdzono_at < od));
@@ -564,7 +568,7 @@ async function lista(ja: Ja, t?: Stoper) {
     const jdg = formaTyp(k.forma) !== "krs";
     // not an administrator: a fixed set of columns — no "who changed it", no upstream error texts
     const baza: Any = ja.admin ? k : { id: k.id, nip: k.nip, nazwa: k.nazwa, forma: k.forma, opodatkowanie: k.opodatkowanie, adres: k.adres, miasto: k.miasto, opiekun: k.opiekun, kadrowy: k.kadrowy,
-      w_arkuszu: k.w_arkuszu, brak_od: k.brak_od, status: k.status, obsluga_od: k.obsluga_od, koniec_od: k.koniec_od };
+      w_arkuszu: k.w_arkuszu, brak_od: k.brak_od, status: k.status, obsluga_od: k.obsluga_od, koniec_od: k.koniec_od, wewnetrzny: k.wewnetrzny === true };
     // a sole trader's address is often a home address: Kadry and administrators only (as the contact data)
     if (jdg && !ja.kadry) baza.adres = null;
     const zk = zakres(k);
@@ -580,8 +584,9 @@ async function lista(ja: Ja, t?: Stoper) {
     if (zs) o.ze_skanow = { dodano: zs.created_at, do_ustalenia: !zs.uzupelniono_at && !zk.ksiegowosc && !zk.kadry };
     const d = dane.get(k.id) ?? {};
     if (kontakty(ja)) o.kontakt = { telefon: d.telefon ?? "", email: d.email ?? "", kontakt: d.kontakt ?? "", jezyk: d.jezyk ?? "", telegram: d.telegram ?? "" };
-    // Telegram: everybody sees the status; the group's title, id and bots — administrators only
-    if (k.status !== "zakonczony") {
+    // Telegram: everybody sees the status; the group's title, id and bots — administrators only.
+    // The office itself (internal entity) is not a client: no client group, no contracts audit.
+    if (k.status !== "zakonczony" && k.wewnetrzny !== true) {
       const chat = String(d.telegram ?? "").trim(), w = tgBy.get(k.id);
       const aktualny = w && String(w.chat_id ?? "") === chat ? w : null; // a result for another chat id says nothing about this one
       const status = aktualny ? aktualny.status : chat ? null : "brak_grupy";
@@ -594,7 +599,7 @@ async function lista(ja: Ja, t?: Stoper) {
       }
     }
     if (ja.admin) {
-      o.audyt = audytKlienta(k, rs, umowy.filter((u) => u.klient === k.id && u.status === "przypisany"), dzis);
+      if (k.wewnetrzny !== true) o.audyt = audytKlienta(k, rs, umowy.filter((u) => u.klient === k.id && u.status === "przypisany"), dzis);
       o.historia = historia.filter((h) => h.klient === k.id);
       o.zmiany = zmiany.filter((h) => h.klient === k.id).slice(0, 30);
       o.dane = Object.fromEntries(POLA_KLIENTA.map(([p]) => [p, String(d[p] ?? "")])); // the row as stored, for the edit form
@@ -701,6 +706,15 @@ async function obsluz(req: Request, t: Stoper): Promise<Response> {
       return json({ ok: true, klient: await r.json() }, 200, origin);
     }
 
+    if (action === "wewnetrzny") {
+      if (!ja.admin) return tylkoAdmin();
+      if (!okId(body.id) || typeof body.wartosc !== "boolean") return json({ error: "Podaj klienta i decyzję." }, 400, origin);
+      const r = await db("rpc/klienci_ustaw_wewnetrzny", { method: "POST", body: JSON.stringify({ p_id: body.id, p_wartosc: body.wartosc, p_kto: ja.email }) });
+      if (!r.ok) { const t = await r.text(); return json({ error: t.includes("nie ma takiego klienta") ? "Nie ma takiego klienta." : "Nie udało się zapisać." }, t.includes("nie ma takiego") ? 404 : 500, origin); }
+      console.log("klienci-baza wewnetrzny", body.wartosc);
+      return json({ ok: true, wewnetrzny: await r.json() }, 200, origin);
+    }
+
     if (action === "rozpoznaj") {
       if (!ja.admin) return tylkoAdmin();
       if (!ANTHROPIC_KEY) return json({ error: "Brak konfiguracji odczytu dokumentów." }, 500, origin);
@@ -737,7 +751,7 @@ async function obsluz(req: Request, t: Stoper): Promise<Response> {
     if (action === "braki_csv") {
       if (!ja.admin) return tylkoAdmin();
       const l = await lista(ja);
-      return json({ csv: csvBraki(l.klienci.filter((k: Any) => k.status !== "zakonczony").map((k: Any) => ({ k, a: k.audyt, tg: k.tg?.opis ?? "" }))) }, 200, origin);
+      return json({ csv: csvBraki(l.klienci.filter((k: Any) => k.status !== "zakonczony" && k.wewnetrzny !== true).map((k: Any) => ({ k, a: k.audyt, tg: k.tg?.opis ?? "" }))) }, 200, origin);
     }
 
     if (action === "klient_zapisz") {
