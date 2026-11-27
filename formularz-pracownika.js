@@ -690,8 +690,8 @@
 
     var email = $('p_email');
     if (email.value && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.value)) { setErr(email, 'Nieprawidłowy e-mail'); problems.push(email); }
-    // one way to reach the worker is enough
-    if (!tel.value.trim() && !email.value.trim()) { setErr(tel, 'Podaj telefon albo e-mail pracownika'); problems.push(tel); }
+    // the worker's e-mail is always needed by the HR office (owner's decision 2026-11-27); the phone is optional
+    if (!email.value.trim()) { setErr(email, 'Podaj e-mail pracownika'); problems.push(email); }
     // the labour-office notification filed after the start of work concerns Ukrainian citizens
     if (samiPowiadomia('praca') && !bezPobytu() && !window.Obywatelstwo.ukraina($('p_obywatelstwo').value)) {
       setErr($('p_obywatelstwo'), 'Powiadomienie urzędu pracy dotyczy obywateli Ukrainy — dla innego obywatelstwa dołącz dokument legalizujący pracę albo zamów go w biurze');
