@@ -13,6 +13,15 @@
   // whole calendar days from today (0 = today, 1 = tomorrow)
   function daysLeft(iso) { var t = new Date(); t.setHours(0, 0, 0, 0); return Math.round((new Date(iso + 'T00:00:00') - t) / 86400000); }
   function isDate(v) { return /^\d{4}-\d{2}-\d{2}$/.test(v || ''); }
+  // DD.MM.RRRR (with the time GG:MM when asked), local time
+  function plCzas(iso, zGodzina) {
+    var d = new Date(iso); if (!iso || isNaN(d)) return '';
+    var p = function (n) { return n < 10 ? '0' + n : '' + n; };
+    return p(d.getDate()) + '.' + p(d.getMonth() + 1) + '.' + d.getFullYear() + (zGodzina ? ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) : '');
+  }
+  var STATUS = { nowe: 'nowe zgłoszenie', sprawdzone: 'sprawdzone', wyslane: 'wysłane do podpisu', zatrudniony: 'zatrudniony' };
+  // a submission still in progress opens in Zgłoszenia pracowników, on its own card
+  function zglLink(w) { return '<a class="tl" href="zatrudnienie.html#z=' + esc(w.id) + '">otwórz →</a>'; }
 
   var DOCS = [
     { k: 'p_karta_do', label: 'Karta pobytu' },
@@ -75,7 +84,7 @@
       row: function (w) {
         var p = w.payload || {};
         return [esc(w.worker_name), esc(p.z_nazwa || '—'), esc(p.u_typ === 'praca' ? 'umowa o pracę' : p.u_typ === 'zlecenie' ? 'umowa zlecenie' : '—'),
-          new Date(w.created_at).toLocaleString('pl-PL'), '<a class="tl" href="zatrudnienie.html">otwórz →</a>'];
+          plCzas(w.created_at, true), zglLink(w)];
       },
       text: function (w) { return (w.worker_name || '') + ' ' + ((w.payload || {}).z_nazwa || ''); },
     },
@@ -105,7 +114,7 @@
     title: 'Wszyscy pracownicy', hint: 'Pełna lista jest w Rejestrze, z podziałem na firmy.',
     items: function () { return rows; },
     head: ['Pracownik', 'Firma', 'Status', 'Dodany', ''],
-    row: function (w) { return [esc(w.worker_name), esc((w.payload || {}).z_nazwa || '—'), esc(w.status), new Date(w.created_at).toLocaleDateString('pl-PL'), editBtn(w)]; },
+    row: function (w) { return [esc(w.worker_name), esc((w.payload || {}).z_nazwa || '—'), esc(STATUS[w.status] || w.status), plCzas(w.created_at), editBtn(w)]; },
     text: function (w) { return (w.worker_name || '') + ' ' + ((w.payload || {}).z_nazwa || ''); },
   };
   function todayIso() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
@@ -140,7 +149,7 @@
     row: function (t) {
       return [esc(t.w.worker_name), esc((t.w.payload || {}).z_nazwa || '—'),
         '<b>' + esc(t.what) + '</b><br><span class="sub">' + esc(t.why) + '</span>', pl(t.date), pill(t.d),
-        t.link ? '<a class="tl" href="zatrudnienie.html">otwórz →</a>' : '<button type="button" class="mini ok" data-done="' + t.k + '" data-id="' + esc(t.w.id) + '" data-upr="kadry.dane.edycja" data-upr-tryb="wylacz">✔ zrobione</button>'];
+        t.link ? zglLink(t.w) : '<button type="button" class="mini ok" data-done="' + t.k + '" data-id="' + esc(t.w.id) + '" data-upr="kadry.dane.edycja" data-upr-tryb="wylacz">✔ zrobione</button>'];
     },
     text: function (t) { return (t.w.worker_name || '') + ' ' + ((t.w.payload || {}).z_nazwa || '') + ' ' + t.what; },
   };
@@ -166,16 +175,20 @@
     $('listTitle').textContent = V.title;
     $('listHint').textContent = V.hint;
     var items = V.items().filter(function (it) { return !q || V.text(it).toLowerCase().indexOf(q) !== -1; });
-    if (!items.length) { $('list').innerHTML = '<tr><td class="empty">Nic do zrobienia w tej kategorii.</td></tr>'; return; }
+    if (!items.length) { $('list').innerHTML = '<tr><td class="empty">' + (q ? 'Brak wyników dla „' + esc(q) + '” w tej kategorii.' : 'Nic do zrobienia w tej kategorii.') + '</td></tr>'; return; }
     var more = items.length > 300 ? items.length - 300 : 0;
+    // on a phone every row becomes a small card: each cell carries the name of its column (portal-shell.js: table.rtab)
+    $('list').className = 'rtab';
     $('list').innerHTML = '<thead><tr>' + V.head.map(function (h) { return '<th>' + h + '</th>'; }).join('') + '</tr></thead><tbody>' +
-      items.slice(0, 300).map(function (it) { return '<tr>' + V.row(it).map(function (c) { return '<td>' + c + '</td>'; }).join('') + '</tr>'; }).join('') +
+      items.slice(0, 300).map(function (it) { return '<tr>' + V.row(it).map(function (c, i) { return '<td' + (V.head[i] ? ' data-l="' + esc(V.head[i]) + '"' : '') + '>' + c + '</td>'; }).join('') + '</tr>'; }).join('') +
       (more ? '<tr><td colspan="' + V.head.length + '" class="empty">…i jeszcze ' + more + ' — zawęź wyszukiwaniem.</td></tr>' : '') + '</tbody>';
   }
 
   $('tiles').addEventListener('click', function (e) {
     var b = e.target.closest('[data-v]'); if (!b) return;
     view = b.getAttribute('data-v'); render();
+    // on a phone the list is below the tiles: bring it into view
+    if (window.innerWidth < 700) $('listTitle').scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
   // change a few payload fields of one worker: only what differs from the record as loaded is sent, and a field
   // somebody changed in the meantime (another person, a date from a scan) is not overwritten without asking
@@ -225,7 +238,9 @@
     });
     $('edMsg').textContent = '';
     $('edit').hidden = false;
+    var first = $('ed_p_karta_do'); if (first && !first.disabled) first.focus();
   });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('edit').hidden) $('edit').hidden = true; });
   // ticking BEZTERMINOWO clears and locks the date of that item
   DOCS.forEach(function (d) {
     $('bt_' + d.k).addEventListener('change', function () {
@@ -285,7 +300,7 @@
         '<details><summary>Pokaż treść wiadomości</summary><pre>' + esc(f.subject) + '\n\n' + esc(f.text) + '</pre></details></div>';
     });
     var jobs = (info.zadania || []).map(function (z) {
-      return '<span class="pill ' + (z.ok ? 'p-ok' : z.ok === false ? 'p-red' : 'p-grey') + '">' + esc(JOB[z.zadanie] || z.zadanie) + ' · ' + new Date(z.started_at).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + '</span>';
+      return '<span class="pill ' + (z.ok ? 'p-ok' : z.ok === false ? 'p-red' : 'p-grey') + '">' + esc(JOB[z.zadanie] || z.zadanie) + ' · ' + plCzas(z.started_at, true) + '</span>';
     }).join(' ');
     html += '<div class="jobs"><span class="sub">Ostatnie przebiegi automatu:</span> ' + (jobs || '<span class="sub">jeszcze nie było — pierwszy jutro rano</span>') + '</div>';
     box.innerHTML = html;
@@ -314,6 +329,8 @@
 
   async function load() {
     if (!window.sb) return;
+    // the reminders come from a server function of their own: asked for at once, side by side with the list
+    loadReminders();
     var all = [], from = 0, page = 1000;
     for (;;) { // PostgREST returns at most 1000 rows per request
       var r = await window.sb.from(TABLE).select('id,worker_name,status,created_at,payload').order('created_at', { ascending: false }).range(from, from + page - 1);
@@ -330,7 +347,6 @@
     var m = /[#&]w=([0-9a-f-]{36})/i.exec(location.hash), one = m ? rows.filter(function (w) { return w.id === m[1]; })[0] : null;
     if (one) { view = 'wszyscy'; $('q').value = one.worker_name || ''; q = (one.worker_name || '').toLowerCase().trim(); }
     render();
-    loadReminders();
   }
   load();
 })();

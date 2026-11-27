@@ -9,6 +9,7 @@
   function pl(iso) { var p = (iso || '').slice(0, 10).split('-'); return p.length === 3 ? p[2] + '.' + p[1] + '.' + p[0] : ''; }
   function dzu(eli) { var p = (eli || '').split('/'); return p.length === 3 ? 'Dz.U. ' + p[1] + ' poz. ' + p[2] : eli; }
   function link(eli) { return 'https://eli.gov.pl/eli/' + eli + '/ogl'; }
+  function plCzas(iso) { var d = new Date(iso); if (!iso || isNaN(d)) return '—'; var p = function (n) { return n < 10 ? '0' + n : '' + n; }; return p(d.getDate()) + '.' + p(d.getMonth() + 1) + '.' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()); }
   var rules = [], acts = [], q = '', fd = '';
   // rules are shown dział by dział (in the order each dział first appears), not interleaved by `kolejnosc`
   function dzialy() { var seen = {}, out = []; rules.forEach(function (r) { if (!seen[r.dzial]) { seen[r.dzial] = 1; out.push(r.dzial); } }); return out; }
@@ -43,11 +44,13 @@
         '</div></div>';
     });
     $('rules').innerHTML = html || '<div class="empty">' + (rules.length ? 'Brak zasad dla tego wyszukiwania lub filtra.' : 'Brak zasad.') + '</div>';
+    // on a phone every row becomes a small card (portal-shell.js: table.rtab)
+    $('acts').className = 'rtab';
     $('acts').innerHTML = '<thead><tr><th>Akt</th><th>Publikacja</th><th>Tekst jednolity</th><th>Ostatnie sprawdzenie</th><th>Stan</th></tr></thead><tbody>' +
       acts.map(function (a) {
-        return '<tr><td>' + esc(a.skrot) + '</td><td><a href="' + esc(link(a.eli)) + '" target="_blank" rel="noopener">' + esc(dzu(a.eli)) + '</a></td>' +
-          '<td>' + (a.tekst_jednolity ? esc(dzu(a.tekst_jednolity)) : '—') + '</td><td>' + (a.checked_at ? new Date(a.checked_at).toLocaleString('pl-PL') : '—') + '</td>' +
-          '<td>' + (a.zmiana_wykryta ? '<span class="pill p-red">zmiana ' + pl(a.zmiana_wykryta) + '</span>' + (admin ? ' <button type="button" class="mini" data-akt="' + esc(a.eli) + '">OK</button>' : '') : '<span class="pill p-ok">bez zmian</span>') + '</td></tr>';
+        return '<tr><td data-l="Akt">' + esc(a.skrot) + '</td><td data-l="Publikacja"><a href="' + esc(link(a.eli)) + '" target="_blank" rel="noopener">' + esc(dzu(a.eli)) + '</a></td>' +
+          '<td data-l="Tekst jednolity">' + (a.tekst_jednolity ? esc(dzu(a.tekst_jednolity)) : '—') + '</td><td data-l="Sprawdzono">' + plCzas(a.checked_at) + '</td>' +
+          '<td data-l="Stan">' + (a.zmiana_wykryta ? '<span class="pill p-red">zmiana ' + pl(a.zmiana_wykryta) + '</span>' + (admin ? ' <button type="button" class="mini" data-akt="' + esc(a.eli) + '">OK</button>' : '') : '<span class="pill p-ok">bez zmian</span>') + '</td></tr>';
       }).join('') + '</tbody>';
   }
   async function call(body) {
@@ -71,8 +74,12 @@
 
   async function load() {
     if (!window.sb) return;
-    var r = await window.sb.from('portal_wiedza').select('*').order('kolejnosc');
-    var a = await window.sb.from('portal_prawo_akty').select('*').order('skrot');
+    // both lists side by side, only the columns the page shows (the acts' change log stays on the server)
+    var x = await Promise.all([
+      window.sb.from('portal_wiedza').select('id,dzial,temat,tresc,podstawa,eli,zweryfikowano,do_sprawdzenia,kolejnosc').order('kolejnosc'),
+      window.sb.from('portal_prawo_akty').select('eli,skrot,tekst_jednolity,checked_at,zmiana_wykryta').order('skrot'),
+    ]);
+    var r = x[0], a = x[1];
     if (r.error) { $('rules').innerHTML = '<div class="empty">Błąd: ' + esc(r.error.message) + '</div>'; return; }
     rules = r.data || []; acts = a.data || [];
     fillDzialy();

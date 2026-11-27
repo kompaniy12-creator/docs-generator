@@ -48,6 +48,9 @@
     opts = opts || {};
     var q = sb.from(TABLE).select('*').order('created_at', { ascending: false }).limit(opts.limit || 300);
     if (opts.docType) q = q.eq('doc_type', opts.docType);
+    // a module's own history: only its document types (docTypes), or everything except other modules' (bezTypow)
+    if (opts.docTypes) q = q.in('doc_type', opts.docTypes);
+    if (opts.bezTypow) q = q.or('doc_type.is.null,doc_type.not.in.(' + opts.bezTypow.join(',') + ')'); // a row without a type stays visible, as before
     var res = await q;
     if (res.error) throw res.error;
     return res.data || [];

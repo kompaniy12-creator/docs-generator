@@ -32,7 +32,9 @@
   th{color:#5a6577;font-weight:600;font-size:12.5px}
   .tablewrap{overflow:auto}
   .empty{text-align:center;color:#888;padding:28px}
-  .search{display:block;width:100%;max-width:360px;margin:0 auto 6px;padding:9px 12px;border:1px solid #d4dbe6;border-radius:9px;font:inherit;font-size:14px}
+  .search{display:block;width:100%;max-width:360px;margin:0;padding:9px 12px;border:1px solid #d4dbe6;border-radius:9px;font:inherit;font-size:14px;background:#fff;color:#111}
+  .toolbar{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 6px}
+  .toolbar .search{flex:1 1 220px}
 </style>
 </head>
 <body>
@@ -41,12 +43,14 @@
   <div class="brand"><img src="logo.png" alt="TD Consulting Group" /></div>
   <h1>Baza wiedzy — przepisy</h1>
   <p class="lead">Zasady, na których opiera się moduł kadrowy, z podstawą prawną. Portal codziennie sprawdza w urzędowym rejestrze aktów (ELI, Sejm RP), czy te ustawy zostały zmienione — zmieniona zasada jest oznaczana „do sprawdzenia”.</p>
-  <input type="search" id="q" class="search" placeholder="Szukaj w zasadach…" />
-  <select id="fDzial" class="search" aria-label="Dział"><option value="">wszystkie działy</option></select>
+  <div class="toolbar">
+    <input type="search" id="q" class="search" placeholder="Szukaj w zasadach, np. ZUS, urlop, cudzoziemiec…" aria-label="Szukaj w zasadach" />
+    <select id="fDzial" class="search" aria-label="Dział"><option value="">wszystkie działy</option></select>
+  </div>
   <div id="rules"><div class="empty">Ładowanie…</div></div>
   <h2>Obserwowane akty prawne</h2>
   <div class="tablewrap"><table id="acts"></table></div>
 </main>
-<script src="wiedza.js?v=2"></script>
+<script src="wiedza.js?v=3"></script>
 </body>
 </html>

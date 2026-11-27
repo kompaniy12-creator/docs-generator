@@ -6,7 +6,7 @@
 <script src="vendor/supabase-2.117.3.js" integrity="sha384-BWcjm9OdFth9TbhCxZPdm+gAOUMAzQy9nmTs12ioXdCcbVnJaPMn+fMUoQCLt60R"></script>
 <script src="supabase-config.js"></script>
 <script src="auth-guard.js"></script>
-<title>Zatrudnienie — zadania (AI-kadry) — TD Consulting Group</title>
+<title>Zgłoszenia pracowników — TD Consulting Group</title>
 <style>
   :root{--brand-navy:#1B3F7F;--brand-navy-dark:#15315F;--brand-green:#1FA84B;--brand-green-dark:#198D3F;--brand-tint:#EEF3F9;}
   *,*::before,*::after{box-sizing:border-box}
@@ -23,8 +23,14 @@
   .filters button{border:1px solid #d4dbe6;background:#fff;color:#3a4759;border-radius:999px;padding:7px 16px;font:inherit;font-size:13px;cursor:pointer}
   .filters button.active{background:var(--brand-navy);color:#fff;border-color:var(--brand-navy)}
   .empty{text-align:center;color:#888;padding:40px;background:#fff;border:1px solid #e5e9ef;border-radius:12px}
+  .empty a{color:var(--brand-navy)}
+  .loading{text-align:center;color:#8a97ab;padding:30px}
+  .filters .n{display:inline-block;min-width:18px;margin-left:6px;padding:0 6px;border-radius:999px;background:rgba(127,140,160,.18);font-size:11.5px;font-weight:700}
+  .filters button.active .n{background:rgba(255,255,255,.25)}
+  .search{display:block;width:100%;max-width:420px;margin:0 auto 16px;padding:10px 14px;border:1px solid #d4dbe6;border-radius:10px;font:inherit;font-size:14px}
+  .card-head:focus-visible{outline:2px solid var(--brand-navy);outline-offset:-2px}
 
-  .card{background:#fff;border:1px solid #e5e9ef;border-radius:12px;margin:0 0 12px;overflow:hidden}
+  .card{background:#fff;border:1px solid #e5e9ef;border-radius:12px;margin:0 0 12px;overflow:hidden;scroll-margin-top:72px}
   .card-head{display:flex;align-items:center;gap:14px;padding:16px 18px;cursor:pointer}
   .card-head:hover{background:#fafbfd}
   .who{flex:1;min-width:0}
@@ -72,21 +78,23 @@
 <main>
   <a href="index.html" class="back">← Powrót do portalu</a>
   <div class="brand"><img src="logo.png" alt="TD Consulting Group" /></div>
-  <h1>Zatrudnienie — zadania</h1>
-  <p class="lead">Zgłoszenia pracowników od klientów. Sprawdź dane, a następnie wyślij komplet dokumentów do podpisu.</p>
+  <h1>Zgłoszenia pracowników</h1>
+  <p class="lead">Nowe osoby zgłoszone przez klientów: sprawdź dane, wygeneruj komplet i wyślij go do podpisu. Podpisane przechodzą do Rejestru.</p>
 
   <div class="filters" id="filters">
-    <button data-f="all" class="active">Wszystkie</button>
-    <button data-f="nowe">Nowe</button>
-    <button data-f="sprawdzone">Sprawdzone</button>
-    <button data-f="wyslane">Wysłane</button>
+    <button type="button" data-f="all" class="active">Wszystkie</button>
+    <button type="button" data-f="nowe">Nowe</button>
+    <button type="button" data-f="sprawdzone">Sprawdzone</button>
+    <button type="button" data-f="wyslane">Wysłane do podpisu</button>
   </div>
 
-  <div id="list"></div>
-  <div id="empty" class="empty" style="display:none">Brak zgłoszeń.</div>
+  <input type="search" id="q" class="search" placeholder="Szukaj: pracownik, firma, NIP…" aria-label="Szukaj zgłoszenia" />
+
+  <div id="list" aria-live="polite"><div class="loading">Ładowanie zgłoszeń…</div></div>
+  <div id="empty" class="empty" style="display:none"></div>
 </main>
 <div id="toast" class="toast"></div>
 
-<script src="zatrudnienie.js?v=6"></script>
+<script src="zatrudnienie.js?v=7"></script>
 </body>
 </html>

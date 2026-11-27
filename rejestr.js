@@ -15,7 +15,12 @@
   var $ = function (id) { return document.getElementById(id); };
   function esc(s) { return (s == null ? '' : String(s)).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function digits(s) { return (s || '').replace(/[^0-9]/g, ''); }
-  function fmtDate(iso) { try { return new Date(iso).toLocaleDateString('pl-PL'); } catch (e) { return iso; } }
+  function fmtDate(iso) { var d = new Date(iso); if (!iso || isNaN(d)) return ''; var p = function (n) { return n < 10 ? '0' + n : '' + n; }; return p(d.getDate()) + '.' + p(d.getMonth() + 1) + '.' + d.getFullYear(); }
+  // a payload date "RRRR-MM-DD" as DD.MM.RRRR
+  function plData(v) { return /^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v.split('-').reverse().join('.') : (v || ''); }
+  // one cell of a table that becomes a small card on a phone (portal-shell.js: table.rtab)
+  function td(label, html, cls) { return '<td data-l="' + label + '"' + (cls ? ' class="' + cls + '"' : '') + '>' + html + '</td>'; }
+  var fTerm = '';
   var STL = { nowe: 'Nowe', sprawdzone: 'Sprawdzone', wyslane: 'Wysłane', zatrudniony: 'Zatrudniony', archiwum: 'Archiwum' };
 
   $('tabs').addEventListener('click', function (e) {
@@ -24,8 +29,19 @@
     document.querySelectorAll('#tabs button').forEach(function (x) { x.classList.toggle('active', x === b); });
     document.querySelectorAll('.panel').forEach(function (p) { p.classList.toggle('active', p.id === 'panel-' + tab); });
     if (hasF) $('firmFilters').hidden = tab !== 'firmy';
+    if ($('termFilters')) $('termFilters').hidden = tab !== 'terminy';
     render();
   });
+  if ($('fTerm')) $('fTerm').addEventListener('change', function () { fTerm = this.value; renderTerminy(); });
+  // the number of entries on each tab
+  function liczniki(nTerm) {
+    var n = { firmy: wszystkieFirmy().length, pracownicy: workers.length, terminy: nTerm, archiwum: archive.length };
+    document.querySelectorAll('#tabs button').forEach(function (b) {
+      var el = b.querySelector('.n');
+      if (!el) { el = document.createElement('span'); el.className = 'n'; b.appendChild(el); }
+      el.textContent = n[b.getAttribute('data-t')] || 0;
+    });
+  }
   $('search').addEventListener('input', function (e) { q = e.target.value.toLowerCase().trim(); render(); });
   // firm filters: with / without workers, by account manager (opiekun), sort order — remembered per browser
   var FKEY = 'tdcg_rejestr_filtry';
@@ -64,33 +80,42 @@
     if (!window.sb) return;
     var token = '';
     try { var s = await window.sb.auth.getSession(); token = s.data.session ? s.data.session.access_token : ''; } catch (e) {}
-    // firms
-    try {
-      var res = await fetch(KLIENCI_FN, { headers: { apikey: SUPABASE_ANON, Authorization: 'Bearer ' + token } });
-      var data = await res.json();
-      if (!res.ok) throw new Error(data.error || res.status);
-      firms = data.clients || [];
-      kontaktyUkryte = data.kontakty === false;
-    } catch (e) {
-      $('panel-firmy').innerHTML = '<div class="empty">Nie udało się wczytać firm: ' + esc(e.message || e) + '</div>';
-    }
-    // workers
-    try {
-      workers = [];
-      for (var from = 0; ; from += 1000) { // PostgREST returns at most 1000 rows per request
-        var w = await window.sb.from(TABLE).select('id,worker_name,status,created_at,payload').order('created_at', { ascending: false }).range(from, from + 999);
-        workers = workers.concat(w.data || []);
-        if (!w.data || w.data.length < 1000) break;
-      }
-    } catch (e) { workers = []; }
-    // which firms the office no longer serves; when this cannot be read, every firm shows as served
-    try {
-      var ob = await window.sb.from('klienci_obsluga').select('nip,koniec_od').eq('status', 'zakonczony');
-      (ob.data || []).forEach(function (o) { if (o.nip && o.koniec_od) koniec[o.nip] = String(o.koniec_od).slice(0, 10); });
-    } catch (e) {}
+    // the three sources are independent: asked for side by side, not one after another
+    var bladFirm = '';
+    await Promise.all([
+      // firms
+      (async function () {
+        try {
+          var res = await fetch(KLIENCI_FN, { headers: { apikey: SUPABASE_ANON, Authorization: 'Bearer ' + token } });
+          var data = await res.json();
+          if (!res.ok) throw new Error(data.error || res.status);
+          firms = data.clients || [];
+          kontaktyUkryte = data.kontakty === false;
+        } catch (e) { bladFirm = String(e.message || e); }
+      })(),
+      // workers
+      (async function () {
+        try {
+          workers = [];
+          for (var from = 0; ; from += 1000) { // PostgREST returns at most 1000 rows per request
+            var w = await window.sb.from(TABLE).select('id,worker_name,status,created_at,payload').order('created_at', { ascending: false }).range(from, from + 999);
+            workers = workers.concat(w.data || []);
+            if (!w.data || w.data.length < 1000) break;
+          }
+        } catch (e) { workers = []; }
+      })(),
+      // which firms the office no longer serves; when this cannot be read, every firm shows as served
+      (async function () {
+        try {
+          var ob = await window.sb.from('klienci_obsluga').select('nip,koniec_od').eq('status', 'zakonczony');
+          (ob.data || []).forEach(function (o) { if (o.nip && o.koniec_od) koniec[o.nip] = String(o.koniec_od).slice(0, 10); });
+        } catch (e) {}
+      })(),
+    ]);
     regroup();
     fillOpiekun();
     render();
+    if (bladFirm) $('panel-firmy').insertAdjacentHTML('afterbegin', '<div class="empty">Nie udało się wczytać bazy klientów (' + esc(bladFirm) + ') — widać tylko pracodawców z rejestru pracowników. Odśwież stronę za chwilę.</div>');
   }
 
   function regroup() {
@@ -126,7 +151,7 @@
   document.addEventListener('click', function (e) {
     var b = e.target.closest('[data-move]'); if (!b) return;
     var to = b.getAttribute('data-move');
-    if (to === 'archiwum' && !confirm('Przenieść tę osobę do archiwum byłych pracowników?')) return;
+    if (to === 'archiwum' && !confirm('Przenieść tę osobę do archiwum byłych pracowników?\n\nPortal przestanie pilnować jej terminów (dokumenty, umowa). Z archiwum można ją przywrócić.')) return;
     setStatus(b.getAttribute('data-id'), to);
   });
 
@@ -150,10 +175,10 @@
       return !q || ((w.worker_name || '') + ' ' + (p.z_nazwa || '') + ' ' + (p.z_nip || '')).toLowerCase().indexOf(q) !== -1;
     });
     if (!list.length) { el.innerHTML = '<div class="empty">Archiwum jest puste. Byłych pracowników przenosisz tu przyciskiem „Do archiwum” na zakładce Pracownicy.</div>'; return; }
-    el.innerHTML = '<table class="flat"><thead><tr><th>Pracownik</th><th>Firma</th><th>Umowa do</th><th></th></tr></thead><tbody>' +
+    el.innerHTML = '<table class="flat rtab"><thead><tr><th>Pracownik</th><th>Firma</th><th>Umowa do</th><th></th></tr></thead><tbody>' +
       list.map(function (w) {
         var p = w.payload || {};
-        return '<tr><td>' + esc(w.worker_name || '(bez nazwy)') + '</td><td>' + esc(p.z_nazwa || '—') + '</td><td class="muted">' + esc(p.u_do || '—') + '</td>' +
+        return '<tr>' + td('Pracownik', esc(w.worker_name || '(bez nazwy)')) + td('Firma', esc(p.z_nazwa || '—')) + td('Umowa do', esc(plData(p.u_do) || '—'), 'muted') +
           '<td><button type="button" class="mini" data-move="zatrudniony" data-id="' + esc(w.id) + '">Przywróć</button></td></tr>';
       }).join('') + '</tbody></table>';
   }
@@ -182,15 +207,20 @@
         }
       });
     });
+    var wszystkie = items.length;
+    liczniki(wszystkie);
     if (q) items = items.filter(function (it) { return (it.name + ' ' + it.firma + ' ' + it.doc).toLowerCase().indexOf(q) !== -1; });
+    if (fTerm === 'po') items = items.filter(function (it) { return it.d < 0; });
+    else if (fTerm) items = items.filter(function (it) { return it.d <= Number(fTerm); });
     items.sort(function (a, b) { return a.d - b.d; });
-    if (!items.length) { el.innerHTML = '<div class="empty">Brak wczytanych terminów ważności. Pojawią się po przesłaniu dokumentów ze zgłoszenia.</div>'; return; }
+    if ($('tCount')) $('tCount').textContent = items.length + ' z ' + wszystkie + ' terminów';
+    if (!items.length) { el.innerHTML = '<div class="empty">' + (wszystkie ? 'Brak terminów dla tego filtra lub wyszukiwania.' : 'Brak wczytanych terminów ważności. Pojawią się po przesłaniu dokumentów ze zgłoszenia albo po wpisaniu dat w Kontroli („✎ terminy”).') + '</div>'; return; }
     var rows = items.map(function (it) {
-      return '<tr><td>' + esc(it.name) + '</td><td>' + esc(it.firma) + '</td><td>' + esc(it.doc) + '</td>' +
-        '<td>' + esc(it.date) + '</td>' +
-        '<td><span class="term-pill ' + termClass(it.d) + '">' + termText(it.d) + '</span></td></tr>';
+      return '<tr>' + td('Pracownik', esc(it.name)) + td('Firma', esc(it.firma)) + td('Dokument', esc(it.doc)) +
+        td('Ważny do', esc(plData(it.date))) +
+        td('Status', '<span class="term-pill ' + termClass(it.d) + '">' + termText(it.d) + '</span>') + '</tr>';
     }).join('');
-    el.innerHTML = '<table class="flat"><thead><tr><th>Pracownik</th><th>Firma</th><th>Dokument</th><th>Ważny do</th><th>Status</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    el.innerHTML = '<table class="flat rtab"><thead><tr><th>Pracownik</th><th>Firma</th><th>Dokument</th><th>Ważny do</th><th>Status</th></tr></thead><tbody>' + rows + '</tbody></table>';
   }
 
   function renderFirmy() {
@@ -225,7 +255,7 @@
       var card = document.createElement('div');
       card.className = 'firm';
       card.innerHTML =
-        '<div class="firm-head">' +
+        '<div class="firm-head" role="button" tabindex="0" aria-expanded="false">' +
           '<div class="firm-main"><strong>' + esc(f.nazwa) + '</strong>' +
             '<small>NIP ' + esc(f.nip || '—') + (f.miasto ? ' · ' + esc(f.miasto) : '') +
             (f.opiekun ? ' · opiekun: ' + esc(f.opiekun) : '') + '</small></div>' +
@@ -252,11 +282,14 @@
                 // a submission still in progress opens in the task list; a hired worker is no longer there —
                 // the link leads to that worker's deadlines in Kontrola
                 return '<li><span class="nm">' + esc(w.worker_name || '(bez nazwy)') + '</span>' + badge(w.status) +
-                  (w.status === 'zatrudniony' ? '<a class="tlink" href="kontrola.html#w=' + esc(w.id) + '">terminy →</a>' : '<a class="tlink" href="zatrudnienie.html">otwórz →</a>') + '</li>';
+                  (w.status === 'zatrudniony' ? '<a class="tlink" href="kontrola.html#w=' + esc(w.id) + '">terminy →</a>' : '<a class="tlink" href="zatrudnienie.html#z=' + esc(w.id) + '">otwórz →</a>') + '</li>';
               }).join('') + '</ul>'
             : '<div class="muted" style="font-size:13px">Brak zgłoszonych pracowników.</div>') +
         '</div>';
-      card.querySelector('.firm-head').addEventListener('click', function () { card.classList.toggle('open'); });
+      var head = card.querySelector('.firm-head');
+      var toggle = function () { card.classList.toggle('open'); head.setAttribute('aria-expanded', card.classList.contains('open') ? 'true' : 'false'); };
+      head.addEventListener('click', toggle);
+      head.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
       el.appendChild(card);
     });
   }
@@ -273,17 +306,17 @@
       var p = w.payload || {};
       return ((w.worker_name || '') + ' ' + (p.z_nazwa || '') + ' ' + (p.z_nip || '')).toLowerCase().indexOf(q) !== -1;
     });
-    if (!list.length) { el.innerHTML = '<div class="empty">Brak pracowników.</div>'; return; }
+    if (!list.length) { el.innerHTML = '<div class="empty">' + (workers.length ? 'Brak pracowników dla tego wyszukiwania.' : 'Brak pracowników. Pojawią się po zgłoszeniu przez klienta (formularz pracownika) albo po imporcie.') + '</div>'; return; }
     var rows = list.map(function (w) {
-      return '<tr><td>' + esc(w.worker_name || '(bez nazwy)') + '</td>' +
-        '<td>' + esc(firmNameForWorker(w)) + '</td>' +
-        '<td>' + badge(w.status) + '</td>' +
-        '<td class="muted">' + fmtDate(w.created_at) + '</td>' +
+      return '<tr>' + td('Pracownik', esc(w.worker_name || '(bez nazwy)')) +
+        td('Firma', esc(firmNameForWorker(w))) +
+        td('Status', badge(w.status)) +
+        td('Dodany', fmtDate(w.created_at), 'muted') +
         '<td>' + (w.status === 'zatrudniony'
-          ? '<button type="button" class="mini" data-move="archiwum" data-id="' + esc(w.id) + '">Do archiwum</button>'
-          : '<a class="tlink" href="zatrudnienie.html">otwórz →</a>') + '</td></tr>';
+          ? '<a class="tlink" href="kontrola.html#w=' + esc(w.id) + '">terminy →</a> <button type="button" class="mini" data-move="archiwum" data-id="' + esc(w.id) + '">Do archiwum</button>'
+          : '<a class="tlink" href="zatrudnienie.html#z=' + esc(w.id) + '">otwórz →</a>') + '</td></tr>';
     }).join('');
-    el.innerHTML = '<table class="flat"><thead><tr><th>Pracownik</th><th>Firma</th><th>Status</th><th>Data</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>';
+    el.innerHTML = '<table class="flat rtab"><thead><tr><th>Pracownik</th><th>Firma</th><th>Status</th><th>Dodany</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>';
   }
 
   load();

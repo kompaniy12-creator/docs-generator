@@ -12,9 +12,9 @@
   // every module has its own history: ?s=kadry — employment packets, ?s=spolka — company documents
   var SEC = new URLSearchParams(location.search).get('s') || '';
   var SECTIONS = {
-    kadry: { title: 'Historia dokumentów — Kadry', lead: 'Komplety dokumentów zatrudnienia i pojedyncze dokumenty wygenerowane w module Kadry.', empty: 'Brak dokumentów. Wygeneruj pierwszy komplet w „Komplet dokumentów” albo dokument w „Generatorze dokumentów”.', has: function (t) { return t === 'umowa-zlecenie' || t === 'kadry-dokument'; } },
-    spolka: { title: 'Historia dokumentów — Spółka', lead: 'Dokumenty rejestracji spółki i bieżącej działalności.', empty: 'Brak dokumentów. Wygeneruj pierwszy dokument w module Spółka.', has: function (t) { return t !== 'umowa-zlecenie' && t !== 'kadry-dokument' && t !== 'zalacznik-pobyt'; } },
-    legalizacja: { title: 'Historia dokumentów — Legalizacja pobytu', lead: 'Dokumenty do wniosków pobytowych cudzoziemców.', empty: 'Brak dokumentów. Wygeneruj pierwszy w module Legalizacja pobytu.', has: function (t) { return t === 'zalacznik-pobyt'; } },
+    kadry: { title: 'Historia dokumentów — Kadry', lead: 'Komplety dokumentów zatrudnienia i pojedyncze dokumenty wygenerowane w module Kadry — pobierz ponownie, otwórz do edycji albo usuń.', empty: 'Brak dokumentów. Wygeneruj pierwszy komplet w „Komplet dokumentów” albo dokument w „Generatorze dokumentów”.', has: function (t) { return t === 'umowa-zlecenie' || t === 'kadry-dokument'; }, typy: { docTypes: ['umowa-zlecenie', 'kadry-dokument'] } },
+    spolka: { title: 'Historia dokumentów — Spółka', lead: 'Dokumenty rejestracji spółki i bieżącej działalności.', empty: 'Brak dokumentów. Wygeneruj pierwszy dokument w module Spółka.', has: function (t) { return t !== 'umowa-zlecenie' && t !== 'kadry-dokument' && t !== 'zalacznik-pobyt'; }, typy: { bezTypow: ['umowa-zlecenie', 'kadry-dokument', 'zalacznik-pobyt'] } },
+    legalizacja: { title: 'Historia dokumentów — Legalizacja pobytu', lead: 'Dokumenty do wniosków pobytowych cudzoziemców.', empty: 'Brak dokumentów. Wygeneruj pierwszy w module Legalizacja pobytu.', has: function (t) { return t === 'zalacznik-pobyt'; }, typy: { docTypes: ['zalacznik-pobyt'] } },
   };
   var sec = SECTIONS[SEC] || null;
   if (sec) {
@@ -81,13 +81,13 @@
         '<div class="meta">' +
           '<div class="t">' + esc(r.title || r.doc_type || 'Dokument') + '</div>' +
           '<div class="s">' + esc(r.subject || '—') + '</div>' +
-          '<div class="d">' + fmtDate(r.created_at) + (r.user_email ? ' · ' + esc(r.user_email) : '') + '</div>' +
+          '<div class="d">' + fmtDate(r.created_at) + (r.user_email ? ' · ' + esc(r.user_email) : '') + (r.filename ? ' · ' + esc(r.filename) : '') + '</div>' +
         '</div>' +
         '<div class="acts">' +
-          '<button class="btn view">Zobacz</button>' +
-          (EDITORS[r.doc_type] && r.payload && r.payload._autosave ? '<button class="btn edit">Edytuj</button>' : '') +
-          '<button class="btn dl">Pobierz</button>' +
-          '<button class="btn rm" data-upr="wspolne.historia.usun">Usuń</button>' +
+          '<button type="button" class="btn view">Zobacz</button>' +
+          (EDITORS[r.doc_type] && r.payload && r.payload._autosave ? '<button type="button" class="btn edit" title="Otwiera formularz generatora z danymi tego dokumentu (w nowej karcie)">Edytuj</button>' : '') +
+          '<button type="button" class="btn dl">Pobierz</button>' +
+          '<button type="button" class="btn rm" data-upr="wspolne.historia.usun">Usuń</button>' +
         '</div>';
       var dlBtn = item.querySelector('.dl');
       var rmBtn = item.querySelector('.rm');
@@ -149,7 +149,7 @@
   }
 
   async function onDelete(r) {
-    if (!confirm('Usunąć ten dokument z historii? Operacji nie można cofnąć.')) return;
+    if (!confirm('Usunąć z historii: ' + (r.title || 'dokument') + (r.subject ? ' — ' + r.subject : '') + '?\n\nPlik zostanie usunięty na stałe — tego nie można cofnąć.')) return;
     clearError();
     try {
       await window.DocHistory.remove(r);
@@ -166,7 +166,8 @@
     emptyEl.style.display = 'none';
     listEl.innerHTML = '';
     try {
-      rows = (await window.DocHistory.list()).filter(function (r) { return !sec || sec.has(r.doc_type); });
+      // only this module's documents are asked for (the filter below stays as a second check)
+      rows = (await window.DocHistory.list(sec ? sec.typy : undefined)).filter(function (r) { return !sec || sec.has(r.doc_type); });
       render();
     } catch (e) {
       showError('Nie udało się wczytać historii: ' + (e.message || e));

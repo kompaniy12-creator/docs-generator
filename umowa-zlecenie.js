@@ -1,5 +1,32 @@
-/* global PDFLib, fontkit */
-const { PDFDocument, rgb } = PDFLib;
+// ---------------- PDF libraries, loaded on demand ----------------
+// pdf-lib + fontkit (~545 KB compressed) and mammoth (DOCX, ~140 KB) are not part of the page load any more: the
+// form works at once, pdf-lib starts loading in the background when the browser is idle, and every function that
+// builds a PDF waits for it (pdfLib()). Same files and versions as before, now with integrity hashes.
+let PDFDocument, rgb;
+const LIB_PDF = [['https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js', 'PDFLib', 'sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI'],
+  ['https://unpkg.com/@pdf-lib/fontkit@1.1.1/dist/fontkit.umd.min.js', 'fontkit', 'sha384-2p6U+1mmqF10USehFeRiyG2ESG9FwIqN+jxULn5w9jjQIihSn9Pt13dVCn/Hawjn']];
+const LIB_DOCX = ['https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js', 'mammoth', 'sha384-/cXAMbzovUIKbBERjPmR3SnPTh8siWr5lsvFYj1Uq4XP0yaJUZJmsh0YXyGv5P0y'];
+function libScript(src, glob, sri) {
+  if (window[glob]) return Promise.resolve();
+  return new Promise((ok, fail) => {
+    const s = document.createElement('script');
+    s.src = src; s.integrity = sri; s.crossOrigin = 'anonymous';
+    s.onload = ok; s.onerror = () => { s.remove(); fail(new Error('Nie udało się wczytać biblioteki (' + glob + '). Sprawdź połączenie z internetem i spróbuj ponownie.')); };
+    document.head.appendChild(s);
+  });
+}
+let pdfLibP = null;
+function pdfLib() {
+  if (!pdfLibP) {
+    pdfLibP = (async () => {
+      for (const l of LIB_PDF) await libScript(l[0], l[1], l[2]);
+      ({ PDFDocument, rgb } = window.PDFLib);
+    })().catch((e) => { pdfLibP = null; throw e; });
+  }
+  return pdfLibP;
+}
+// a few seconds after the page has loaded (its own data first), so the first PDF does not wait for the download
+window.addEventListener('load', () => setTimeout(() => (window.requestIdleCallback || ((f) => f()))(() => { pdfLib().catch(() => {}); }), 3000));
 
 // ---------------- Date formatters ----------------
 const _monthsPL = ['stycznia', 'lutego', 'marca', 'kwietnia', 'maja', 'czerwca',
@@ -184,7 +211,7 @@ document.getElementById('tplFile').addEventListener('change', async (e) => {
   if (!f) return;
   try {
     if (/\.docx$/i.test(f.name)) {
-      if (!window.mammoth) throw new Error('Nie załadowano obsługi DOCX.');
+      await libScript(LIB_DOCX[0], LIB_DOCX[1], LIB_DOCX[2]);
       tplText.value = (await window.mammoth.extractRawText({ arrayBuffer: await f.arrayBuffer() })).value.replace(/\n{3,}/g, '\n\n').trim();
     } else tplText.value = (await f.text()).trim();
     tplShow('Wczytano treść z pliku — wstaw pola {{…}} w miejscach danych i zapisz wzór.');
@@ -1473,8 +1500,9 @@ function docZakladki(C, d) {
 // ============================================================
 // tr: null (Polish only) or { map: {polish: translation}, script } for the bilingual variant
 async function generateKomplet(d, tr) {
+  await pdfLib();
   const doc = await PDFDocument.create();
-  doc.registerFontkit(fontkit);
+  doc.registerFontkit(window.fontkit);
   const now = new Date();
   doc.setTitle(KOMPLET_TITLE[d.typ]);
   doc.setAuthor('TD Consulting Group');
@@ -1531,8 +1559,9 @@ async function loadScriptFonts(script) {
 // every translatable string of the selected documents (dry run with a recording "translator")
 async function collectStrings(d) {
   const seen = new Set();
+  await pdfLib();
   const doc = await PDFDocument.create();
-  doc.registerFontkit(fontkit);
+  doc.registerFontkit(window.fontkit);
   const face = plainFace(await doc.embedFont(fontRegular));
   renderDocs(makeCtx(doc, { pl: face, plBold: face, tr: face, trBold: face }, (s) => { seen.add(s); return s; }), d);
   return Array.from(seen).filter(s => /[A-Za-zÀ-ž]/.test(s));

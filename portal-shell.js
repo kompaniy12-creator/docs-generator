@@ -248,6 +248,20 @@
     'body.ps .add-btn{display:inline-flex;align-items:center;gap:6px;padding:9px 14px;background:#fff;border:1.5px solid var(--ps-navy);color:var(--ps-navy);border-radius:8px;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}',
     'body.ps .add-btn:hover{background:var(--ps-tint)}',
     '#authBar{display:none!important}',
+    // keyboard: a clickable row/header made focusable by a page (role="button") shows where the focus is
+    'body.ps main [role="button"][tabindex]:focus-visible{outline:2px solid var(--ps-navy);outline-offset:-2px}',
+    // table.rtab: on a phone each row becomes a small card and each cell shows its column name (td data-l="…"),
+    // instead of a table wider than the screen
+    '@media (max-width:640px){' +
+      'body.ps main table.rtab,body.ps main table.rtab tbody,body.ps main table.rtab tr,body.ps main table.rtab td{display:block;width:100%}' +
+      'body.ps main table.rtab thead{display:none}' +
+      'body.ps main table.rtab tr{padding:10px 12px;border-bottom:1px solid rgba(127,140,160,.25)}' +
+      'body.ps main table.rtab tr:last-child{border-bottom:none}' +
+      'body.ps main table.rtab td{border:none!important;padding:2px 0!important;text-align:left!important}' +
+      'body.ps main table.rtab td[data-l]::before{content:attr(data-l) ": ";font-weight:600;font-size:12px;opacity:.65}' +
+      'body.ps main table.rtab td:first-child{font-weight:600}' +
+      'body.ps main table.rtab td:first-child::before{display:none}' +
+    '}',
     '#psTop,#psTabs,#psDim{display:none}',
     'body.ps{padding-top:56px}',
     '#psBar{position:fixed;left:var(--ps-w);right:0;top:0;height:56px;z-index:890;display:flex;align-items:center;gap:16px;padding:0 28px 0 36px;background:#fff;border-bottom:1px solid #e1e7f0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}',

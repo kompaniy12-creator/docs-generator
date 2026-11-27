@@ -99,6 +99,11 @@
   var workers = [], firms = [], zaladowano = false;
   async function token() { var s = await window.sb.auth.getSession(); return s && s.data && s.data.session ? s.data.session.access_token : ''; }
   async function wczytajRejestr() {
+    // lista klientów (funkcja serwera) pobierana równolegle z rejestrem pracowników, nie po nim
+    var klienciP = (async function () {
+      try { var res = await fetch(FN + 'klienci-list', { headers: { apikey: window.sb.supabaseKey || '', Authorization: 'Bearer ' + await token() } }); return await res.json(); }
+      catch (e) { return {}; /* bez listy klientów zostają firmy z rejestru */ }
+    })();
     try {
       for (var from = 0; ; from += 1000) { // PostgREST oddaje najwyżej 1000 wierszy na żądanie
         var w = await window.sb.from('zatrudnienie_zgloszenia').select('id,worker_name,status,created_at,payload').order('created_at', { ascending: false }).range(from, from + 999);
@@ -113,11 +118,8 @@
       if (!nip || byNip[nip]) return;
       byNip[nip] = { nip: nip, nazwa: p.z_nazwa || ('NIP ' + nip), payload: p };
     });
-    try {
-      var res = await fetch(FN + 'klienci-list', { headers: { apikey: window.sb.supabaseKey || '', Authorization: 'Bearer ' + await token() } });
-      var k = await res.json();
-      (k.clients || []).forEach(function (c) { var nip = digits(c.nip); if (nip && !byNip[nip]) byNip[nip] = { nip: nip, nazwa: c.nazwa || ('NIP ' + nip), payload: null }; });
-    } catch (e) { /* bez listy klientów zostają firmy z rejestru */ }
+    var k = await klienciP;
+    (k && k.clients || []).forEach(function (c) { var nip = digits(c.nip); if (nip && !byNip[nip]) byNip[nip] = { nip: nip, nazwa: c.nazwa || ('NIP ' + nip), payload: null }; });
     firms = Object.keys(byNip).map(function (n) { return byNip[n]; }).sort(function (a, b) { return a.nazwa.localeCompare(b.nazwa, 'pl'); });
     zaladowano = true;
   }
@@ -360,6 +362,28 @@
     rysujDokument();
   }
 
+  // ---------------- biblioteki PDF: wczytywane dopiero, gdy są potrzebne ----------------
+  // pdf-lib + fontkit (~545 KB po kompresji) nie blokują już otwarcia strony: ładują się w tle, gdy przeglądarka
+  // jest bezczynna, a budowanie PDF na nie czeka. Te same pliki i wersje co wcześniej, z sumami kontrolnymi (SRI).
+  var BIBLIOTEKI = [['https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js', 'PDFLib', 'sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI'],
+    ['https://unpkg.com/@pdf-lib/fontkit@1.1.1/dist/fontkit.umd.min.js', 'fontkit', 'sha384-2p6U+1mmqF10USehFeRiyG2ESG9FwIqN+jxULn5w9jjQIihSn9Pt13dVCn/Hawjn']];
+  function skrypt(src, glob, sri) {
+    if (window[glob]) return Promise.resolve();
+    return new Promise(function (ok, zle) {
+      var s = document.createElement('script'); s.src = src; s.integrity = sri; s.crossOrigin = 'anonymous';
+      s.onload = ok; s.onerror = function () { s.remove(); zle(new Error('Nie udało się wczytać biblioteki PDF. Sprawdź połączenie z internetem i spróbuj ponownie.')); };
+      document.head.appendChild(s);
+    });
+  }
+  var bibliotekiP = null;
+  function biblioteki() {
+    if (!bibliotekiP) bibliotekiP = (async function () { for (var i = 0; i < BIBLIOTEKI.length; i++) await skrypt(BIBLIOTEKI[i][0], BIBLIOTEKI[i][1], BIBLIOTEKI[i][2]); })()
+      .catch(function (e) { bibliotekiP = null; throw e; });
+    return bibliotekiP;
+  }
+  // kilka sekund po wczytaniu strony (najpierw jej dane), żeby pierwszy PDF nie czekał na pobranie
+  window.addEventListener('load', function () { setTimeout(function () { (window.requestIdleCallback || function (f) { f(); })(function () { biblioteki().catch(function () {}); }); }, 3000); });
+
   // ---------------- czcionki, tłumaczenie, PDF ----------------
   var czcionki = null, pisma = {};
   var PISMA = { georgian: ['fonts/NotoSansGeorgian-Regular.ttf', 'fonts/NotoSansGeorgian-Bold.ttf'], armenian: ['fonts/NotoSansArmenian-Regular.ttf', 'fonts/NotoSansArmenian-Bold.ttf'] };
@@ -417,6 +441,7 @@
   // buduje PDF bieżącego dokumentu; zwraca { bytes, uwaga, dwujezyczny }
   async function zbudujPdf(postep) {
     var doc = cur.doc, stopka = doZatwierdzenia(doc) ? 'wzór do zatwierdzenia' : '';
+    await biblioteki();
     var opts = { PDFLib: window.PDFLib, fontkit: window.fontkit, tytul: doc.nazwa, temat: 'Stan prawny ' + K.stan_prawny, stopka: stopka }, uwaga = '';
     var tlumacz = dj.on && doc.dwujezyczny.poziom !== 'nie';
     // translation switched off for this account: the document is built in Polish only, and the page says so

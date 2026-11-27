@@ -9,31 +9,56 @@
   var listEl = document.getElementById('list');
   var emptyEl = document.getElementById('empty');
   var toastEl = document.getElementById('toast');
-  var filter = 'all';
+  var filter = 'all', q = '', otwarte = {}; // otwarte: cards kept open when the list is drawn again
   var rows = [];
+  // opened from Kontrola / Rejestr for one submission (zatrudnienie.html#z=<id>): that card opens by itself
+  var otworz = (/[#&]z=([0-9a-f-]{36})/i.exec(location.hash) || [])[1] || '';
 
   function toast(msg) {
     toastEl.textContent = msg; toastEl.classList.add('show');
     setTimeout(function () { toastEl.classList.remove('show'); }, 2600);
   }
   function esc(s) { return (s == null ? '' : String(s)).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
-  function fmtDate(iso) { try { return new Date(iso).toLocaleString('pl-PL'); } catch (e) { return iso; } }
+  // DD.MM.RRRR GG:MM (no seconds); a payload date "RRRR-MM-DD" is shown as DD.MM.RRRR
+  function fmtDate(iso) {
+    var d = new Date(iso); if (!iso || isNaN(d)) return iso || '';
+    var p = function (n) { return n < 10 ? '0' + n : '' + n; };
+    return p(d.getDate()) + '.' + p(d.getMonth() + 1) + '.' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function plData(v) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v.split('-').reverse().join('.') : v; }
 
   var STATUS_LABEL = { nowe: 'Nowe', sprawdzone: 'Sprawdzone', wyslane: 'Wysłane do podpisu' };
 
   document.getElementById('filters').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
     filter = b.getAttribute('data-f');
-    document.querySelectorAll('#filters button').forEach(function (x) { x.classList.toggle('active', x === b); });
+    document.querySelectorAll('#filters button').forEach(function (x) { x.classList.toggle('active', x === b); x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
     render();
   });
+  var qEl = document.getElementById('q');
+  if (qEl) qEl.addEventListener('input', function () { q = qEl.value.toLowerCase().trim(); render(); });
 
   async function load() {
     if (!window.sb) { listEl.innerHTML = '<div class="empty">Brak połączenia z serwerem.</div>'; return; }
     var res = await window.sb.from(TABLE).select('*').not('status', 'in', '(zatrudniony,archiwum)').order('created_at', { ascending: false }).limit(300);
-    if (res.error) { listEl.innerHTML = '<div class="empty">Błąd: ' + esc(res.error.message) + '</div>'; return; }
+    if (res.error) { listEl.innerHTML = '<div class="empty">Nie udało się wczytać zgłoszeń: ' + esc(res.error.message) + '. Odśwież stronę za chwilę.</div>'; return; }
     rows = res.data || [];
     render();
+  }
+  // the number of submissions next to each filter
+  function liczniki() {
+    var n = { all: rows.length };
+    rows.forEach(function (r) { var s = r.status || 'nowe'; n[s] = (n[s] || 0) + 1; });
+    document.querySelectorAll('#filters button').forEach(function (b) {
+      var f = b.getAttribute('data-f'), el = b.querySelector('.n');
+      if (!el) { el = document.createElement('span'); el.className = 'n'; b.appendChild(el); }
+      el.textContent = n[f] || 0;
+    });
+  }
+  function szukane(r) {
+    if (!q) return true;
+    var p = r.payload || {};
+    return [r.worker_name, p.z_nazwa, p.z_nip, p.p_pesel, p.p_nazwisko].some(function (v) { return v && String(v).toLowerCase().indexOf(q) !== -1; });
   }
 
   // human-friendly labels for payload keys
@@ -73,7 +98,7 @@
       html += '<div class="sec">' + g.title + '</div><div class="grid">';
       g.keys.forEach(function (k) {
         if (p[k] == null || p[k] === '') return;
-        html += '<div><b>' + esc(LABELS[k] || k) + ':</b> ' + esc(k === 'u_typ' ? (TYP_LABEL[p[k]] || p[k]) : p[k]) + '</div>';
+        html += '<div><b>' + esc(LABELS[k] || k) + ':</b> ' + esc(k === 'u_typ' ? (TYP_LABEL[p[k]] || p[k]) : plData(p[k])) + '</div>';
       });
       html += '</div>';
     });
@@ -82,7 +107,7 @@
       html += '<div class="sec">Członkowie rodziny do ubezpieczenia zdrowotnego (' + rodz.length + ')</div>';
       rodz.forEach(function (m) {
         m = m || {};
-        html += '<div class="grid"><div>' + [m.imienazwisko, m.pokrew, m.pesel ? 'PESEL ' + m.pesel : '', m.dataur ? 'ur. ' + m.dataur : '', m.adres].filter(Boolean).map(esc).join(' · ') + '</div></div>';
+        html += '<div class="grid"><div>' + [m.imienazwisko, m.pokrew, m.pesel ? 'PESEL ' + m.pesel : '', m.dataur ? 'ur. ' + plData(m.dataur) : '', m.adres].filter(Boolean).map(esc).join(' · ') + '</div></div>';
       });
     }
     if (p.p_nopesel === true) html += '<div class="grid"><div><b>PESEL:</b> brak (zaznaczono w formularzu)</div></div>';
@@ -97,7 +122,7 @@
     else if (p.zamow_praca) html += '<div class="grid"><div><b>Zamówienie w biurze:</b> nierozpoznana pozycja — skontaktuj się z klientem</div></div>';
     if (p.praca_sami === true) html += '<div class="grid"><div><b>Dokument legalizujący pracę:</b> obywatel Ukrainy — klient sam złoży powiadomienie urzędu pracy w ciągu 7 dni od rozpoczęcia pracy</div></div>';
     if (p.p_gotowka === true) html += '<div class="grid"><div><b>Wynagrodzenie:</b> gotówką (wniosek w komplecie)</div></div>';
-    var docs = r.doc_paths || [];
+    var docs = Array.isArray(p.documents) && p.documents.length ? p.documents : (r.doc_paths || []);
     html += '<div class="sec">Dokumenty (' + docs.length + ')</div><div class="docs" data-docs></div>';
     html += '<div class="actions">';
     html += '<button class="btn-gen" data-act="generuj" data-upr="kadry.komplet">🧾 Generuj komplet (' + esc(TYP_LABEL[p.u_typ] || 'umowa zlecenie') + ')</button>';
@@ -110,16 +135,21 @@
   }
 
   function render() {
-    var data = rows.filter(function (r) { return filter === 'all' || r.status === filter; });
+    liczniki();
+    var data = rows.filter(function (r) { return (filter === 'all' || (r.status || 'nowe') === filter) && szukane(r); });
     emptyEl.style.display = data.length ? 'none' : 'block';
+    emptyEl.innerHTML = rows.length
+      ? 'Brak zgłoszeń dla tego filtra' + (q ? ' i wyszukiwania' : '') + '.'
+      : 'Brak zgłoszeń do obsługi. Nowe pojawią się tu, gdy klient wypełni formularz pracownika — link wyślesz mu przyciskiem „Kopiuj link do formularza dla klienta” w menu Kadry. Zatrudnione osoby są w <a href="rejestr.html">Rejestrze</a>.';
     listEl.innerHTML = '';
     data.forEach(function (r) {
       var card = document.createElement('div');
       card.className = 'card';
+      card.id = 'z-' + r.id;
       var st = r.status || 'nowe';
       var emp = (r.payload && r.payload.z_nazwa) ? r.payload.z_nazwa : '';
       card.innerHTML =
-        '<div class="card-head">' +
+        '<div class="card-head" role="button" tabindex="0" aria-expanded="false">' +
           '<div class="who"><strong>' + esc(r.worker_name || '(bez nazwy)') + '</strong>' +
             '<small>' + fmtDate(r.created_at) + ' · ' + (r.doc_paths ? r.doc_paths.length : 0) + ' dok.' +
             (emp ? ' · → ' + esc(emp) : '') + '</small></div>' +
@@ -128,14 +158,25 @@
         '</div>' +
         '<div class="detail">' + detailHTML(r) + '</div>';
 
-      card.querySelector('.card-head').addEventListener('click', function () {
+      var head = card.querySelector('.card-head');
+      var toggle = function () {
         card.classList.toggle('open');
-        if (card.classList.contains('open')) loadDocs(card, r);
-      });
+        var on = card.classList.contains('open');
+        head.setAttribute('aria-expanded', on ? 'true' : 'false');
+        if (on) { otwarte[r.id] = 1; loadDocs(card, r); } else delete otwarte[r.id];
+      };
+      head.addEventListener('click', toggle);
+      head.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
       card.querySelectorAll('[data-act]').forEach(function (btn) {
         btn.addEventListener('click', function (ev) { ev.stopPropagation(); onAction(r, btn.getAttribute('data-act'), card); });
       });
       listEl.appendChild(card);
+      if (otwarte[r.id] && !(otworz && r.id === otworz)) { delete otwarte[r.id]; toggle(); }
+      if (otworz && r.id === otworz) {
+        otworz = '';
+        toggle();
+        setTimeout(function () { card.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, 50);
+      }
     });
   }
 
@@ -143,12 +184,26 @@
   // hidden by the shell; the page asks before what it does on its own
   function uprMoze(k) { return !window.PortalUpr || window.PortalUpr.moze(k); }
   function uprKom(k) { return window.PortalUpr ? window.PortalUpr.komunikat(k) : 'Ta funkcja jest wyłączona dla Twojego konta.'; }
-  async function signedLink(path, text) {
-    var s = await window.sb.storage.from(BUCKET).createSignedUrl(path, 300);
+  // all links of one submission in a single request (one signed URL per file, valid 5 minutes)
+  async function signedUrls(paths) {
+    var out = {};
+    if (!paths.length) return out;
+    try {
+      var s = await window.sb.storage.from(BUCKET).createSignedUrls(paths, 300);
+      (s && s.data || []).forEach(function (x) { if (x && x.path && x.signedUrl) out[x.path] = x.signedUrl; });
+    } catch (e) { /* below: one by one */ }
+    for (var i = 0; i < paths.length; i++) {
+      if (out[paths[i]]) continue;
+      try { var one = await window.sb.storage.from(BUCKET).createSignedUrl(paths[i], 300); if (one && one.data) out[paths[i]] = one.data.signedUrl; } catch (e) { /* no link */ }
+    }
+    return out;
+  }
+  function signedLink(urls, path, text) {
     var a = document.createElement('a');
-    a.href = s && s.data ? s.data.signedUrl : '#';
+    a.href = urls[path] || '#';
     a.target = '_blank'; a.rel = 'noopener';
     a.textContent = text;
+    if (!urls[path]) a.title = 'Nie udało się przygotować linku — odśwież stronę';
     return a;
   }
 
@@ -156,10 +211,12 @@
     var wrap = card.querySelector('[data-docs]');
     if (!wrap || wrap.dataset.loaded) return;
     wrap.dataset.loaded = '1';
-    wrap.innerHTML = '';
+    wrap.innerHTML = '<small style="color:#8a97ab">Przygotowuję linki do plików…</small>';
     // looking at the attached scans is a function of its own
     if (!uprMoze('kadry.zgloszenia.pliki')) { wrap.textContent = uprKom('kadry.zgloszenia.pliki'); return; }
     var docs = (r.payload && Array.isArray(r.payload.documents)) ? r.payload.documents : null;
+    var urls = await signedUrls(docs && docs.length ? docs.map(function (d) { return d.path; }) : (r.doc_paths || []));
+    wrap.innerHTML = '';
     if (docs && docs.length) {
       // group by category label, preserving order
       var order = [], groups = {};
@@ -174,16 +231,16 @@
         head.className = 'doc-group-label'; head.textContent = label;
         wrap.appendChild(head);
         for (var j = 0; j < groups[label].length; j++) {
-          wrap.appendChild(await signedLink(groups[label][j].path, '📎 ' + (groups[label][j].name || 'plik')));
+          wrap.appendChild(signedLink(urls, groups[label][j].path, '📎 ' + (groups[label][j].name || 'plik')));
         }
       }
       return;
     }
     // fallback: flat list (older submissions)
     var paths = r.doc_paths || [];
-    if (!paths.length) { wrap.innerHTML = '<small style="color:#999">brak</small>'; return; }
+    if (!paths.length) { wrap.innerHTML = '<small style="color:#8a97ab">Klient nie dołączył plików.</small>'; return; }
     for (var i = 0; i < paths.length; i++) {
-      wrap.appendChild(await signedLink(paths[i], '📎 dokument ' + (i + 1)));
+      wrap.appendChild(signedLink(urls, paths[i], '📎 dokument ' + (i + 1)));
     }
   }
 
@@ -265,7 +322,7 @@
     var klucz = act === 'delete' ? 'kadry.zgloszenia.usun' : act === 'wyslij' ? 'kadry.zgloszenia.wyslij' : 'kadry.dane.edycja';
     if (!uprMoze(klucz)) return toast(uprKom(klucz));
     if (act === 'delete') {
-      if (!confirm('Usunąć zgłoszenie ' + (r.worker_name || '') + '?')) return;
+      if (!confirm('Usunąć zgłoszenie: ' + (r.worker_name || '(bez nazwy)') + '?\n\nZgłoszenie i ' + ((r.doc_paths || []).length ? 'dołączone pliki (' + r.doc_paths.length + ')' : 'jego dane') + ' zostaną usunięte na stałe — tego nie można cofnąć.')) return;
       if (r.doc_paths && r.doc_paths.length) {
         try { await window.sb.storage.from(BUCKET).remove(r.doc_paths); } catch (e) {}
       }
