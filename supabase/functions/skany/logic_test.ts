@@ -330,10 +330,34 @@ Deno.test("teczki: plan przeniesienia, oryginał za dokumentami, lista id, nazwa
   const p = L.planPrzeniesienia(docs, ["a", "b", "c", "zz", "a"], { czesc: "P" });
   assertEquals(p.zmiany.map((z) => [z.id, z.z.czesc, z.na.czesc, z.na.worker_id]), [["a", "B", "P", W]]);
   assertEquals(p.pominiete.map((x) => x.powod), ["dokument nie jest w teczce", "bez zmian", "nie ma takiego dokumentu"]);
-  assertEquals(L.planPrzeniesienia(docs, ["c"], { worker: { id: V, worker_name: "Y", nip: null, firma: null } }).zmiany[0].na, { worker_id: V, worker_name: "Y", czesc: "P" });
+  assertEquals(L.planPrzeniesienia(docs, ["c"], { worker: { id: V, worker_name: "Y", nip: null, firma: null } }).zmiany[0].na, { worker_id: V, worker_name: "Y", czesc: "P", podczesc: null });
   const zr = [{ id: "s", status: "zrodlo", worker_id: W }, { id: "t", status: "zrodlo", worker_id: W }, { id: "u", status: "przypisany", worker_id: W }];
   const dz = [{ rodzic: "s", status: "przypisany", worker_id: V }, { rodzic: "s", status: "przypisany", worker_id: V }, { rodzic: "t", status: "przypisany", worker_id: V }, { rodzic: "t", status: "przypisany", worker_id: W }, { rodzic: "u", status: "przypisany", worker_id: V }];
   assertEquals(L.zrodlaZaDokumentami(zr, dz), [{ id: "s", worker_id: V, z: W }]);
   assertEquals([L.zlaListaId([], 5), L.zlaListaId([W, W, W], 2), L.zlaListaId(["x"], 5), L.zlaListaId([W], 5)], ["Zaznacz co najmniej jeden dokument.", "Jednorazowo najwyżej 2 dokumentów.", "Nieprawidłowe żądanie.", null]);
   assertEquals([L.nazwaPobrania('a/b"c\n.pdf'), L.nazwaPobrania(""), L.CZESC.test("P"), L.CZESC.test("F")], ["a_b_c_.pdf", "dokument", true, false]);
+});
+
+Deno.test("podczęści: termin usunięcia D (rok i dzień), E (rok, z karą, postępowanie, data kadr), A–C bez terminu; strony oryginału; północ w Warszawie; wiersz dziennika", () => {
+  const D = { id: "d", worker_id: "w", czesc: "D", nr: 1, data: "2025-03-10" }, E = { id: "e", worker_id: "w", czesc: "E", nr: 1, data: "2025-01-05" };
+  assertEquals(L.terminUsuniecia(D).data, "2026-03-11");
+  assertEquals(L.terminUsuniecia({ ...D, data: "2024-02-29" }).data, "2025-03-01");
+  assertEquals(L.terminUsuniecia({ ...D, data: null }), { data: null, powod: "wpisz datę ukarania" });
+  assertEquals(L.terminUsuniecia({ ...D, usun_od: "2025-06-01" }).data, "2025-06-01");
+  assertEquals(L.terminUsuniecia(E).data, "2026-01-05");
+  assertEquals(L.terminUsuniecia({ ...E, kara_id: "d" }, [D]).data, "2026-03-11");
+  assertEquals(L.terminUsuniecia({ ...E, postepowanie: true }).data, null);
+  assertEquals(L.terminUsuniecia({ ...E, postepowanie: true, usun_od: "2027-01-01" }).data, "2027-01-01");
+  assertEquals(L.terminUsuniecia({ ...D, czesc: "B" }), { data: null, powod: "" });
+  // a loop of links does not hang
+  assertEquals(typeof L.terminUsuniecia({ ...E, kara_id: "e", czesc: "E" }, [{ ...E, kara_id: "e" }]).powod, "string");
+  assertEquals(L.stronyDoUsuniecia(["2", "4-5", "9", null, "x"], 6), [1, 3, 4]);
+  assertEquals([L.polnocPl("2026-01-15"), L.polnocPl("2026-07-01")], ["2026-01-14T23:00:00.000Z", "2026-06-30T22:00:00.000Z"]);
+  assertEquals(L.polaPodczesci({ nazwa: "  a  b ", kara_id: null }, "D"), { ok: true, pola: { nazwa: "a b", kara_id: null } });
+  const docs = new Map([["x", { id: "x", rodzaj: "Umowa", worker_id: "w" }]]), osoby = new Map([["w", "Jan Testowy"], ["v", "Anna Przykładowa"]]);
+  const r = L.wierszDziennika({ at: "2026-11-28T08:00:00Z", akcja: "przeniesiono", kto: "k@example.test", info: { dokument_id: "x", z: { worker_id: "v", czesc: "B" }, na: { worker_id: "w", czesc: "P", podczesc: null } } }, docs, osoby)!;
+  assertEquals([r.opis, r.osoby.map((o) => o.nazwa).sort(), r.dokumenty, r.szczegoly], ["przeniesienie", ["Anna Przykładowa", "Jan Testowy"], [{ id: "x", nazwa: "Umowa", usuniety: false }], "Anna Przykładowa → Jan Testowy · część B → P · poza podczęść"]);
+  assertEquals(L.wierszDziennika({ akcja: "ustawienia", info: {} }, docs, osoby), null);
+  assertEquals(L.wierszDziennika({ at: "x", akcja: "otwarto", kto: "k", info: { ids: ["gone"], osoby: ["w"] } }, docs, osoby)!.dokumenty[0], { id: "gone", nazwa: "dokument usunięty", usuniety: true });
+  assertEquals(L.czasPl("2026-07-01T10:00:00Z"), "2026-07-01 12:00:00");
 });

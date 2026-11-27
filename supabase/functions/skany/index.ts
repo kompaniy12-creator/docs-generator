@@ -21,6 +21,11 @@
 //        original of a split file follows when all its documents went to one other person; every move is in the trail
 //   pliki {ids, cel: podglad | pobranie | teczka} (key kadry.akta)  short-lived signed addresses of filed documents;
 //        who opened or downloaded what is in the trail (otwarto / pobrano / pobrano_teczke)
+//   podczesc_nowa {worker_id, czesc A–E, nazwa?, data?, kara_id?, postepowanie?, usun_od?} · podczesc_zmien {id, …}
+//   podczesc_usun {id, potwierdz: true}  (key kadry.akta.edycja) sub-parts A1…, D1 a penalty, E1 a check (§ 4 ust. 2–4);
+//        removal takes the files, the rows and their pages in the original scan and numbers the rest again (logged
+//        without content); the daily run gives HR a task when a D / E sub-part is due (art. 113, art. 22¹c KP)
+//   dziennik {od?, do?, worker_id?, kto?, akcja?, csv?} (key kadry.akta.dziennik) the access log of the files
 //   zdarzenie {typ: "karta_pracownika" | "data_do_rejestru", id?}  the page notes what HR did in the Rejestr from a scan
 //   klienci_nowi   clients added automatically from scans, and which of them still wait for their caretakers
 // Administrator only: linki · link_nowy {nazwa, dni, zastap?} · link_uniewaznij {id} · ustawienia {zapisz?} · zadania_podglad
@@ -51,7 +56,10 @@ const ANTHROPIC_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
 const CRON_KEY = Deno.env.get("CRON_KEY") ?? "";
 const KWARANTANNA = "akta-skany", AKTA = "akta-osobowe";
 const BAZA = "kadry.akta.skany";
-const AKCJE: Record<string, string> = { kompletnosc: "kadry.akta", rozdziel: "kadry.akta.edycja", przenies: "kadry.akta.edycja", pliki: "kadry.akta" };
+const AKCJE: Record<string, string> = {
+  kompletnosc: "kadry.akta", rozdziel: "kadry.akta.edycja", przenies: "kadry.akta.edycja", pliki: "kadry.akta",
+  podczesc_nowa: "kadry.akta.edycja", podczesc_zmien: "kadry.akta.edycja", podczesc_usun: "kadry.akta.edycja", dziennik: "kadry.akta.dziennik",
+};
 const ZDARZENIA = new Set(["karta_pracownika", "data_do_rejestru"]);
 const ADMIN = new Set(["linki", "link_nowy", "link_uniewaznij", "ustawienia", "zadania_podglad", "raport", "klient_ustalony", "klient_sprawdz", "daty_zalegle", "rozdziel_zalegle"]);
 const MAX_REJESTR_DZIEN = 300; // the same daily cap of paid register requests as Baza klientów (key "rejestr")
@@ -609,7 +617,110 @@ async function dzien(dry: boolean) {
     // what is known now replaces what was known: a gap that came back after being closed is reported again
     if (!dry && u.zadania === "on") await (await db("akta_braki_stan?on_conflict=nip", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify({ nip: f.nip, braki: teraz, updated_at: new Date().toISOString() }) })).body?.cancel();
   }
+  // 4. sub-parts D / E whose day has come: a task for HR (always — it is the employer's duty), never a removal by itself
+  info.do_usuniecia = await zadaniaUsuniec(dry, dzis, info);
+  // 5. the access log keeps opening / downloading entries DOSTEP_LAT years (the database lets only those go)
+  const granicaLog = new Date(Date.now() - L.DOSTEP_LAT * 365.25 * 86400000).toISOString();
+  if (!dry) { const r = await db(`akta_skany_log?akcja=in.(${L.DOSTEP.join(",")})&at=lt.${enc(granicaLog)}`, { method: "DELETE" }); if (!r.ok) console.error("retencja dziennika", r.status); await r.body?.cancel(); }
   return info;
+}
+/** Sub-parts due for removal -> one task each (the key carries the day: a date changed by HR gives a new task). */
+async function zadaniaUsuniec(dry: boolean, dzis: string, info: Any): Promise<number> {
+  const lista: L.Podczesc[] = await wszystkie<L.Podczesc>("akta_podczesci?czesc=in.(D,E)&select=id,worker_id,czesc,nr,data,kara_id,postepowanie,usun_od,zadanie_at&order=id");
+  const nalezne = lista.map((pc) => ({ pc, t: L.terminUsuniecia(pc, lista) })).filter((x) => x.t.data && x.t.data <= dzis);
+  if (!nalezne.length) return 0;
+  const ids = [...new Set(nalezne.map((x) => x.pc.worker_id))];
+  const osoby = new Map((await rows(`zatrudnienie_zgloszenia?id=in.(${ids.join(",")})&select=id,worker_name,payload->>z_nip,payload->>z_nazwa`)).map((w) => [w.id, w]));
+  const nipy = [...new Set([...osoby.values()].map((w) => digits(w.z_nip)).filter((n) => n.length === 10))];
+  const kadrowi = new Map((nipy.length ? await rows(`klienci_baza?nip=in.(${nipy.join(",")})&select=nip,kadrowy`) : []).map((k) => [k.nip, k.kadrowy]));
+  const rpc = async (fn: string, b: unknown) => { const r = await db("rpc/" + fn, { method: "POST", body: JSON.stringify(b) }); return r.ok ? String((await r.json()) ?? "") : ""; };
+  let n = 0;
+  for (const { pc, t } of nalezne) {
+    const w = osoby.get(pc.worker_id) ?? {}, nip = digits(w.z_nip), z = L.zadanieUsuniecia(pc, w.worker_name ?? "pracownik", w.z_nazwa ?? "", t.data!);
+    n++;
+    if (dry) { info.zadania.push({ ...z, assignee: "" }); continue; }
+    const kad = kadrowi.get(nip);
+    let assignee = kad ? await rpc("portal_pracownik_po_aliasie", { p_alias: kad }) : "";
+    if (!assignee) assignee = await rpc("portal_pracownik_domyslny", { p_dzial: "kadry" });
+    if (!assignee) { info.bez_osoby++; continue; }
+    const r = await db("portal_zadania?on_conflict=klucz", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=minimal" }, body: JSON.stringify({ ...z, klucz: z.klucz + ":" + t.data, assignee, created_by: "system", zrodlo: "reczne", termin: plusDni(dzis, 7), pilne: true }) });
+    if (!r.ok) { console.error("zadanie usuniecia", r.status, (await r.text()).slice(0, 200)); continue; }
+    await r.body?.cancel();
+    if (!(pc as Any).zadanie_at) await (await patch(`akta_podczesci?id=eq.${pc.id}`, { zadanie_at: new Date().toISOString() })).body?.cancel();
+  }
+  return n;
+}
+
+// ---------------------------------------------------------------- sub-parts: removal
+/** Removes a whole sub-part (§ 4 ust. 3–4): its files and rows, its pages in the original scan the documents were cut
+ *  from (the original keeps the rest), then numbers the remaining sub-parts of that part again. The trail keeps only the
+ *  part, the number and how many files went — nothing of the penalty or of the check. */
+async function usunPodczesc(pc: Any, kto: string, dzis: string): Promise<{ dokumentow: number; zrodel: number; zrodel_niezmienionych: number; przenumerowano: number }> {
+  const docs = await rows(`akta_dokumenty?podczesc=eq.${pc.id}&select=id,path,rodzic,zakres,mime`);
+  const doZrodel = new Map<string, string[]>();
+  for (const d of docs) {
+    await usunPlik(AKTA, d.path);
+    if (d.rodzic) doZrodel.set(d.rodzic, [...(doZrodel.get(d.rodzic) ?? []), d.zakres]);
+  }
+  if (docs.length) await (await db(`akta_dokumenty?id=in.(${docs.map((d) => d.id).join(",")})`, { method: "DELETE" })).body?.cancel();
+  // the original scans still hold these pages: they are cut out (a scan left empty goes as a whole)
+  let zrodel = 0, niezm = 0;
+  for (const [id, zakresy] of doZrodel) {
+    const s = (await rows(`akta_dokumenty?id=eq.${id}&select=id,path,mime,status,ai`))[0];
+    if (!s) continue;
+    try {
+      if (s.mime !== "application/pdf") throw new Error("nie PDF");
+      const f = await st(`object/${AKTA}/${sciezka(s.path)}`);
+      if (!f.ok) { await f.body?.cancel(); throw new Error("brak pliku"); }
+      const { PDFDocument } = await import("npm:pdf-lib@1.17.1");
+      const pdf = await PDFDocument.load(new Uint8Array(await f.arrayBuffer()), { ignoreEncryption: false });
+      const usun = L.stronyDoUsuniecia(zakresy, pdf.getPageCount());
+      if (!usun.length) throw new Error("brak zakresu stron");
+      if (usun.length >= pdf.getPageCount()) { await usunPlik(AKTA, s.path); await (await db(`akta_dokumenty?id=eq.${s.id}`, { method: "DELETE" })).body?.cancel(); zrodel++; continue; }
+      for (const i of [...usun].reverse()) pdf.removePage(i);
+      const bytes: Uint8Array = await pdf.save();
+      const up = await st(`object/${AKTA}/${sciezka(s.path)}`, { method: "POST", headers: { "Content-Type": "application/pdf", "x-upsert": "true" }, body: bytes as BodyInit });
+      if (!up.ok) throw new Error("zapis " + up.status);
+      await up.body?.cancel();
+      await (await patch(`akta_dokumenty?id=eq.${s.id}`, { rozmiar: bytes.length, strony: pdf.getPageCount(), ai: { ...(s.ai ?? {}), usuniete_strony: ((s.ai ?? {}).usuniete_strony ?? 0) + usun.length } })).body?.cancel();
+      zrodel++;
+    } catch (e) {
+      console.error("zrodlo podczesci", id, (e as Error)?.message);
+      niezm++;
+    }
+  }
+  // a check that was the ground for this penalty goes with it (art. 22¹c § 7 KP): due today
+  if (pc.czesc === "D") await (await patch(`akta_podczesci?kara_id=eq.${pc.id}&usun_od=is.null`, { usun_od: dzis })).body?.cancel();
+  await (await db(`akta_podczesci?id=eq.${pc.id}`, { method: "DELETE" })).body?.cancel();
+  // the next ones take the following numbers (ascending: a number is free before it is taken)
+  const dalej = await rows(`akta_podczesci?worker_id=eq.${pc.worker_id}&czesc=eq.${pc.czesc}&nr=gt.${pc.nr}&select=id,nr&order=nr`);
+  for (const x of dalej.sort((a, b) => a.nr - b.nr)) await (await patch(`akta_podczesci?id=eq.${x.id}`, { nr: x.nr - 1 })).body?.cancel();
+  // the task about it is done
+  await (await patch(`portal_zadania?klucz=like.${enc("akta_usun:" + pc.id + ":*")}&status=in.(nowe,w_toku)`, { status: "zrobione", done_at: new Date().toISOString(), done_by: kto })).body?.cancel();
+  return { dokumentow: docs.length, zrodel, zrodel_niezmienionych: niezm, przenumerowano: dalej.length };
+}
+
+// ---------------------------------------------------------------- the access log
+async function dziennik(body: Any): Promise<{ wiersze: L.WierszDziennika[]; osoby_kto: string[]; wiecej: boolean }> {
+  const od = isDate(body.od) ? body.od : null, doD = isDate(body.do) ? body.do : null;
+  const akcje = typeof body.akcja === "string" && L.DZIENNIK[body.akcja] ? [body.akcja] : Object.keys(L.DZIENNIK);
+  const MAX = 3000;
+  const q = [`akcja=in.(${akcje.join(",")})`, od ? `at=gte.${enc(L.polnocPl(od))}` : "", doD ? `at=lt.${enc(L.polnocPl(L.dzienPo(doD)))}` : "",
+    typeof body.kto === "string" && body.kto.trim() ? `kto=eq.${enc(body.kto.trim().slice(0, 200))}` : "", `select=at,akcja,kto,skan_id,info&order=at.desc&limit=${MAX}`].filter(Boolean).join("&");
+  const log = await rows(`akta_skany_log?${q}`);
+  const ids = new Set<string>(), osobyId = new Set<string>();
+  for (const w of log) {
+    const i = w.info ?? {};
+    for (const x of [...(Array.isArray(i.ids) ? i.ids : []), i.dokument_id, w.akcja === "przyjeto" ? w.skan_id : null]) if (typeof x === "string" && UUID.test(x)) ids.add(x);
+    for (const x of [...(Array.isArray(i.osoby) ? i.osoby : []), i.worker_id, i.z?.worker_id, i.na?.worker_id]) if (typeof x === "string" && UUID.test(x)) osobyId.add(x);
+  }
+  const docs = new Map<string, Any>(), lista = [...ids];
+  for (let k = 0; k < lista.length; k += 150) for (const d of await rows(`akta_dokumenty?id=in.(${lista.slice(k, k + 150).join(",")})&select=id,nazwa,rodzaj,worker_id`)) { docs.set(d.id, d); if (d.worker_id) osobyId.add(d.worker_id); }
+  const osoby = new Map<string, string>(), lo = [...osobyId];
+  for (let k = 0; k < lo.length; k += 150) for (const w of await rows(`zatrudnienie_zgloszenia?id=in.(${lo.slice(k, k + 150).join(",")})&select=id,worker_name`)) osoby.set(w.id, w.worker_name ?? "");
+  let wiersze = log.map((w) => L.wierszDziennika(w, docs, osoby)).filter((x): x is L.WierszDziennika => !!x);
+  if (UUID.test(body.worker_id ?? "")) wiersze = wiersze.filter((r) => r.osoby.some((o) => o.id === body.worker_id));
+  return { wiersze: wiersze.slice(0, 1000), osoby_kto: [...new Set(log.map((w) => String(w.kto)))].sort(), wiecej: log.length >= MAX || wiersze.length > 1000 };
 }
 async function zdrowie(): Promise<string[]> {
   const problems: string[] = [];
@@ -897,7 +1008,15 @@ Deno.serve(async (req) => {
       if (zla) return json({ error: zla }, 400, origin);
       if (body.worker_id != null && !UUID.test(body.worker_id)) return json({ error: "Nieprawidłowe żądanie." }, 400, origin);
       if (body.czesc != null && !L.CZESC.test(body.czesc)) return json({ error: "Wybierz część akt." }, 400, origin);
-      if (body.worker_id == null && body.czesc == null) return json({ error: "Wybierz, dokąd przenieść dokumenty." }, 400, origin);
+      if (body.podczesc_id !== undefined && body.podczesc_id !== null && !UUID.test(body.podczesc_id)) return json({ error: "Nieprawidłowe żądanie." }, 400, origin);
+      if (body.worker_id == null && body.czesc == null && body.podczesc_id === undefined) return json({ error: "Wybierz, dokąd przenieść dokumenty." }, 400, origin);
+      // a sub-part says the person and the part itself
+      let pc: Any = null;
+      if (body.podczesc_id) {
+        pc = (await rows(`akta_podczesci?id=eq.${body.podczesc_id}&select=id,worker_id,czesc,nr`))[0];
+        if (!pc) return json({ error: "Nie ma takiej podczęści." }, 404, origin);
+        body.worker_id = pc.worker_id; body.czesc = pc.czesc;
+      }
       let worker: L.Cel["worker"] = null;
       if (body.worker_id != null) {
         const w = (await rows(`zatrudnienie_zgloszenia?id=eq.${body.worker_id}&select=id,worker_name,payload->>z_nip,payload->>z_nazwa`))[0];
@@ -905,10 +1024,10 @@ Deno.serve(async (req) => {
         worker = { id: w.id, worker_name: w.worker_name ?? null, nip: digits(w.z_nip) || null, firma: w.z_nazwa ?? null };
       }
       const ids: string[] = body.ids;
-      const docs = await rows(`akta_dokumenty?id=in.(${ids.join(",")})&select=id,status,worker_id,worker_name,czesc,rodzic`);
-      const plan = L.planPrzeniesienia(docs, ids, { worker, czesc: body.czesc ?? null });
+      const docs = await rows(`akta_dokumenty?id=in.(${ids.join(",")})&select=id,status,worker_id,worker_name,czesc,rodzic,podczesc`);
+      const plan = L.planPrzeniesienia(docs, ids, { worker, czesc: body.czesc ?? null, ...(body.podczesc_id !== undefined ? { podczesc: body.podczesc_id ?? null } : {}) });
       if (!plan.zmiany.length) return json({ ok: true, przeniesiono: 0, pominiete: plan.pominiete }, 200, origin);
-      const pola: Any = { ...(worker ? { worker_id: worker.id, worker_name: worker.worker_name, nip: worker.nip, firma: worker.firma } : {}), ...(body.czesc != null ? { czesc: body.czesc } : {}) };
+      const pola: Any = { ...(worker ? { worker_id: worker.id, worker_name: worker.worker_name, nip: worker.nip, firma: worker.firma } : {}), ...(body.czesc != null ? { czesc: body.czesc } : {}), podczesc: body.podczesc_id ?? null };
       // one statement for all of them; a document taken out of the file meanwhile is left alone
       const r = await patch(`akta_dokumenty?id=in.(${plan.zmiany.map((z) => z.id).join(",")})&status=eq.przypisany`, pola, true);
       if (!r.ok) { console.error("przenies", r.status); await r.body?.cancel(); return json({ error: "Nie udało się przenieść dokumentów." }, 502, origin); }
@@ -920,8 +1039,11 @@ Deno.serve(async (req) => {
         await rows(`akta_dokumenty?id=in.(${rodzice.join(",")})&select=id,status,worker_id`),
         await rows(`akta_dokumenty?rodzic=in.(${rodzice.join(",")})&select=id,rodzic,status,worker_id`)) : [];
       for (const s of zrodla) await (await patch(`akta_dokumenty?id=eq.${s.id}&status=eq.zrodlo`, { worker_id: worker!.id, worker_name: worker!.worker_name, nip: worker!.nip, firma: worker!.firma })).body?.cancel();
+      // the trail names sub-parts as the file does ("D1"), not by their ids
+      const stare = [...new Set(zmiany.map((z) => z.z.podczesc).filter(Boolean))] as string[];
+      const etykieta = new Map((stare.length ? await rows(`akta_podczesci?id=in.(${stare.join(",")})&select=id,czesc,nr`) : []).map((x) => [x.id, x.czesc + x.nr]));
       const log = [
-        ...zmiany.map((z) => ({ akcja: "przeniesiono", kto: me, skan_id: null, link_id: null, info: { dokument_id: z.id, droga: "teczki", z: z.z, na: z.na } })),
+        ...zmiany.map((z) => ({ akcja: "przeniesiono", kto: me, skan_id: null, link_id: null, info: { dokument_id: z.id, droga: "teczki", z: { ...z.z, podczesc: etykieta.get(z.z.podczesc ?? "") ?? null }, na: { ...z.na, podczesc: pc ? pc.czesc + pc.nr : null } } })),
         ...zrodla.map((s) => ({ akcja: "przeniesiono", kto: me, skan_id: null, link_id: null, info: { dokument_id: s.id, droga: "zrodlo", z: { worker_id: s.z }, na: { worker_id: s.worker_id } } })),
       ];
       const lg = await db("akta_skany_log", { method: "POST", body: JSON.stringify(log) });
@@ -948,6 +1070,55 @@ Deno.serve(async (req) => {
       if (!pliki.length) return json({ error: "Nie udało się otworzyć plików." }, 502, origin);
       await wpis(cel.log, me, null, { dokumentow: pliki.length, osoby: [...new Set(docs.map((d) => d.worker_id).filter(Boolean))], ids: pliki.map((p) => p.id).slice(0, 500) });
       return json({ ok: true, pliki, wazne_s: cel.ttl }, 200, origin);
+    }
+
+    // ---- sub-parts of a personnel file (§ 4 ust. 2–4): A1…, D1 a penalty, E1 a check
+    if (akcja === "podczesc_nowa") {
+      if (!UUID.test(body.worker_id ?? "")) return json({ error: "Nieprawidłowe żądanie." }, 400, origin);
+      if (!L.PODCZESC.test(body.czesc ?? "")) return json({ error: "Podczęści zakłada się w częściach A–E." }, 400, origin);
+      const p = L.polaPodczesci({ data: body.data ?? null, ...body }, body.czesc);
+      if (!p.ok) return json({ error: p.error }, 400, origin);
+      if (!(await rows(`zatrudnienie_zgloszenia?id=eq.${body.worker_id}&select=id`)).length) return json({ error: "Nie ma takiej osoby w Rejestrze." }, 404, origin);
+      if (p.pola.kara_id && !(await rows(`akta_podczesci?id=eq.${p.pola.kara_id}&worker_id=eq.${body.worker_id}&czesc=eq.D&select=id`)).length) return json({ error: "Wybierz karę tej samej osoby." }, 400, origin);
+      for (let proba = 0; proba < 3; proba++) {
+        const ost = (await rows(`akta_podczesci?worker_id=eq.${body.worker_id}&czesc=eq.${body.czesc}&select=nr&order=nr.desc&limit=1`))[0];
+        const nr = (ost?.nr ?? 0) + 1;
+        const r = await db("akta_podczesci", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ ...p.pola, worker_id: body.worker_id, czesc: body.czesc, nr, created_by: me }) });
+        if (r.status === 409) { await r.body?.cancel(); continue; } // someone took the number a moment ago
+        if (!r.ok) { console.error("podczesc", r.status, (await r.text()).slice(0, 200)); return json({ error: "Nie udało się utworzyć podczęści." }, 502, origin); }
+        const pc = (await r.json())[0];
+        await wpis("podczesc_utworzona", me, null, { worker_id: pc.worker_id, czesc: pc.czesc, nr: pc.nr });
+        return json({ ok: true, podczesc: pc }, 200, origin);
+      }
+      return json({ error: "Spróbuj jeszcze raz." }, 409, origin);
+    }
+    if (akcja === "podczesc_zmien" || akcja === "podczesc_usun") {
+      if (!UUID.test(body.id ?? "")) return json({ error: "Nieprawidłowe żądanie." }, 400, origin);
+      const pc = (await rows(`akta_podczesci?id=eq.${body.id}&select=*`))[0];
+      if (!pc) return json({ error: "Nie ma takiej podczęści." }, 404, origin);
+      if (akcja === "podczesc_zmien") {
+        const p = L.polaPodczesci(body, pc.czesc);
+        if (!p.ok) return json({ error: p.error }, 400, origin);
+        if (p.pola.kara_id && !(await rows(`akta_podczesci?id=eq.${p.pola.kara_id}&worker_id=eq.${pc.worker_id}&czesc=eq.D&select=id`)).length) return json({ error: "Wybierz karę tej samej osoby." }, 400, origin);
+        const klucze = Object.keys(p.pola);
+        if (!klucze.length) return json({ ok: true, podczesc: pc }, 200, origin);
+        // another day of removal: the next task is due on that day
+        const r = await patch(`akta_podczesci?id=eq.${pc.id}`, { ...p.pola, ...(klucze.some((k) => k !== "nazwa") ? { zadanie_at: null } : {}) }, true);
+        if (!r.ok) { await r.body?.cancel(); return json({ error: "Nie udało się zapisać." }, 502, origin); }
+        await wpis("podczesc_zmieniona", me, null, { worker_id: pc.worker_id, czesc: pc.czesc, nr: pc.nr, pola: klucze });
+        return json({ ok: true, podczesc: (await r.json())[0] }, 200, origin);
+      }
+      if (body.potwierdz !== true) return json({ error: "Potwierdź usunięcie podczęści." }, 400, origin);
+      const dzis = today(), t = L.terminUsuniecia(pc, await rows(`akta_podczesci?worker_id=eq.${pc.worker_id}&select=id,worker_id,czesc,nr,data,kara_id,postepowanie,usun_od`));
+      const out = await usunPodczesc(pc, me, dzis);
+      await wpis("podczesc_usunieta", me, null, { worker_id: pc.worker_id, czesc: pc.czesc, nr: pc.nr, dokumentow: out.dokumentow, zrodel: out.zrodel, zrodel_niezmienionych: out.zrodel_niezmienionych, przed_terminem: !t.data || t.data > dzis });
+      return json({ ok: true, ...out }, 200, origin);
+    }
+    // ---- the access log (Dziennik dostępu): who opened, downloaded, moved or removed which documents of whom
+    if (akcja === "dziennik") {
+      const d = await dziennik(body);
+      if (body.csv === true) return json({ ok: true, csv: L.dziennikCsv(d.wiersze), wiecej: d.wiecej }, 200, origin);
+      return json({ ok: true, ...d }, 200, origin);
     }
 
     if (!UUID.test(body.id ?? "")) return json({ error: "Nieprawidłowe żądanie." }, 400, origin);

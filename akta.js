@@ -42,11 +42,11 @@
   var STAN = { ok: 'komplet', brak: 'braki', konczy: 'kończy się (≤ 30 dni)', niewazny: 'nieważny dokument', pusta: 'bez skanów' };
   var STAN_POZ = { jest: 'jest', brak: 'brak', niewazny: 'nieważny', konczy_sie: 'kończy się' };
   var MIES = ['styczeń', 'luty', 'marzec', 'kwiecień', 'maj', 'czerwiec', 'lipiec', 'sierpień', 'wrzesień', 'październik', 'listopad', 'grudzień'];
-  var TABS = [['teczki', 'Teczki'], ['sprawdzenie', 'Do sprawdzenia'], ['kompletnosc', 'Kompletność'], ['ustawienia', 'Link i ustawienia'], ['raport', 'Raport skanowania']];
+  var TABS = [['teczki', 'Teczki'], ['sprawdzenie', 'Do sprawdzenia'], ['kompletnosc', 'Kompletność'], ['dziennik', 'Dziennik dostępu'], ['ustawienia', 'Link i ustawienia'], ['raport', 'Raport skanowania']];
   // what the list needs of a document; the reading (spis, ai) only for what waits for a person and for editing
-  var KOL = 'id,path,nazwa,mime,rozmiar,status,nip,firma,worker_id,worker_name,czesc,rodzaj,data_dok,strony,uwagi,created_at,rodzic,zakres,sprawdzil,typ:spis->0->>typ,wazny_do:spis->0->>wazny_do,podzial:ai->podzial->czesci';
+  var KOL = 'id,path,nazwa,mime,rozmiar,status,nip,firma,worker_id,worker_name,czesc,rodzaj,data_dok,strony,uwagi,created_at,rodzic,zakres,sprawdzil,podczesc,typ:spis->0->>typ,wazny_do:spis->0->>wazny_do,podzial:ai->podzial->czesci';
 
-  var rows = [], workers = [], kompl = null, tab = 'teczki', me = '', editing = null, picked = null, zHasha = false, wanted = null;
+  var rows = [], pcs = [], workers = [], kompl = null, tab = 'teczki', me = '', editing = null, picked = null, zHasha = false, wanted = null;
   var ex = { q: '', braki: false, terminy: false, open: {}, sel: null, lista: [], otwarty: null, zazn: {}, dq: '', rok: '', mies: '', sort: 'chron', msg: '', glowa: '' };
 
   // Uprawnienia szczegółowe (portal-shell.js: PortalUpr): buttons of a switched-off function carry data-upr and are
@@ -90,6 +90,9 @@
       out = out.concat(r.data || []);
       if (!r.data || r.data.length < 1000) break;
     }
+    // sub-parts (A1…, D1 a penalty, E1 a check); before the migration the table is missing and the files work without them
+    var pc = await window.sb.from('akta_podczesci').select('id,worker_id,czesc,nr,nazwa,data,kara_id,postepowanie,usun_od,zadanie_at').order('nr').limit(5000);
+    pcs = pc.error ? [] : pc.data || [];
     ex.czas = Math.round(performance.now() - t0);
     return out;
   }
@@ -184,6 +187,7 @@
     return TABS.filter(function (t) {
       if (t[0] === 'kompletnosc') return !!s;
       if (t[0] === 'ustawienia') return inf.admin;
+      if (t[0] === 'dziennik') return !!window.AktaDziennik && uprMoze('kadry.akta.dziennik');
       if (t[0] === 'raport') return inf.admin && !!window.AktaRaport;
       return true;
     });
@@ -196,7 +200,7 @@
     if (zHasha && wanted && tabs.some(function (t) { return t[0] === wanted; })) { tab = wanted; wanted = null; }
     if (!tabs.some(function (t) { return t[0] === tab; })) tab = 'teczki';
     var s = S(), z = s ? s.zakladki() : [], ile = function (k) { var x = z.filter(function (t) { return t[0] === k; })[0]; return x ? x[2] : 0; };
-    var liczby = { teczki: '', sprawdzenie: doSprawdzenia().length + (Number(ile('skany')) || 0), kompletnosc: '', ustawienia: '', raport: '' };
+    var liczby = { teczki: '', sprawdzenie: doSprawdzenia().length + (Number(ile('skany')) || 0), kompletnosc: '', dziennik: '', ustawienia: '', raport: '' };
     $('tabs').innerHTML = tabs.map(function (t) {
       return '<button type="button" role="tab" id="tab-' + t[0] + '" aria-controls="p-' + t[0] + '" aria-selected="' + (tab === t[0]) + '" tabindex="' + (tab === t[0] ? 0 : -1) + '" data-t="' + t[0] + '" class="' + (tab === t[0] ? 'on' : '') + '">' + t[1] + (liczby[t[0]] ? '<b>' + liczby[t[0]] + '</b>' : '') + '</button>';
     }).join('');
@@ -205,6 +209,7 @@
     else if (tab === 'sprawdzenie') rysujSprawdzenie();
     else if (tab === 'kompletnosc' && s) s.rysuj('kompl', $('komplList'));
     else if (tab === 'raport' && s) s.rysuj('raport', $('raportList'));
+    else if (tab === 'dziennik' && window.AktaDziennik) window.AktaDziennik.rysuj($('dziennikList'));
   }
   function ustawTab(t, cicho) {
     if (tab !== t && window.AktaPodglad && window.AktaPodglad.otwarty()) window.AktaPodglad.zamknij();
@@ -284,6 +289,28 @@
       return (a.data_dok ? 0 : 1) - (b.data_dok ? 0 : 1) || String(a.data_dok || '').localeCompare(String(b.data_dok || '')) || String(a.created_at || '').localeCompare(String(b.created_at || '')) || od(a) - od(b);
     });
   }
+  function dzisiaj() { return (kompl && kompl.dzis) || new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Warsaw' }).format(new Date()); }
+  function plusLat(d, n, dni) {
+    var p = d.split('-').map(Number), ost = new Date(Date.UTC(p[0] + n, p[1], 0)).getUTCDate();
+    return new Date(Date.UTC(p[0] + n, p[1] - 1, Math.min(p[2], ost)) + (dni || 0) * 86400000).toISOString().slice(0, 10);
+  }
+  var DATA = /^\d{4}-\d{2}-\d{2}$/;
+  /** From when a sub-part D / E must or may leave the file — the same rule as terminUsuniecia in skany/logic.ts (the
+   *  server's daily task follows that one): D a year and a day after the penalty (art. 113 KP), E a year after the check
+   *  (art. 22¹c § 6), with its penalty (§ 7), after a proceeding (§ 8, HR enters the day); a day HR entered wins. */
+  function terminUsuniecia(pc, wszystkie, gl) {
+    if (pc.czesc !== 'D' && pc.czesc !== 'E') return { data: null, powod: '' };
+    if (DATA.test(pc.usun_od || '')) return { data: pc.usun_od, powod: 'data ustalona przez kadry' };
+    if (pc.czesc === 'D') return DATA.test(pc.data || '') ? { data: plusLat(pc.data, 1, 1), powod: 'rok od ukarania (art. 113 KP)' } : { data: null, powod: 'wpisz datę ukarania' };
+    if (pc.postepowanie) return { data: null, powod: 'do prawomocnego zakończenia postępowania — wpisz datę, gdy się zakończy' };
+    var kara = pc.kara_id ? (wszystkie || []).filter(function (x) { return x.id === pc.kara_id && x.czesc === 'D'; })[0] : null;
+    if (kara && (gl || 0) < 2) { var t = terminUsuniecia(kara, wszystkie, (gl || 0) + 1); return { data: t.data, powod: t.data ? 'razem z karą (art. 22¹c § 7 KP)' : 'razem z karą — ' + t.powod }; }
+    return DATA.test(pc.data || '') ? { data: plusLat(pc.data, 1), powod: 'rok od kontroli (art. 22¹c § 6 KP)' } : { data: null, powod: 'wpisz datę kontroli' };
+  }
+  function tytulPc(x) {
+    var rodz = x.pc.czesc === 'D' ? 'kara porządkowa' : x.pc.czesc === 'E' ? 'kontrola trzeźwości / na obecność środków' : 'wydzielona część ' + x.pc.czesc;
+    return 'Część ' + x.oz + ' — ' + (x.pc.nazwa ? x.pc.nazwa + ' (' + rodz + ')' : rodz) + (x.pc.data ? ', ' + (x.pc.czesc === 'D' ? 'ukarano ' : x.pc.czesc === 'E' ? 'kontrola z ' : 'z dnia ') + pl(x.pc.data) : '');
+  }
   function czescDok(d) { return ORDER.indexOf(d.czesc) !== -1 ? d.czesc : 'B'; }
   function tekstDok(d) { return norm([d.rodzaj, d.nazwa, d.typ || '', d.uwagi || ''].join(' ')); }
   function umowaTxt(w) { return w.k && w.k.umowa === 'praca' ? 'umowa o pracę' : w.k && w.k.umowa === 'zlecenie' ? 'umowa zlecenie' : ''; }
@@ -311,12 +338,25 @@
         w.czesci = ORDER.filter(function (p) {
           return stale.indexOf(p) !== -1 || w.docs.some(function (d) { return czescDok(d) === p; }) || pz.some(function (x) { return x.czesc === p; });
         }).map(function (p) {
-          var docs = porzadek(w.docs.filter(function (d) { return czescDok(d) === p; })), pp = pz.filter(function (x) { return x.czesc === p; });
-          docs.forEach(function (d, i) { d._nr = i + 1; d._cz = p; }); // numbering restarts in every part (§ 4 ust. 1)
-          return { cz: p, docs: docs, pozycje: pp, stan: pp.length ? stanPozycji(pp) : docs.length ? 'ok' : '' };
+          var wszystkie = porzadek(w.docs.filter(function (d) { return czescDok(d) === p; })), pp = pz.filter(function (x) { return x.czesc === p; });
+          // sub-parts of this part (§ 4 ust. 2–4): each its own order, numbering and list; the rest stays in the part
+          var podcz = pcs.filter(function (x) { return x.worker_id === w.id && x.czesc === p; }).sort(function (a, b) { return a.nr - b.nr; }).map(function (x) {
+            var t = terminUsuniecia(x, pcs), dni = t.data ? Math.round((Date.parse(t.data) - Date.parse(dzisiaj())) / 86400000) : null;
+            var sd = wszystkie.filter(function (d) { return d.podczesc === x.id; });
+            sd.forEach(function (d, i) { d._nr = i + 1; d._cz = p; d._pc = x; });
+            return { pc: x, oz: p + x.nr, docs: sd, termin: t, stan: dni === null ? '' : dni <= 0 ? 'niewazny' : dni <= 30 ? 'konczy' : 'ok', dni: dni };
+          });
+          var znane = {}; podcz.forEach(function (x) { znane[x.pc.id] = 1; });
+          var docs = wszystkie.filter(function (d) { return !znane[d.podczesc]; });
+          docs.forEach(function (d, i) { d._nr = i + 1; d._cz = p; d._pc = null; }); // numbering restarts in every part (§ 4 ust. 1)
+          var stan = pp.length ? stanPozycji(pp) : wszystkie.length ? 'ok' : '';
+          podcz.forEach(function (x) { if (x.stan === 'niewazny' || x.stan === 'konczy') stan = gorszy(stan, x.stan); });
+          return { cz: p, docs: docs, wszystkie: wszystkie, podcz: podcz, pozycje: pp, stan: stan };
         });
+        w.doUsuniecia = []; w.czesci.forEach(function (c) { c.podcz.forEach(function (x) { if (x.dni !== null && x.dni <= 30) w.doUsuniecia.push(x); }); });
         w.stan = !w.k ? '' : !w.k.dokumentow && !w.docs.length ? 'pusta' : stanPozycji(pz);
-        w.terminy = pz.some(function (x) { return x.stan === 'konczy_sie' || x.stan === 'niewazny'; });
+        w.terminy = pz.some(function (x) { return x.stan === 'konczy_sie' || x.stan === 'niewazny'; }) || w.doUsuniecia.length > 0;
+        if (w.doUsuniecia.length && w.stan) { var st0 = w.stan; w.stan = gorszy(w.stan, w.doUsuniecia.some(function (x) { return x.dni <= 0; }) ? 'niewazny' : 'konczy'); w.stanUsun = w.stan !== st0; }
         w.braki = pz.some(function (x) { return x.stan !== 'jest' && (x.poziom === 'wymagany' || x.stan === 'niewazny' || x.stan === 'konczy_sie'); }) || w.stan === 'pusta';
         w.tekst = norm([f.nazwa, f.nip, w.nazwa].join(' ')) + ' ' + w.docs.map(tekstDok).join(' ');
         w.f = f;
@@ -351,7 +391,8 @@
   // ---------------- Teczki: the tree ----------------
   var M = [];
   function mk(s, tytul) { return s ? '<i class="mk ' + s + '" title="' + esc(tytul || STAN[s]) + '" aria-hidden="true"></i>' : '<i class="mk" style="visibility:hidden" aria-hidden="true"></i>'; }
-  function selKey() { var s = ex.sel; return !s ? '' : s.p ? 'p|' + s.w + '|' + s.p : s.w ? 'w|' + s.w : 'f|' + s.f; }
+  function selKey() { var s = ex.sel; return !s ? '' : s.s ? 's|' + s.w + '|' + s.s : s.p ? 'p|' + s.w + '|' + s.p : s.w ? 'w|' + s.w : 'f|' + s.f; }
+  function lisc(k) { return /^[ps]\|/.test(k); } // a part or a sub-part: nothing to open below it
   function rysujTeczki() {
     M = model();
     var filtr = !!(ex.q || ex.braki || ex.terminy);
@@ -371,7 +412,11 @@
         if (!wo) return;
         w.czesci.forEach(function (c) {
           var pk = 'p|' + w.id + '|' + c.cz;
-          h.push('<div class="ti l3' + (sk === pk ? ' on' : '') + (c.docs.length ? '' : ' pusta') + '" role="treeitem" aria-level="3" aria-selected="' + (sk === pk) + '" tabindex="-1" data-tk="' + esc(pk) + '" data-f="' + esc(f.key) + '" title="' + esc(TYTUL[c.cz]) + '"><span class="tw"></span>' + mk(c.stan) + '<span class="tn">' + esc(KROTKO[c.cz]) + '</span><span class="tc">' + c.docs.length + '</span></div>');
+          h.push('<div class="ti l3' + (sk === pk ? ' on' : '') + (c.docs.length ? '' : ' pusta') + '" role="treeitem" aria-level="3" aria-selected="' + (sk === pk) + '" tabindex="-1" data-tk="' + esc(pk) + '" data-f="' + esc(f.key) + '" title="' + esc(TYTUL[c.cz]) + '"><span class="tw"></span>' + mk(c.stan) + '<span class="tn">' + esc(KROTKO[c.cz]) + '</span><span class="tc">' + c.wszystkie.length + '</span></div>');
+          c.podcz.forEach(function (x) {
+            var skk = 's|' + w.id + '|' + x.pc.id;
+            h.push('<div class="ti l4' + (sk === skk ? ' on' : '') + (x.docs.length ? '' : ' pusta') + '" role="treeitem" aria-level="4" aria-selected="' + (sk === skk) + '" tabindex="-1" data-tk="' + esc(skk) + '" data-f="' + esc(f.key) + '" title="' + esc(tytulPc(x)) + '"><span class="tw"></span>' + mk(x.stan, x.termin.data ? 'do usunięcia od ' + pl(x.termin.data) : '') + '<span class="tn">' + esc(x.oz + (x.pc.nazwa ? ' — ' + x.pc.nazwa : '')) + '</span><span class="tc">' + x.docs.length + '</span></div>');
+          });
         });
       });
     });
@@ -385,11 +430,13 @@
   function znajdz(sel) {
     var f = null, w = null;
     M.forEach(function (x) { if (sel.f && x.key === sel.f) f = x; if (sel.w && x.w[sel.w]) { f = x; w = x.w[sel.w]; } });
-    return { f: f, w: w, c: w && sel.p ? w.czesci.filter(function (c) { return c.cz === sel.p; })[0] : null };
+    var c = w && sel.p ? w.czesci.filter(function (c) { return c.cz === sel.p; })[0] : null;
+    return { f: f, w: w, c: c, s: c && sel.s ? c.podcz.filter(function (x) { return x.pc.id === sel.s; })[0] || null : null };
   }
   function wybierz(k, f, fokus) {
     var p = k ? k.split('|') : [];
-    var nowy = !k ? null : p[0] === 'f' ? { f: p[1] } : p[0] === 'w' ? { f: f, w: p[1] } : { f: f, w: p[1], p: p[2] };
+    var sp = p[0] === 's' ? pcs.filter(function (x) { return x.id === p[2]; })[0] : null;
+    var nowy = !k ? null : p[0] === 'f' ? { f: p[1] } : p[0] === 'w' ? { f: f, w: p[1] } : sp ? { f: f, w: p[1], p: sp.czesc, s: sp.id } : { f: f, w: p[1], p: p[2] };
     // another person: the ticks of the previous one go (moving them by mistake would be easy)
     if (!nowy || !ex.sel || nowy.w !== ex.sel.w) { ex.zazn = {}; ex.dq = ''; ex.dqRaw = ''; ex.rok = ''; ex.mies = ''; }
     ex.sel = nowy; ex.msg = '';
@@ -405,8 +452,8 @@
     var t = e.target.closest('[data-go-tab]'); if (t) return ustawTab(t.getAttribute('data-go-tab'));
     var it = e.target.closest('.ti'); if (!it) return;
     var k = it.getAttribute('data-tk');
-    if (e.target.closest('.tw') || (k[0] !== 'p' && selKey() === k)) przelacz(k);
-    else if (k[0] !== 'p' && !ex.open[k]) ex.open[k] = true;
+    if (e.target.closest('.tw') || (!lisc(k) && selKey() === k)) przelacz(k);
+    else if (!lisc(k) && !ex.open[k]) ex.open[k] = true;
     wybierz(k, it.getAttribute('data-f'), false);
   });
   $('tree').addEventListener('keydown', function (e) {
@@ -419,15 +466,15 @@
     else if (e.key === 'End') { e.preventDefault(); idz(all[all.length - 1]); }
     else if (e.key === 'ArrowRight') {
       e.preventDefault();
-      if (k[0] !== 'p' && !ex.open[k]) { ex.open[k] = true; wybierz(k, it.getAttribute('data-f'), true); } else idz(all[i + 1]);
+      if (!lisc(k) && !ex.open[k]) { ex.open[k] = true; wybierz(k, it.getAttribute('data-f'), true); } else idz(all[i + 1]);
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault();
-      if (k[0] !== 'p' && ex.open[k]) { ex.open[k] = false; wybierz(k, it.getAttribute('data-f'), true); return; }
+      if (!lisc(k) && ex.open[k]) { ex.open[k] = false; wybierz(k, it.getAttribute('data-f'), true); return; }
       var lvl = Number(it.getAttribute('aria-level'));
       for (var j = i - 1; j >= 0; j--) if (Number(all[j].getAttribute('aria-level')) < lvl) return idz(all[j]);
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      if (k[0] !== 'p') { przelacz(k); wybierz(k, it.getAttribute('data-f'), true); }
+      if (!lisc(k)) { przelacz(k); wybierz(k, it.getAttribute('data-f'), true); }
       else { var pierwszy = $('exDocs').querySelector('.dr[data-id]'); if (pierwszy) pierwszy.focus(); }
     }
   });
@@ -458,7 +505,7 @@
     var l = ['<a data-go="">Teczki</a>'];
     if (z.f) l.push('<a data-go="f|' + esc(z.f.key) + '">' + esc(z.f.nazwa) + '</a>');
     if (z.w) l.push('<a data-go="w|' + esc(z.w.id) + '">' + esc(z.w.nazwa) + '</a>');
-    if (z.c) l.push(AKTA[z.c.cz] ? 'Akta osobowe › część ' + z.c.cz : esc(KROTKO[z.c.cz]));
+    if (z.c) l.push(z.s ? 'Akta osobowe › <a data-go="p|' + esc(z.w.id) + '|' + z.c.cz + '">część ' + z.c.cz + '</a> › ' + esc(z.s.oz) : AKTA[z.c.cz] ? 'Akta osobowe › część ' + z.c.cz : esc(KROTKO[z.c.cz]));
     return '<nav class="crumb" aria-label="Ścieżka">' + l.join(' › ') + '</nav>';
   }
   function filtryHtml(docs) {
@@ -491,8 +538,8 @@
     $('exR').classList.toggle('dropok', !!z.w && moznaDodac() && !/^n:/.test(z.w.id));
   }
   function glowaHtml(z) {
-    var tb = function (dodaj) {
-      return '<div class="tb">' + (dodaj ? '<button type="button" class="mini ok" data-t="dodaj" data-upr="kadry.akta.dodaj">+ Dodaj dokumenty</button>' : '') +
+    var tb = function (dodaj, extra) {
+      return '<div class="tb">' + (dodaj ? '<button type="button" class="mini ok" data-t="dodaj" data-upr="kadry.akta.dodaj">+ Dodaj dokumenty</button>' : '') + (extra || '') +
         (z.w && z.w.docs.length ? '<button type="button" class="mini" data-t="zip">Pobierz teczkę (ZIP)</button><button type="button" class="mini" data-t="pdf">Teczka w jednym PDF</button><button type="button" class="mini" data-t="wykaz">Drukuj wykaz</button>' : '') + '</div>';
     };
     var msg = '<div id="exMsg" class="exmsg" role="status">' + ex.msg + '</div>';
@@ -507,12 +554,29 @@
       var os = z.f.osoby.filter(pasuje);
       return okruszki(z) + '<div class="ex-h"><h2>' + esc(z.f.nazwa) + '</h2><span class="hint">' + (z.f.nip ? 'NIP ' + esc(z.f.nip) + ' · ' : '') + os.length + ' os.</span></div>' + msg;
     }
-    var w = z.w, c = z.c, wszystkie = c ? c.docs : w.docs;
+    var w = z.w, c = z.c, x = z.s, wszystkie = x ? x.docs : c ? c.wszystkie : w.docs, mozeW = !/^n:/.test(w.id);
     var info = [umowaTxt(w) === 'umowa zlecenie' ? 'umowa zlecenie — dokumenty poza aktami osobowymi (Z)' : umowaTxt(w), w.k && w.k.status === 'archiwum' ? 'archiwum' : '', w.docs.length + ' dok.'].filter(Boolean).join(' · ');
-    var stan = c ? c.stan || (c.docs.length ? 'ok' : '') : w.stan;
-    return okruszki(z) + '<div class="ex-h"><h2>' + esc(c ? TYTUL[c.cz] : w.nazwa) + '</h2><span>' + (stan ? '<span class="pill ' + ({ ok: 'p-ok', brak: 'p-red', niewazny: 'p-red', konczy: 'p-amber', pusta: 'p-grey' }[stan]) + '">' + STAN[stan] + '</span>' : '') + '</span></div>' +
-      '<p class="hint" style="margin:0">' + (c ? esc(w.nazwa) + ' · ' : '') + esc(info) + '</p>' + braki(c ? c.pozycje : (w.k ? w.k.pozycje : [])) +
-      tb(moznaDodac() && !/^n:/.test(w.id)) + (wszystkie.length > 1 ? filtryHtml(wszystkie) : '') + (wszystkie.length ? bulkHtml() : '') + msg;
+    var hist = uprMoze('kadry.akta.dziennik') && window.AktaDziennik && mozeW ? '<details class="hist" data-hist="' + esc(w.id) + '"><summary>Historia teczki — kto oglądał, pobierał, przenosił i usuwał</summary><div class="histb"></div></details>' : '';
+    if (x) {
+      var pcTb = '<div class="tb">' + (moznaDodac() && mozeW ? '<button type="button" class="mini ok" data-t="dodaj" data-upr="kadry.akta.dodaj">+ Dodaj dokumenty</button>' : '') +
+        '<button type="button" class="mini" data-t="pcEdytuj" data-upr="kadry.akta.edycja">Zmień dane podczęści</button>' + (x.docs.length ? '<button type="button" class="mini" data-t="wykaz">Drukuj wykaz</button>' : '') +
+        '<button type="button" class="mini del" data-t="pcUsun" data-upr="kadry.akta.edycja">Usuń podczęść…</button></div>';
+      return okruszki(z) + '<div class="ex-h"><h2>' + esc(tytulPc(x)) + '</h2><span>' + terminPill(x) + '</span></div>' +
+        '<p class="hint" style="margin:0">' + esc(w.nazwa) + ' · ' + x.docs.length + ' dok. · ' + esc(x.termin.data ? x.termin.powod : x.termin.powod || 'wydzielona część (§ 4 ust. 2 rozporządzenia) — własna numeracja i wykaz') + '</p>' +
+        pcTb + (x.docs.length > 1 ? filtryHtml(x.docs) : '') + (x.docs.length ? bulkHtml() : '') + msg + hist;
+    }
+    var stan = c ? c.stan || (c.wszystkie.length ? 'ok' : '') : w.stan;
+    var nowaPc = c && AKTA[c.cz] && mozeW ? '<button type="button" class="mini" data-t="pcNowa" data-cz="' + c.cz + '" data-upr="kadry.akta.edycja">' + (c.cz === 'D' ? '+ Nowa kara (D' + (c.podcz.length + 1) + ')' : c.cz === 'E' ? '+ Nowa kontrola (E' + (c.podcz.length + 1) + ')' : '+ Podczęść ' + c.cz + (c.podcz.length + 1)) + '</button>' : '';
+    var alerty = (c ? c.podcz.filter(function (y) { return y.dni !== null && y.dni <= 30; }) : w.doUsuniecia).map(function (y) {
+      return '<li>' + terminPill(y) + '<a data-go="s|' + esc(w.id) + '|' + esc(y.pc.id) + '">' + esc(y.oz + (y.pc.nazwa ? ' — ' + y.pc.nazwa : '')) + '</a></li>';
+    }).join('');
+    return okruszki(z) + '<div class="ex-h"><h2>' + esc(c ? TYTUL[c.cz] : w.nazwa) + '</h2><span>' + (stan ? '<span class="pill ' + ({ ok: 'p-ok', brak: 'p-red', niewazny: 'p-red', konczy: 'p-amber', pusta: 'p-grey' }[stan]) + '">' + ((c ? c.podcz.some(function (y) { return y.stan === stan && stan !== 'ok'; }) : w.stanUsun) ? (stan === 'konczy' ? 'część do usunięcia wkrótce' : 'część do usunięcia') : STAN[stan]) + '</span>' : '') + '</span></div>' +
+      '<p class="hint" style="margin:0">' + (c ? esc(w.nazwa) + ' · ' : '') + esc(info) + '</p>' + braki(c ? c.pozycje : (w.k ? w.k.pozycje : [])) + (alerty ? '<ul class="gaps">' + alerty + '</ul>' : '') +
+      tb(moznaDodac() && mozeW, nowaPc) + (wszystkie.length > 1 ? filtryHtml(wszystkie) : '') + (wszystkie.length ? bulkHtml() : '') + msg + hist;
+  }
+  function terminPill(x) {
+    if (!x.termin.data) return x.pc.czesc === 'D' || x.pc.czesc === 'E' ? '<span class="pill p-grey" title="' + esc(x.termin.powod) + '">bez daty usunięcia</span>' : '';
+    return '<span class="pill ' + (x.dni <= 0 ? 'p-red' : x.dni <= 30 ? 'p-amber' : 'p-grey') + '" title="' + esc(x.termin.powod) + '">' + (x.dni <= 0 ? 'do usunięcia (od ' + pl(x.termin.data) + ')' : 'do usunięcia od ' + pl(x.termin.data)) + '</span>';
   }
   function pustaCzesc(c, w) {
     var dod = moznaDodac() && !/^n:/.test(w.id);
@@ -532,25 +596,37 @@
         return '<div class="dr" data-go="w|' + esc(w.id) + '" tabindex="0" role="button">' + mk(w.stan) + '<div class="n"><b>' + esc(w.nazwa) + '</b><small>' + [w.docs.length + ' dok.', w.stan && STAN[w.stan], umowaTxt(w)].filter(Boolean).join(' · ') + '</small></div></div>';
       }).join('') || '<div class="empty">Brak osób.</div>';
     }
-    var w = z.w, czesci = z.c ? [z.c] : w.czesci, ile = 0;
-    var h = czesci.map(function (c) {
+    var w = z.w, czesci = z.c ? [z.c] : w.czesci, ile = 0, mozeE = moznaEdytowac() && !/^n:/.test(w.id);
+    var lista = function (docs) { return docs.map(function (d) { ex.lista.push(d); return wiersz(d, ''); }).join(''); };
+    var cbAll = function (docs, attr, label) { var wz = docs.length && docs.every(function (d) { return ex.zazn[d.id]; }); return docs.length ? '<input type="checkbox" class="cb" ' + attr + (wz ? ' checked' : '') + ' aria-label="Zaznacz wszystkie w: ' + esc(label) + '" />' : ''; };
+    // D and E: every penalty / check in a sub-part of its own; papers left loose are pointed out
+    var luzemTxt = function (c) { return c.cz === 'D' || c.cz === 'E' ? '<p class="hint uw">' + (c.cz === 'D' ? 'Każda kara powinna mieć własną wydzieloną część (D1, D2…, § 4 ust. 3)' : 'Każda kontrola powinna mieć własną wydzieloną część (E1, E2…, § 4 ust. 4)') + ' — zaznacz dokumenty i przenieś je do podczęści' + (mozeE ? ' albo utwórz nową' : '') + '.</p>' : ''; };
+    // a sub-part: its own block, numbering and list (§ 4 ust. 2–4)
+    var blok = function (c, x, bezGlowki) {
+      var docs = sortuj(x.docs.filter(filtrDok)); ile += docs.length;
+      if (filtrAktywny() && !docs.length) return '';
+      var g = bezGlowki ? '' : '<div class="ph pch">' + cbAll(docs, 'data-cbpc="' + x.pc.id + '"', x.oz) + mk(x.stan) + '<a data-go="s|' + esc(w.id) + '|' + esc(x.pc.id) + '" title="' + esc(tytulPc(x)) + '">' + esc(tytulPc(x)) + '</a>' + terminPill(x) + '<span class="tc">' + x.docs.length + '</span></div>';
+      return '<section class="cz pc" data-cz="' + c.cz + '" data-pc="' + x.pc.id + '">' + g + (lista(docs) || '<div class="pusto">Brak dokumentów w tej podczęści.' + (moznaDodac() ? ' Przeciągnij plik tutaj albo <button type="button" class="lnk" data-t="dodaj" data-cz="' + c.cz + '" data-pc="' + x.pc.id + '" data-upr="kadry.akta.dodaj">dodaj z dysku</button>.' : '') + '</div>') + '</section>';
+    };
+    var h = z.s ? blok(z.c, z.s, true) : czesci.map(function (c) {
       var docs = sortuj(c.docs.filter(filtrDok)); ile += docs.length;
-      var l = docs.map(function (d) { ex.lista.push(d); return wiersz(d, ''); });
-      var wszystkieZ = docs.length && docs.every(function (d) { return ex.zazn[d.id]; });
-      var glowka = z.c ? '' : '<div class="ph">' + (docs.length ? '<input type="checkbox" class="cb" data-cbcz="' + c.cz + '"' + (wszystkieZ ? ' checked' : '') + ' aria-label="Zaznacz wszystkie w: ' + esc(KROTKO[c.cz]) + '" />' : '') + mk(c.stan) + '<span title="' + esc(TYTUL[c.cz]) + '">' + esc(TYTUL[c.cz]) + '</span><span class="tc">' + c.docs.length + '</span></div>';
-      if (filtrAktywny() && !docs.length && c.docs.length) return '';
-      return '<section class="cz" data-cz="' + c.cz + '">' + glowka + (l.join('') || pustaCzesc(c, w)) + '</section>';
+      var glowka = z.c ? '' : '<div class="ph">' + cbAll(docs, 'data-cbcz="' + c.cz + '"', KROTKO[c.cz]) + mk(c.stan) + '<span title="' + esc(TYTUL[c.cz]) + '">' + esc(TYTUL[c.cz]) + '</span><span class="tc">' + c.wszystkie.length + '</span></div>';
+      var mainH = docs.length ? luzemTxt(c) + lista(docs) : '';
+      var podcz = c.podcz.map(function (x) { return blok(c, x, false); }).join('');
+      if (filtrAktywny() && !docs.length && !podcz) return '';
+      var pusto = docs.length ? mainH : c.podcz.length ? '' : c.cz === 'D' || c.cz === 'E' ? '<div class="pusto">' + (c.cz === 'D' ? 'Brak kar porządkowych.' : 'Brak informacji o kontrolach.') + (mozeE ? ' <button type="button" class="lnk" data-t="pcNowa" data-cz="' + c.cz + '" data-upr="kadry.akta.edycja">' + (c.cz === 'D' ? 'Załóż część D1 dla kary' : 'Załóż część E1 dla kontroli') + '</button>' : '') + '</div>' : pustaCzesc(c, w);
+      return '<section class="cz" data-cz="' + c.cz + '">' + glowka + pusto + '</section>' + podcz;
     }).join('');
     if (filtrAktywny() && !ile) h = '<div class="empty">Nic nie pasuje do filtrów. <button type="button" class="lnk" data-t="czysc">Wyczyść filtry</button></div>';
     if (!z.c && w.zrodla.length) {
       h += '<details class="src"><summary>Pliki źródłowe — całe skany przed podziałem (' + w.zrodla.length + ')</summary>' + w.zrodla.map(function (d) {
-        return '<div class="dr" data-id="' + d.id + '" tabindex="0"><span class="nr"></span><div class="n"><b>' + esc(d.nazwa) + '</b><small>' + [d.strony && d.strony + ' str.', 'wgrano ' + pl(d.created_at), d.podzial && d.podzial.length ? 'podzielono na ' + d.podzial.length + ' dok.' : ''].filter(Boolean).join(' · ') + '</small></div><span class="acts"><button type="button" class="mini" data-d="pobierz">Pobierz</button></span></div>';
+        return '<div class="dr" data-id="' + d.id + '" tabindex="0"><span class="nr"></span><div class="n"><b>' + esc(d.nazwa) + '</b><small>' + [d.strony && d.strony + ' str.', 'wgrano ' + pl(d.created_at), d.podzial && d.podzial.length ? 'podzielono na ' + d.podzial.length + ' dok.' : ''].filter(Boolean).join(' · ') + '</small></div><span class="acts"><button type="button" class="mini" data-d="pobierz">Pobierz</button><button type="button" class="mini del" data-d="del" data-upr="kadry.akta.usun">Usuń</button></span></div>';
       }).join('') + '</details>';
     }
     return h;
   }
   // every filed document with its part and number, for the search across all files
-  function porzadekWszystkich() { var l = []; M.forEach(function (f) { f.osoby.forEach(function (w) { w.czesci.forEach(function (c) { l = l.concat(c.docs); }); }); }); return l; }
+  function porzadekWszystkich() { var l = []; M.forEach(function (f) { f.osoby.forEach(function (w) { w.czesci.forEach(function (c) { l = l.concat(c.wszystkie); }); }); }); return l; }
   function trafiaDokWszystkie(d) { var t = tekstDok(d) + ' ' + norm((d.worker_name || '') + ' ' + (d.firma || '')); return ex.q.split(/\s+/).every(function (s) { return t.indexOf(s) !== -1; }); }
   function dokument(id) { return rows.filter(function (x) { return x.id === id; })[0]; }
   async function otworzDok(id) {
@@ -589,6 +665,7 @@
     var cb = e.target.closest('.cb');
     if (cb) {
       if (cb.hasAttribute('data-cbcz')) { var c = (biezacy().w || { czesci: [] }).czesci.filter(function (x) { return x.cz === cb.getAttribute('data-cbcz'); })[0]; if (c) c.docs.filter(filtrDok).forEach(function (d) { ustawZazn(d.id, cb.checked); }); }
+      else if (cb.hasAttribute('data-cbpc')) { var x = podczesc(cb.getAttribute('data-cbpc')); if (x) x.docs.filter(filtrDok).forEach(function (d) { ustawZazn(d.id, cb.checked); }); }
       else ustawZazn(cb.getAttribute('data-cb'), cb.checked);
       return rysujPrawy();
     }
@@ -626,28 +703,102 @@
     if (t === 'czysc') { ex.dq = ''; ex.dqRaw = ''; ex.rok = ''; ex.mies = ''; ex.glowa = ''; return rysujPrawy(); }
     if (t === 'odznacz') { ex.zazn = {}; return rysujPrawy(); }
     if (t === 'przenies') return otworzPrzenies(zaznaczone());
-    if (t === 'dodaj') return otworzDodaj(z.w ? z.w.id : null, el.getAttribute('data-cz') || (z.c ? z.c.cz : ''), null);
+    if (t === 'dodaj') return otworzDodaj(z.w ? z.w.id : null, el.getAttribute('data-cz') || (z.c ? z.c.cz : ''), null, el.getAttribute('data-pc') || (z.s ? z.s.pc.id : ''));
     if (!z.w) { if (t === 'zipZazn') return pobierzTeczke('zip', null, zaznaczone()); return; }
-    if (t === 'wykaz') return drukujWykaz(z.w, z.c ? z.c.cz : null);
+    if (t === 'pcNowa') return otworzPc(null, z.w.id, el.getAttribute('data-cz') || (z.c ? z.c.cz : 'D'));
+    if (t === 'pcEdytuj' && z.s) return otworzPc(z.s.pc, z.w.id, z.s.pc.czesc);
+    if (t === 'pcUsun' && z.s) return usunPc(z.s, z.w);
+    if (t === 'wykaz') return drukujWykaz(z.w, z.c ? z.c.cz : null, z.s ? z.s.pc.id : null);
     if (t === 'zip' || t === 'pdf') return pobierzTeczke(t, z.w, null, el);
     if (t === 'zipZazn') return pobierzTeczke('zip', z.w, zaznaczone());
   }
 
   // ---------------- the whole file: printed list, ZIP, one PDF ----------------
-  function teczka(w, tylko, ids) {
+  // the lists follow the file: a part's own documents, then each of its sub-parts with its own numbering (§ 4 ust. 2–4)
+  function teczka(w, tylko, ids, pcId) {
     var doc = function (d) { return { id: d.id, nr: d._nr, rodzaj: d.rodzaj, nazwa: d.nazwa, data_dok: d.data_dok, strony: d.strony, mime: d.mime, uwagi: d.uwagi, rozmiar: d.rozmiar }; };
+    var wybrane = function (l) { return l.filter(function (d) { return !ids || ids.indexOf(d.id) !== -1; }).map(doc); };
+    var out = [];
+    w.czesci.filter(function (c) { return !tylko || c.cz === tylko; }).forEach(function (c) {
+      if (!pcId && (c.docs.length || !c.podcz.length)) out.push({ cz: c.cz, tytul: TYTUL[c.cz], krotko: KROTKO[c.cz], akta: !!AKTA[c.cz], docs: wybrane(c.docs) });
+      c.podcz.forEach(function (x) {
+        if (pcId && x.pc.id !== pcId) return;
+        out.push({ cz: x.oz, tytul: tytulPc(x), krotko: x.oz + (x.pc.nazwa ? ' — ' + x.pc.nazwa : ''), akta: true, docs: wybrane(x.docs) });
+      });
+    });
     return {
-      firma: w.f.nazwa === '—' ? '' : w.f.nazwa, nip: w.f.nip, osoba: w.nazwa, umowa: umowaTxt(w), dzis: (kompl && kompl.dzis) || new Date().toISOString().slice(0, 10),
-      czesci: w.czesci.filter(function (c) { return !tylko || c.cz === tylko; }).map(function (c) {
-        return { cz: c.cz, tytul: TYTUL[c.cz], krotko: KROTKO[c.cz], akta: !!AKTA[c.cz], docs: c.docs.filter(function (d) { return !ids || ids.indexOf(d.id) !== -1; }).map(doc) };
-      }).filter(function (c) { return !ids || c.docs.length; }),
+      firma: w.f.nazwa === '—' ? '' : w.f.nazwa, nip: w.f.nip, osoba: w.nazwa, umowa: umowaTxt(w), dzis: dzisiaj(),
+      czesci: out.filter(function (c) { return !ids || c.docs.length; }),
     };
   }
-  function drukujWykaz(w, tylko) {
+  function drukujWykaz(w, tylko, pcId) {
     if (!window.AktaTeczka) return;
-    $('druk').innerHTML = window.AktaTeczka.wykazHtml(teczka(w, tylko));
+    $('druk').innerHTML = window.AktaTeczka.wykazHtml(teczka(w, tylko, null, pcId));
     document.body.classList.add('druk'); window.print();
     setTimeout(function () { document.body.classList.remove('druk'); }, 500);
+  }
+  function podczesc(id) { var z = null; M.forEach(function (f) { f.osoby.forEach(function (w) { w.czesci.forEach(function (c) { c.podcz.forEach(function (x) { if (x.pc.id === id) z = x; }); }); }); }); return z; }
+
+  // ---------------- sub-parts: create, change, remove ----------------
+  var pcd = { pc: null, w: null, cz: '' };
+  function otworzPc(pc, workerId, cz) {
+    if (!moznaEdytowac()) return komunikat(esc(window.PortalUpr ? window.PortalUpr.komunikat('kadry.akta.edycja') : 'Brak uprawnienia.'));
+    pcd = { pc: pc, w: workerId, cz: cz };
+    var nast = pcs.filter(function (x) { return x.worker_id === workerId && x.czesc === cz; }).length + 1;
+    $('pcdT').textContent = pc ? 'Podczęść ' + cz + pc.nr : cz === 'D' ? 'Nowa kara — część D' + nast : cz === 'E' ? 'Nowa kontrola — część E' + nast : 'Nowa podczęść ' + cz + nast;
+    $('pcdOpis').textContent = cz === 'D' ? 'Każda kara porządkowa ma własną wydzieloną część z odpisem zawiadomienia i dokumentami tej kary (§ 4 ust. 3). Po roku nienagannej pracy kara jest niebyła i całą część usuwa się z akt (art. 113 KP).'
+      : cz === 'E' ? 'Każda kontrola trzeźwości lub na obecność środków działających podobnie do alkoholu ma własną wydzieloną część (§ 4 ust. 4). Informacje przechowuje się najwyżej rok od ich zebrania, dłużej tylko przy karze albo postępowaniu (art. 22¹c § 6–9 KP).'
+      : 'Dokumenty powiązane tematycznie można trzymać w wydzielonej części z własną numeracją i wykazem (§ 4 ust. 2).';
+    $('pcdNazwa').value = pc ? pc.nazwa || '' : '';
+    $('pcdDataL').textContent = cz === 'D' ? 'Data ukarania (zawiadomienia o karze)' : cz === 'E' ? 'Data kontroli (zebrania informacji)' : 'Data (opcjonalnie)';
+    $('pcdData').value = pc ? pc.data || '' : ''; $('pcdData').required = cz === 'D' || cz === 'E';
+    $('pcdE').hidden = cz !== 'E'; $('pcdUsunW').hidden = cz !== 'D' && cz !== 'E';
+    var kary = pcs.filter(function (x) { return x.worker_id === workerId && x.czesc === 'D'; });
+    $('pcdKara').innerHTML = '<option value="">— nie —</option>' + kary.map(function (x) { return '<option value="' + x.id + '"' + (pc && pc.kara_id === x.id ? ' selected' : '') + '>D' + x.nr + (x.nazwa ? ' — ' + esc(x.nazwa) : '') + (x.data ? ' (' + pl(x.data) + ')' : '') + '</option>'; }).join('');
+    $('pcdPost').checked = !!(pc && pc.postepowanie);
+    $('pcdUsun').value = pc ? pc.usun_od || '' : '';
+    $('pcdMsg').textContent = ''; pcdTermin();
+    pokaz('pcd', 'pcdData');
+  }
+  function pcdWartosci() {
+    var v = { nazwa: $('pcdNazwa').value.trim(), data: $('pcdData').value || null };
+    if (pcd.cz === 'E') { v.kara_id = $('pcdKara').value || null; v.postepowanie = $('pcdPost').checked; }
+    if (pcd.cz === 'D' || pcd.cz === 'E') v.usun_od = $('pcdUsun').value || null;
+    return v;
+  }
+  // what the law gives, live, while the person fills the form
+  function pcdTermin() {
+    if (pcd.cz !== 'D' && pcd.cz !== 'E') { $('pcdTermin').textContent = ''; return; }
+    var v = pcdWartosci(), t = terminUsuniecia(Object.assign({ id: pcd.pc ? pcd.pc.id : '-', czesc: pcd.cz }, v), pcs);
+    $('pcdTermin').textContent = t.data ? 'Do usunięcia od ' + pl(t.data) + ' — ' + t.powod + '. W tym dniu portal da kadrom zadanie; sam niczego nie usuwa.' : t.powod ? 'Termin usunięcia: ' + t.powod + '.' : '';
+  }
+  ['pcdData', 'pcdKara', 'pcdPost', 'pcdUsun'].forEach(function (id) { $(id).addEventListener('change', pcdTermin); $(id).addEventListener('input', pcdTermin); });
+  $('pcdCancel').addEventListener('click', function () { schowaj('pcd'); });
+  $('pcdSave').addEventListener('click', async function () {
+    var v = pcdWartosci();
+    if ((pcd.cz === 'D' || pcd.cz === 'E') && !v.data) { $('pcdMsg').textContent = pcd.cz === 'D' ? 'Wpisz datę ukarania.' : 'Wpisz datę kontroli.'; return; }
+    this.disabled = true;
+    var out = await wolaj(SKANY, Object.assign(pcd.pc ? { action: 'podczesc_zmien', id: pcd.pc.id } : { action: 'podczesc_nowa', worker_id: pcd.w, czesc: pcd.cz }, v));
+    this.disabled = false;
+    if (!out || out.error) { $('pcdMsg').textContent = 'Błąd: ' + ((out && out.error) || 'nie udało się'); return; }
+    schowaj('pcd');
+    var pc = out.podczesc;
+    ex.open['w|' + pcd.w] = true; ex.sel = { w: pcd.w, p: pc.czesc, s: pc.id }; ex.glowa = '';
+    await przeladuj();
+    komunikat(pcd.pc ? 'Zapisano podczęść ' + pc.czesc + pc.nr + '.' : 'Utworzono część ' + pc.czesc + pc.nr + '. Przenieś do niej dokumenty (zaznacz → „Przenieś…”, albo przeciągnij na nią w drzewie) albo dodaj pliki z dysku.');
+  });
+  async function usunPc(x, w) {
+    if (!moznaEdytowac()) return;
+    var dzis = dzisiaj(), wczesniej = !x.termin.data || x.termin.data > dzis;
+    var tekst = 'Usunąć całą część ' + x.oz + ' z akt: ' + w.nazwa + '?\n\n' + x.docs.length + ' dok. zostanie usuniętych z portalu na zawsze — także ich strony z oryginalnego skanu. Pozostałe podczęści ' + x.pc.czesc + ' dostaną kolejne numery.' +
+      (wczesniej ? '\n\nUWAGA: termin ustawowy ' + (x.termin.data ? 'to ' + pl(x.termin.data) : 'nie jest ustalony (' + x.termin.powod + ')') + '. Usuwaj wcześniej tylko wtedy, gdy ' + (x.pc.czesc === 'D' ? 'pracodawca uznał karę za niebyłą, uwzględnił sprzeciw albo sąd uchylił karę.' : x.pc.czesc === 'E' ? 'informacje nie są już potrzebne (kara niebyła, postępowanie zakończone).' : 'jest powód.') : '') +
+      '\n\nUsuń też tę część z akt papierowych.';
+    if (!confirm(tekst)) return;
+    var out = await wolaj(SKANY, { action: 'podczesc_usun', id: x.pc.id, potwierdz: true });
+    if (!out || out.error) return komunikat('<span class="err">Nie udało się: ' + esc((out && out.error) || '') + '</span>');
+    ex.sel = { w: w.id, p: x.pc.czesc }; ex.glowa = '';
+    await przeladuj();
+    komunikat('Usunięto część ' + esc(x.oz) + ' (' + out.dokumentow + ' dok.' + (out.zrodel ? ', poprawiono oryginalne skany: ' + out.zrodel : '') + ')' + (out.przenumerowano ? '; pozostałe części mają nowe numery' : '') + '.' + (out.zrodel_niezmienionych ? ' <span class="err">Nie udało się wyciąć stron z ' + out.zrodel_niezmienionych + ' oryginalnego skanu — usuń go ręcznie w „Pliki źródłowe”.</span>' : ''));
   }
   var pracuje = false;
   async function pobierzTeczke(rodzaj, w, ids, el) {
@@ -720,26 +871,41 @@
     prz = { ids: ids, obecny: Object.keys(osoby).length === 1 ? Object.keys(osoby)[0] : null, w: cel && cel.w ? pracownik(cel.w) : null };
     var czesci = {}; ids.forEach(function (id) { czesci[czescDok(dokument(id))] = 1; });
     $('przIle').textContent = (ids.length === 1 ? 'Dokument: ' + (dokument(ids[0]).rodzaj || dokument(ids[0]).nazwa) : 'Dokumentów: ' + ids.length) + ' · teraz: ' + Object.keys(czesci).map(function (c) { return AKTA[c] ? 'część ' + c : KROTKO[c]; }).join(', ');
+    prz.czesci = Object.keys(czesci);
     $('przPart').innerHTML = opcjeCzesci(cel && cel.p ? cel.p : '', true);
+    przPc(cel && cel.s ? cel.s : '-');
     $('przQ').value = prz.w && prz.w.id !== prz.obecny ? prz.w.worker_name : '';
     $('przCands').innerHTML = kandydaci($('przQ').value, prz.w, prz.obecny);
     $('przMsg').textContent = '';
     pokaz('prz', cel && cel.p ? 'przSave' : 'przPart');
   }
-  $('przQ').addEventListener('input', function () { prz.w = null; $('przCands').innerHTML = kandydaci(this.value, prz.w, prz.obecny); });
-  $('przCands').addEventListener('click', function (e) { var b = e.target.closest('[data-w]'); if (!b) return; prz.w = pracownik(b.getAttribute('data-w')); $('przCands').innerHTML = kandydaci($('przQ').value, prz.w, prz.obecny); });
+  // sub-parts of the target person and part: "bez zmian" (-), out of any (""), or one of them
+  function przPc(wybrana) {
+    var wid = prz.w ? prz.w.id : prz.obecny, cz = $('przPart').value || (prz.czesci.length === 1 ? prz.czesci[0] : '');
+    var l = wid && cz ? pcs.filter(function (x) { return x.worker_id === wid && x.czesc === cz; }).sort(function (a, b) { return a.nr - b.nr; }) : [];
+    if (wybrana === undefined) wybrana = $('przPc').value;
+    $('przPcW').hidden = !l.length && !prz.ids.some(function (id) { return dokument(id) && dokument(id).podczesc; });
+    $('przPc').innerHTML = '<option value="-">— bez zmian —</option><option value="">poza podczęściami (sama część ' + esc(cz) + ')</option>' + l.map(function (x) { return '<option value="' + x.id + '">' + x.czesc + x.nr + (x.nazwa ? ' — ' + esc(x.nazwa) : '') + (x.data ? ' (' + pl(x.data) + ')' : '') + '</option>'; }).join('');
+    $('przPc').value = l.some(function (x) { return x.id === wybrana; }) || wybrana === '' ? wybrana : '-';
+  }
+  $('przPart').addEventListener('change', function () { przPc(); });
+  $('przQ').addEventListener('input', function () { prz.w = null; $('przCands').innerHTML = kandydaci(this.value, prz.w, prz.obecny); przPc(); });
+  $('przCands').addEventListener('click', function (e) { var b = e.target.closest('[data-w]'); if (!b) return; prz.w = pracownik(b.getAttribute('data-w')); $('przCands').innerHTML = kandydaci($('przQ').value, prz.w, prz.obecny); przPc(); });
   $('przCancel').addEventListener('click', function () { schowaj('prz'); });
   $('przSave').addEventListener('click', async function () {
-    var cz = $('przPart').value, w = prz.w && prz.w.id !== prz.obecny ? prz.w : null;
-    if (!cz && !w) { $('przMsg').textContent = 'Wybierz część albo osobę, do której mają trafić dokumenty.'; return; }
+    var cz = $('przPart').value, w = prz.w && prz.w.id !== prz.obecny ? prz.w : null, pcv = $('przPc').value;
+    if (!cz && !w && pcv === '-') { $('przMsg').textContent = 'Wybierz część albo osobę, do której mają trafić dokumenty.'; return; }
     if (w && !confirm('Przenieść ' + (prz.ids.length === 1 ? 'dokument' : prz.ids.length + ' dok.') + ' do teczki: ' + w.worker_name + (w.firma ? ' (' + w.firma + ')' : '') + '?')) return;
     this.disabled = true; $('przMsg').textContent = 'Przenoszę…';
-    var out = await wolaj(SKANY, { action: 'przenies', ids: prz.ids, worker_id: w ? w.id : null, czesc: cz || null });
+    var cel = { action: 'przenies', ids: prz.ids, worker_id: w ? w.id : null, czesc: cz || null };
+    if (pcv !== '-') cel.podczesc_id = pcv || null;
+    var out = await wolaj(SKANY, cel);
     if (out && out.error === 'Nieznana akcja.') out = await przeniesTutaj(prz.ids, w, cz);
     this.disabled = false;
     if (!out || out.error) { $('przMsg').textContent = 'Błąd: ' + ((out && out.error) || 'nie udało się'); return; }
     schowaj('prz'); ex.zazn = {};
-    var dokad = [w ? 'do teczki: ' + esc(w.worker_name) : '', cz ? (AKTA[cz] ? 'do części ' + cz : 'do: ' + esc(KROTKO[cz])) : ''].filter(Boolean).join(', ');
+    var pcN = pcv && pcv !== '-' ? pcs.filter(function (x) { return x.id === pcv; })[0] : null;
+    var dokad = [w ? 'do teczki: ' + esc(w.worker_name) : '', pcN ? 'do części ' + pcN.czesc + pcN.nr : cz ? (AKTA[cz] ? 'do części ' + cz : 'do: ' + esc(KROTKO[cz])) : '', pcv === '' ? 'poza podczęści' : ''].filter(Boolean).join(', ');
     ex.msg = 'Przeniesiono ' + out.przeniesiono + ' dok. ' + dokad + '.' + (out.pominiete && out.pominiete.filter(function (x) { return x.powod !== 'bez zmian'; }).length ? ' Pominięto: ' + out.pominiete.filter(function (x) { return x.powod !== 'bez zmian'; }).length + '.' : '');
     var msg = ex.msg;
     await przeladuj(); komunikat(msg);
@@ -747,18 +913,20 @@
   // before `skany` is redeployed: the same change through the table (the database trail notes it)
   async function przeniesTutaj(ids, w, cz) {
     var pola = {}; if (w) { pola.worker_id = w.id; pola.worker_name = w.worker_name; pola.nip = w.nip || null; pola.firma = w.firma || null; } if (cz) pola.czesc = cz;
+    if (!w && !cz) return { error: 'Funkcja portalu nie jest jeszcze zaktualizowana — spróbuj za chwilę.' };
     var u = await window.sb.from(T).update(pola).in('id', ids).eq('status', 'przypisany').select('id');
     return u.error ? { error: u.error.message } : { ok: true, przeniesiono: (u.data || []).length, pominiete: [] };
   }
 
   // ---------------- adding files straight into a file ----------------
   var dod = { w: null, pliki: [] };
-  function otworzDodaj(workerId, cz, pliki) {
+  function otworzDodaj(workerId, cz, pliki, pcId) {
     if (!moznaDodac()) return komunikat(esc(window.PortalUpr ? window.PortalUpr.komunikat('kadry.akta.dodaj') : 'Brak uprawnienia.'));
     dod = { w: workerId ? pracownik(workerId) : null, pliki: [] };
     $('dodQ').value = dod.w ? dod.w.worker_name : '';
     $('dodCands').innerHTML = kandydaci($('dodQ').value, dod.w, null);
     $('dodPart').innerHTML = opcjeCzesci(cz || domyslnaCzesc(workerId), false);
+    dodPc(pcId || '');
     $('dodDate').value = ''; $('dodKind').value = ''; $('dodMsg').textContent = ''; $('dodSave').disabled = false;
     dodajPliki(pliki || []);
     pokaz('dod', dod.w ? (pliki && pliki.length ? 'dodKind' : 'dodDrop') : 'dodQ');
@@ -776,8 +944,14 @@
     $('dodLista').innerHTML = dod.pliki.map(function (x, i) { return '<div class="q"><span>' + esc(x.file.name) + ' <small>' + Math.max(1, Math.round(x.file.size / 1024)) + ' KB</small></span>' + (x.state ? '<span class="pill ' + x.cls + '">' + esc(x.state) + '</span>' : '<button type="button" class="mini del" data-usun="' + i + '" aria-label="Usuń z listy: ' + esc(x.file.name) + '">×</button>') + '</div>'; }).join('');
     if (msg != null) $('dodMsg').textContent = msg;
   }
+  function dodPc(wybrana) {
+    var cz = $('dodPart').value, l = dod.w ? pcs.filter(function (x) { return x.worker_id === dod.w.id && x.czesc === cz; }).sort(function (a, b) { return a.nr - b.nr; }) : [];
+    $('dodPcW').hidden = !l.length;
+    $('dodPc').innerHTML = '<option value="">— bez podczęści —</option>' + l.map(function (x) { return '<option value="' + x.id + '"' + (x.id === wybrana ? ' selected' : '') + '>' + x.czesc + x.nr + (x.nazwa ? ' — ' + esc(x.nazwa) : '') + '</option>'; }).join('');
+  }
+  $('dodPart').addEventListener('change', function () { dodPc(''); });
   $('dodQ').addEventListener('input', function () { dod.w = null; $('dodCands').innerHTML = kandydaci(this.value, null, null); });
-  $('dodCands').addEventListener('click', function (e) { var b = e.target.closest('[data-w]'); if (!b) return; dod.w = pracownik(b.getAttribute('data-w')); $('dodCands').innerHTML = kandydaci($('dodQ').value, dod.w, null); $('dodPart').value = domyslnaCzesc(dod.w.id); });
+  $('dodCands').addEventListener('click', function (e) { var b = e.target.closest('[data-w]'); if (!b) return; dod.w = pracownik(b.getAttribute('data-w')); $('dodCands').innerHTML = kandydaci($('dodQ').value, dod.w, null); $('dodPart').value = domyslnaCzesc(dod.w.id); dodPc(''); });
   $('dodLista').addEventListener('click', function (e) { var b = e.target.closest('[data-usun]'); if (b) { dod.pliki.splice(Number(b.getAttribute('data-usun')), 1); rysujDod(); } });
   var dodDrop = $('dodDrop');
   dodDrop.addEventListener('click', function () { $('dodFile').click(); });
@@ -788,7 +962,7 @@
   dodDrop.addEventListener('drop', function (e) { if (e.dataTransfer && e.dataTransfer.files) dodajPliki(e.dataTransfer.files); });
   $('dodCancel').addEventListener('click', function () { schowaj('dod'); });
   $('dodSave').addEventListener('click', async function () {
-    var w = dod.w, cz = $('dodPart').value, data = $('dodDate').value || null, rodzaj = $('dodKind').value.trim();
+    var w = dod.w, cz = $('dodPart').value, pcId = $('dodPc').value || null, data = $('dodDate').value || null, rodzaj = $('dodKind').value.trim();
     if (!w) { $('dodMsg').textContent = 'Wybierz osobę z Rejestru.'; return; }
     var doWyslania = dod.pliki.filter(function (x) { return x.state !== 'dodany'; });
     if (!doWyslania.length) { $('dodMsg').textContent = 'Dodaj co najmniej jeden plik.'; return; }
@@ -801,7 +975,7 @@
         if (up.error) throw new Error(up.error.message);
         // filed at once, as the person said: no reading, no proposal; the description is the person's
         var ins = await window.sb.from(T).insert({ id: id, path: path, nazwa: x.file.name.slice(0, 200), rozmiar: x.file.size, mime: mime, status: 'przypisany',
-          worker_id: w.id, worker_name: w.worker_name, nip: w.nip || null, firma: w.firma || null, czesc: cz, data_dok: data, rodzaj: (rodzaj || x.file.name.replace(/\.[a-z0-9]{2,5}$/i, '')).slice(0, 200) }).select().single();
+          worker_id: w.id, worker_name: w.worker_name, nip: w.nip || null, firma: w.firma || null, czesc: cz, podczesc: pcId, data_dok: data, rodzaj: (rodzaj || x.file.name.replace(/\.[a-z0-9]{2,5}$/i, '')).slice(0, 200) }).select().single();
         if (ins.error) { await window.sb.storage.from(BUCKET).remove([path]); throw new Error(ins.error.message); }
         rows.unshift(lekki(ins.data)); x.state = 'dodany'; x.cls = 'p-ok'; ok++;
       } catch (e) { x.state = 'błąd: ' + (e.message || e); x.cls = 'p-red'; bledow++; }
@@ -811,7 +985,7 @@
     if (bledow) { $('dodMsg').textContent = 'Dodano ' + ok + ', błędów: ' + bledow + ' — popraw i kliknij jeszcze raz (dodane pliki nie zostaną wysłane drugi raz).'; await wczytajKompl(); render(); return; }
     schowaj('dod');
     // the person sees where the files went
-    ex.open['w|' + w.id] = true; ex.sel = { w: w.id, p: cz }; ex.glowa = '';
+    ex.open['w|' + w.id] = true; ex.sel = pcId ? { w: w.id, p: cz, s: pcId } : { w: w.id, p: cz }; ex.glowa = '';
     await przeladuj();
     komunikat('Dodano ' + ok + ' dok. do: ' + esc(w.worker_name) + ' › ' + (AKTA[cz] ? 'część ' + cz : esc(KROTKO[cz])) + '. Rodzaj i datę możesz poprawić przyciskiem „Zmień”.');
   });
@@ -821,9 +995,9 @@
   function maPliki(e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') !== -1; }
   function maDok(e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], TYP_DOK) !== -1; }
   function celTree(e) {
-    var it = e.target.closest && e.target.closest('.ti.l2,.ti.l3'); if (!it) return null;
-    var p = it.getAttribute('data-tk').split('|');
-    return /^n:/.test(p[1]) ? null : { el: it, w: p[1], p: p[0] === 'p' ? p[2] : '' };
+    var it = e.target.closest && e.target.closest('.ti.l2,.ti.l3,.ti.l4'); if (!it) return null;
+    var p = it.getAttribute('data-tk').split('|'), pc = p[0] === 's' ? pcs.filter(function (x) { return x.id === p[2]; })[0] : null;
+    return /^n:/.test(p[1]) ? null : { el: it, w: p[1], p: pc ? pc.czesc : p[0] === 'p' ? p[2] : '', s: pc ? pc.id : '' };
   }
   $('exDocs').addEventListener('dragstart', function (e) {
     var row = e.target.closest('.dr[data-id]'); if (!row || row.closest('.src')) return;
@@ -841,8 +1015,8 @@
     var c = celTree(e); tree.querySelectorAll('.ti.over').forEach(function (x) { x.classList.remove('over'); });
     if (!c) return;
     e.preventDefault();
-    if (maDok(e)) { try { otworzPrzenies(JSON.parse(e.dataTransfer.getData(TYP_DOK)), { w: c.w, p: c.p }); } catch (x) { /* nothing dragged */ } return; }
-    if (maPliki(e)) otworzDodaj(c.w, c.p, e.dataTransfer.files);
+    if (maDok(e)) { try { otworzPrzenies(JSON.parse(e.dataTransfer.getData(TYP_DOK)), { w: c.w, p: c.p, s: c.s }); } catch (x) { /* nothing dragged */ } return; }
+    if (maPliki(e)) otworzDodaj(c.w, c.p, e.dataTransfer.files, c.s);
   });
   var exR = $('exR');
   exR.addEventListener('dragover', function (e) {
@@ -851,13 +1025,18 @@
     exR.classList.add('over');
     var s = e.target.closest && e.target.closest('section.cz'); exR.querySelectorAll('section.cz.over').forEach(function (x) { if (x !== s) x.classList.remove('over'); }); if (s) s.classList.add('over');
   });
+  // the history of one file: loaded when opened (who saw it is itself a matter of record, so only on demand)
+  exR.addEventListener('toggle', function (e) {
+    var d = e.target; if (!d.matches || !d.matches('details[data-hist]') || !d.open || !window.AktaDziennik) return;
+    window.AktaDziennik.historia(d.getAttribute('data-hist'), d.querySelector('.histb'), function (k) { wybierz(k, null, false); });
+  }, true);
   exR.addEventListener('dragleave', function (e) { if (!exR.contains(e.relatedTarget)) { exR.classList.remove('over'); exR.querySelectorAll('section.cz.over').forEach(function (x) { x.classList.remove('over'); }); } });
   exR.addEventListener('drop', function (e) {
     exR.classList.remove('over'); var s = e.target.closest && e.target.closest('section.cz'); exR.querySelectorAll('section.cz.over').forEach(function (x) { x.classList.remove('over'); });
     if (!maPliki(e) || !exR.classList.contains('dropok')) return;
     e.preventDefault();
     var z = biezacy(); if (!z.w) return;
-    otworzDodaj(z.w.id, s ? s.getAttribute('data-cz') : z.c ? z.c.cz : '', e.dataTransfer.files);
+    otworzDodaj(z.w.id, s ? s.getAttribute('data-cz') : z.c ? z.c.cz : '', e.dataTransfer.files, s ? s.getAttribute('data-pc') || '' : z.s ? z.s.pc.id : '');
   });
   // a file dropped next to the targets must not replace the page with itself
   ['dragover', 'drop'].forEach(function (ev) { $('p-teczki').addEventListener(ev, function (e) { if (maPliki(e)) e.preventDefault(); }); });
@@ -901,7 +1080,7 @@
     rozdziel(editing);
   });
   // dialogs: a click beside the sheet or Esc closes them; Esc also clears the ticks; / goes to the search
-  ['edit', 'prz', 'dod'].forEach(function (id) { $(id).addEventListener('click', function (e) { if (e.target === $(id)) schowaj(id); }); });
+  ['edit', 'prz', 'dod', 'pcd'].forEach(function (id) { $(id).addEventListener('click', function (e) { if (e.target === $(id)) schowaj(id); }); });
   document.addEventListener('keydown', function (e) {
     var otw = document.querySelector('.modal:not([hidden])');
     if (e.key === 'Escape' && otw) { e.preventDefault(); schowaj(otw.id); return; }

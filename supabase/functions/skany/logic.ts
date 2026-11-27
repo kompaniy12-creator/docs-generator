@@ -445,19 +445,24 @@ export function porzadekCzesci<T extends { data_dok?: string | null; zakres?: st
 /** Parts a filed document may be in: A–E of the personnel file (§ 3 of the regulation), P — documents of a worker
  *  outside the personnel file (§ 6: working time, leave, pay; certificates, tax forms), Z — a civil contract. */
 export const CZESC = /^[A-EPZ]$/;
-export type Cel = { worker?: { id: string; worker_name: string | null; nip: string | null; firma: string | null } | null; czesc?: string | null };
-export type Przeniesienie = { id: string; z: { worker_id: string | null; worker_name: string | null; czesc: string | null }; na: { worker_id: string | null; worker_name: string | null; czesc: string | null } };
+export type Cel = { worker?: { id: string; worker_name: string | null; nip: string | null; firma: string | null } | null; czesc?: string | null; podczesc?: string | null };
+type Miejsce = { worker_id: string | null; worker_name: string | null; czesc: string | null; podczesc?: string | null };
+export type Przeniesienie = { id: string; z: Miejsce; na: Miejsce };
 /** Which of the chosen documents really move. Only documents in a file (status przypisany) move; the originals of
- *  split files follow their documents (zrodlaZaDokumentami), never on their own. */
+ *  split files follow their documents (zrodlaZaDokumentami), never on their own. `podczesc`: a sub-part to put them in
+ *  (its part and person are in `czesc` / `worker`), null — out of any sub-part; not given — a document that changes
+ *  person or part leaves its sub-part, one that stays keeps it. */
 export function planPrzeniesienia(docs: Any[], ids: string[], cel: Cel): { zmiany: Przeniesienie[]; pominiete: { id: string; powod: string }[] } {
   const po = new Map(docs.map((d) => [d.id, d])), zmiany: Przeniesienie[] = [], pominiete: { id: string; powod: string }[] = [];
   for (const id of [...new Set(ids)]) {
     const d = po.get(id);
     if (!d) { pominiete.push({ id, powod: "nie ma takiego dokumentu" }); continue; }
     if (d.status !== "przypisany") { pominiete.push({ id, powod: "dokument nie jest w teczce" }); continue; }
-    const na = { worker_id: cel.worker ? cel.worker.id : d.worker_id ?? null, worker_name: cel.worker ? cel.worker.worker_name : d.worker_name ?? null, czesc: cel.czesc ?? d.czesc ?? null };
-    if (na.worker_id === (d.worker_id ?? null) && na.czesc === (d.czesc ?? null)) { pominiete.push({ id, powod: "bez zmian" }); continue; }
-    zmiany.push({ id, z: { worker_id: d.worker_id ?? null, worker_name: d.worker_name ?? null, czesc: d.czesc ?? null }, na });
+    const na: Miejsce = { worker_id: cel.worker ? cel.worker.id : d.worker_id ?? null, worker_name: cel.worker ? cel.worker.worker_name : d.worker_name ?? null, czesc: cel.czesc ?? d.czesc ?? null };
+    const inne = na.worker_id !== (d.worker_id ?? null) || na.czesc !== (d.czesc ?? null);
+    na.podczesc = cel.podczesc !== undefined ? cel.podczesc : inne ? null : d.podczesc ?? null;
+    if (!inne && na.podczesc === (d.podczesc ?? null)) { pominiete.push({ id, powod: "bez zmian" }); continue; }
+    zmiany.push({ id, z: { worker_id: d.worker_id ?? null, worker_name: d.worker_name ?? null, czesc: d.czesc ?? null, podczesc: d.podczesc ?? null }, na });
   }
   return { zmiany, pominiete };
 }
@@ -488,3 +493,110 @@ export const CELE_PLIKOW: Record<string, { ttl: number; log: string }> = {
 };
 /** The file name a download is saved under: the document's own name, nothing that could break a header. */
 export const nazwaPobrania = (s: unknown) => String(s ?? "").replace(/[\p{Cc}"\\/]+/gu, "_").slice(0, 160) || "dokument";
+
+// ---------------------------------------------------------------- sub-parts (§ 4 ust. 2–4) and their removal
+export const PODCZESC = /^[A-E]$/;
+const plusLat = (d: string, n: number, dni = 0) => {
+  const [y, m, dd] = d.split("-").map(Number), ost = new Date(Date.UTC(y + n, m, 0)).getUTCDate();
+  return new Date(Date.UTC(y + n, m - 1, Math.min(dd, ost)) + dni * 86400000).toISOString().slice(0, 10);
+};
+export type Podczesc = { id: string; worker_id: string; czesc: string; nr: number; nazwa?: string | null; data?: string | null; kara_id?: string | null; postepowanie?: boolean; usun_od?: string | null };
+/** From when a sub-part must (E) or may (D) leave the file. A penalty (D, art. 113 KP) is deemed void after a year of
+ *  impeccable work, counted from its notification: the year ends with the anniversary (art. 112 KC), so from the next
+ *  day. Sobriety / drug-check information (E, art. 22¹c § 6–9 KP) is kept for no longer than a year from its collection,
+ *  so it goes on the anniversary at the latest; when it was the ground for a penalty — together with that penalty; when it
+ *  is evidence in a proceeding — after the proceeding ends (HR enters the day). A date HR entered wins. */
+export function terminUsuniecia(pc: Podczesc, wszystkie: Podczesc[] = [], glebokosc = 0): { data: string | null; powod: string } {
+  if (pc.czesc !== "D" && pc.czesc !== "E") return { data: null, powod: "" };
+  if (isDate(pc.usun_od)) return { data: pc.usun_od, powod: "data ustalona przez kadry" };
+  if (pc.czesc === "D") return isDate(pc.data) ? { data: plusLat(pc.data, 1, 1), powod: "rok od ukarania (art. 113 KP)" } : { data: null, powod: "wpisz datę ukarania" };
+  if (pc.postepowanie) return { data: null, powod: "do prawomocnego zakończenia postępowania — wpisz datę, gdy się zakończy" };
+  const kara = pc.kara_id ? wszystkie.find((x) => x.id === pc.kara_id && x.czesc === "D") : null;
+  if (kara && glebokosc < 2) { const t = terminUsuniecia(kara, wszystkie, glebokosc + 1); return { data: t.data, powod: t.data ? "razem z karą (art. 22¹c § 7 KP)" : "razem z karą — " + t.powod }; }
+  return isDate(pc.data) ? { data: plusLat(pc.data, 1), powod: "rok od kontroli (art. 22¹c § 6 KP)" } : { data: null, powod: "wpisz datę kontroli" };
+}
+/** Pages of an original scan (0-based) that belong to removed documents ("3-4" -> 2, 3), within the file. */
+export function stronyDoUsuniecia(zakresy: (string | null | undefined)[], stron: number): number[] {
+  const out = new Set<number>();
+  for (const z of zakresy) {
+    const m = /^(\d{1,4})(?:-(\d{1,4}))?$/.exec(String(z ?? ""));
+    if (!m) continue;
+    for (let p = Number(m[1]); p <= Number(m[2] ?? m[1]) && p <= stron; p++) if (p >= 1) out.add(p - 1);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+/** The task HR gets on the day (one per sub-part; the portal never removes by itself). No content of the penalty or of
+ *  the check — only the part and its number. */
+export function zadanieUsuniecia(pc: Podczesc, osoba: string, firma: string, termin: string): { klucz: string; tytul: string; opis: string; link: string } {
+  const oz = `${pc.czesc}${pc.nr}`, dzien = termin.split("-").reverse().join(".");
+  const opis = (pc.czesc === "D"
+    ? `Od ${dzien} kara z wydzielonej części ${oz} jest uważana za niebyłą (rok nienagannej pracy, art. 113 KP) — odpis zawiadomienia o ukaraniu i całą część ${oz} usuwa się z akt osobowych. Jeżeli w tym roku pracownik został ponownie ukarany, wpisz w podczęści późniejszą datę usunięcia.`
+    : `Od ${dzien} informacje o kontroli z wydzielonej części ${oz} podlegają usunięciu z akt osobowych (art. 22¹c § 6–9 KP). Jeżeli są dowodem w toczącym się postępowaniu, zaznacz to w podczęści zamiast usuwać.`) +
+    `\nW portalu: Akta osobowe → ${osoba} → część ${pc.czesc} → ${oz} → „Usuń podczęść” (pozostałe dostaną kolejne numery). Usuń też tę część z akt papierowych.`;
+  return { klucz: `akta_usun:${pc.id}`, tytul: `Akta osobowe: do usunięcia część ${oz} — ${String(osoba).slice(0, 80)}${firma ? " (" + String(firma).replace(/\s+/g, " ").trim().slice(0, 80) + ")" : ""}`, opis: opis.slice(0, 3900), link: `akta.html#teczki&w=${pc.worker_id}` };
+}
+
+// ---------------------------------------------------------------- the access log (Dziennik dostępu)
+/** Entries of the trail the access log shows; opening and downloading live DOSTEP_LAT years (migration akta_podczesci). */
+export const DZIENNIK: Record<string, string> = {
+  otwarto: "podgląd", pobrano: "pobranie", pobrano_teczke: "pobranie teczki", dodano: "dodanie", przyjeto: "przyjęcie ze skanu",
+  przeniesiono: "przeniesienie", usunieto: "usunięcie", rozdzielono: "podział skanu na dokumenty",
+  podczesc_utworzona: "nowa podczęść", podczesc_zmieniona: "zmiana podczęści", podczesc_usunieta: "usunięcie podczęści",
+};
+export const DOSTEP = ["otwarto", "pobrano", "pobrano_teczke"], DOSTEP_LAT = 3;
+export type WierszDziennika = { at: string; kto: string; akcja: string; opis: string; osoby: { id: string; nazwa: string }[]; dokumenty: { id: string; nazwa: string; usuniety: boolean }[]; szczegoly: string };
+/** One entry of the trail as a row of the log: whose files, which documents (their present names; a removed document
+ *  by the name the deletion noted, or as "dokument usunięty"). `docs`: id -> { nazwa, worker_id }, `osoby`: id -> name. */
+export function wierszDziennika(w: Any, docs: Map<string, Any>, osoby: Map<string, string>): WierszDziennika | null {
+  if (!DZIENNIK[w?.akcja]) return null;
+  const i = w.info ?? {}, ids: string[] = Array.isArray(i.ids) ? i.ids : i.dokument_id ? [i.dokument_id] : w.skan_id && w.akcja === "przyjeto" ? [w.skan_id] : [];
+  const osobyId = new Set<string>([...(Array.isArray(i.osoby) ? i.osoby : []), i.worker_id, i.z?.worker_id, i.na?.worker_id].filter((x) => typeof x === "string"));
+  const dokumenty = ids.slice(0, 500).map((id) => {
+    const d = docs.get(id);
+    if (d?.worker_id) osobyId.add(d.worker_id);
+    const zapisana = w.akcja === "usunieto" ? String(i.rodzaj ?? "") : "";
+    return { id, nazwa: d ? String(d.rodzaj || d.nazwa || "dokument") : zapisana || "dokument usunięty", usuniety: !d };
+  });
+  const nazwa = (id: string): string => osoby.get(id) || (id === i.worker_id ? i.worker_name : "") || (id === i.z?.worker_id ? i.z?.worker_name : "") || (id === i.na?.worker_id ? i.na?.worker_name : "") || "—";
+  const cz = (c: Any) => (c == null ? "" : String(c));
+  let szczegoly = "";
+  if (w.akcja === "przeniesiono") {
+    const zO = i.z?.worker_id && i.na?.worker_id && i.z.worker_id !== i.na.worker_id ? `${nazwa(i.z.worker_id)} → ${nazwa(i.na.worker_id)}` : "";
+    const zC = cz(i.z?.czesc) !== cz(i.na?.czesc) && i.na?.czesc ? `część ${cz(i.z?.czesc) || "—"} → ${cz(i.na?.czesc)}` : "";
+    const zP = i.na && "podczesc" in i.na ? (i.na.podczesc ? `do podczęści ${i.na.podczesc}` : "poza podczęść") : "";
+    szczegoly = [zO, zC, zP, i.droga === "zrodlo" ? "oryginał skanu za dokumentami" : ""].filter(Boolean).join(" · ");
+  } else if (w.akcja.startsWith("podczesc_")) szczegoly = `część ${cz(i.czesc)}${i.nr ?? ""}` + (w.akcja === "podczesc_usunieta" ? ` · usunięto plików: ${i.dokumentow ?? 0}${i.przed_terminem ? " · przed terminem" : ""}` : "");
+  else if (w.akcja === "pobrano_teczke" || (w.akcja !== "usunieto" && ids.length > 1)) szczegoly = `dokumentów: ${i.dokumentow ?? ids.length}`;
+  else if (i.czesc) szczegoly = `część ${cz(i.czesc)}`;
+  return { at: w.at, kto: String(w.kto ?? ""), akcja: w.akcja, opis: DZIENNIK[w.akcja], osoby: [...osobyId].map((id) => ({ id, nazwa: nazwa(id) || "—" })), dokumenty, szczegoly };
+}
+const CZAS = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Warsaw", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+/** A moment of the trail as Polish time "2026-11-28 09:05:00". */
+export const czasPl = (at: string) => { const t = Date.parse(at); return isNaN(t) ? String(at ?? "") : CZAS.format(new Date(t)); };
+/** The CSV of the log (Excel opens it: ; and a BOM). */
+export function dziennikCsv(l: WierszDziennika[]): string {
+  const q = (s: unknown) => { const t = String(s ?? ""); return /[;"\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const naz = (s: string) => /^[=+\-@]/.test(s) ? "'" + s : s; // no formula from a document name
+  return "﻿" + [["Data i godzina", "Kto", "Czynność", "Pracownik", "Dokumenty", "Szczegóły"].join(";"),
+    ...l.map((r) => [czasPl(r.at), r.kto, r.opis, r.osoby.map((o) => o.nazwa).join(", "), r.dokumenty.map((d) => d.nazwa).join(", "), r.szczegoly].map((x) => q(naz(String(x)))).join(";"))].join("\r\n");
+}
+/** What a person may set on a sub-part (the rest is the portal's: person, part, number). Only fields that came in. */
+export function polaPodczesci(b: Any, czesc: string): { ok: true; pola: Any } | { ok: false; error: string } {
+  const pola: Any = {}, uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if ("nazwa" in b) { const n = String(b.nazwa ?? "").replace(/\s+/g, " ").trim(); if (n.length > 200) return { ok: false, error: "Nazwa podczęści: najwyżej 200 znaków." }; pola.nazwa = n || null; }
+  for (const k of ["data", "usun_od"]) if (k in b) { if (b[k] != null && b[k] !== "" && !dataWazna(b[k])) return { ok: false, error: "Nieprawidłowa data." }; pola[k] = b[k] || null; }
+  if ("kara_id" in b) { if (czesc !== "E" && b.kara_id) return { ok: false, error: "Powiązanie z karą ma tylko kontrola (część E)." }; if (b.kara_id && !uuid.test(b.kara_id)) return { ok: false, error: "Nieprawidłowe żądanie." }; pola.kara_id = b.kara_id || null; }
+  if ("postepowanie" in b) { if (czesc !== "E" && b.postepowanie) return { ok: false, error: "Postępowanie dotyczy kontroli (część E)." }; pola.postepowanie = b.postepowanie === true; }
+  if ((czesc === "D" || czesc === "E") && "data" in b && !pola.data) return { ok: false, error: czesc === "D" ? "Wpisz datę ukarania — od niej liczy się rok do usunięcia." : "Wpisz datę kontroli — od niej liczy się rok do usunięcia." };
+  return { ok: true, pola };
+}
+/** The day after "2026-11-28" (an inclusive "do" of a filter). */
+export const dzienPo = (d: string) => new Date(Date.parse(d + "T00:00:00Z") + 86400000).toISOString().slice(0, 10);
+/** Midnight in Warsaw of a day, as an instant ("2026-07-01" -> "2026-06-30T22:00:00.000Z"). */
+export function polnocPl(d: string): string {
+  for (const off of ["+01:00", "+02:00"]) {
+    const t = new Date(d + "T00:00:00" + off);
+    if (new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Warsaw", hour: "2-digit", hourCycle: "h23" }).format(t) === "00") return t.toISOString();
+  }
+  return new Date(d + "T00:00:00+01:00").toISOString();
+}

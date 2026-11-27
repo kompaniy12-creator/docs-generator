@@ -14,7 +14,7 @@ Deno.env.set("CRON_KEY", "cron-testowy");
 const NIP = "5260001246";
 const T: Record<string, Any[]> = {
   akta_skany_linki: [], akta_skany: [], akta_skany_log: [], akta_dokumenty: [], akta_braki_stan: [], portal_zadania: [], portal_zadania_log: [], klienci_limity: [],
-  akta_skany_koszty: [], akta_kompletnosc_hist: [], klienci_ze_skanow: [], portal_firmy_cache: [], portal_gus_cache: [], klienci_rejestr: [], portal_klienci: [], klienci_zmiany: [],
+  akta_skany_koszty: [], akta_kompletnosc_hist: [], akta_podczesci: [], klienci_ze_skanow: [], portal_firmy_cache: [], portal_gus_cache: [], klienci_rejestr: [], portal_klienci: [], klienci_zmiany: [],
   portal_ustawienia: [{ key: "akta_skany", value: { zadania: "off" } }],
   klienci_baza: [{ id: "k1", nip: NIP, nazwa: "TEST PORTALU Przykładowa Sp. z o.o.", kadrowy: "KT" }],
   zatrudnienie_zgloszenia: [
@@ -49,7 +49,8 @@ function warunek(r: Any, k: string, v: string): boolean {
   // payload->>x: the text of a key inside a JSON column (null when missing)
   const jp = /^(\w+)->>(\w+)$/.exec(k), x = jp ? (r[jp[1]]?.[jp[2]] == null ? null : String(r[jp[1]][jp[2]])) : r[k];
   const neg = v.startsWith("not."), w = neg ? v.slice(4) : v, i = w.indexOf("."), op = w.slice(0, i), arg = w.slice(i + 1);
-  const ok = op === "eq" ? String(x) === arg : op === "neq" ? String(x) !== arg : op === "lt" ? x != null && String(x) < arg : op === "gte" ? x != null && String(x) >= arg : op === "is" ? (arg === "null" ? x == null : String(x) === arg)
+  const ok = op === "eq" ? String(x) === arg : op === "neq" ? String(x) !== arg : op === "lt" ? x != null && (typeof x === "number" ? x < Number(arg) : String(x) < arg) : op === "gte" ? x != null && String(x) >= arg
+    : op === "gt" ? x != null && (typeof x === "number" ? x > Number(arg) : String(x) > arg) : op === "like" ? x != null && new RegExp("^" + arg.split("*").map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$").test(String(x)) : op === "is" ? (arg === "null" ? x == null : String(x) === arg)
     : op === "in" ? arg.slice(1, -1).split(",").map((s) => s.replace(/^"|"$/g, "")).includes(String(x)) : (() => { throw new Error("nieznany operator: " + k + "=" + v); })();
   return neg ? !ok : ok;
 }
@@ -119,13 +120,22 @@ globalThis.fetch = (async (input: Any, init: Any = {}) => {
   const tab = T[nazwa]; if (!tab) throw new Error("nieznana tabela " + nazwa);
   const filtry = [...url.searchParams].filter(([k]) => !["select", "order", "limit", "on_conflict"].includes(k));
   const pasuje = (r: Any) => filtry.every(([k, v]) => warunek(r, k, v));
-  if (metoda === "GET") { const w = tab.filter(pasuje).map((r) => splaszcz(r, url.searchParams.get("select"))); return J(w, 200, { "Content-Range": `0-0/${w.length}` }); }
+  if (metoda === "GET") {
+    let l = tab.filter(pasuje);
+    const ord = url.searchParams.get("order"), lim = url.searchParams.get("limit");
+    // order and limit only where a test relies on them (the sub-parts' numbers); elsewhere the old stand-in is kept
+    if (nazwa !== "akta_podczesci") { const w = l.map((r) => splaszcz(r, url.searchParams.get("select"))); return J(w, 200, { "Content-Range": `0-0/${w.length}` }); }
+    if (ord) { const [k, kier] = ord.split(",")[0].split("."); l = [...l].sort((a, b) => (a[k] > b[k] ? 1 : a[k] < b[k] ? -1 : 0) * (kier === "desc" ? -1 : 1)); }
+    if (lim) l = l.slice(0, Number(lim));
+    const w = l.map((r) => splaszcz(r, url.searchParams.get("select"))); return J(w, 200, { "Content-Range": `0-0/${w.length}` });
+  }
   if (metoda === "POST") {
     const klucz = url.searchParams.get("on_conflict") ?? (nazwa === "portal_ustawienia" ? "key" : null), nowe: Any[] = [];
     for (const r of [JSON.parse(init.body)].flat()) {
       const stary = klucz ? tab.find((x) => x[klucz] === r[klucz]) : null;
       if (stary) { if ((h.get("Prefer") ?? "").includes("merge-duplicates")) Object.assign(stary, r); continue; }
-      const w = { ...(nazwa === "akta_skany" ? { status: "wysylanie", proby: 0, created_at: new Date().toISOString() } : {}), ...(nazwa === "akta_dokumenty" ? { created_at: new Date().toISOString() } : {}), ...(nazwa === "akta_skany_log" || nazwa === "akta_skany_koszty" ? { at: new Date().toISOString() } : {}), ...(nazwa === "akta_skany_linki" ? { id: crypto.randomUUID(), n_plikow: 0, n_bajtow: 0, revoked_at: null, created_at: new Date().toISOString() } : {}), ...(nazwa === "portal_zadania_log" ? { id: tab.length + 1 } : {}), ...r };
+      if (nazwa === "akta_podczesci" && tab.some((x) => x.worker_id === r.worker_id && x.czesc === r.czesc && x.nr === r.nr)) return J({ code: "23505" }, 409);
+      const w = { ...(nazwa === "akta_podczesci" ? { id: crypto.randomUUID(), postepowanie: false, kara_id: null, usun_od: null, zadanie_at: null, created_at: new Date().toISOString() } : {}), ...(nazwa === "akta_skany" ? { status: "wysylanie", proby: 0, created_at: new Date().toISOString() } : {}), ...(nazwa === "akta_dokumenty" ? { created_at: new Date().toISOString() } : {}), ...(nazwa === "akta_skany_log" || nazwa === "akta_skany_koszty" ? { at: new Date().toISOString() } : {}), ...(nazwa === "akta_skany_linki" ? { id: crypto.randomUUID(), n_plikow: 0, n_bajtow: 0, revoked_at: null, created_at: new Date().toISOString() } : {}), ...(nazwa === "portal_zadania_log" ? { id: tab.length + 1 } : {}), ...(nazwa === "portal_zadania" ? { status: "nowe" } : {}), ...r };
       tab.push(w); nowe.push(w);
     }
     return J(nowe, 201);
@@ -696,5 +706,78 @@ Deno.test("teczki: przeniesienie do innej części i osoby (zaznaczone naraz), o
   const wp = T.akta_skany_log.filter((x) => ["otwarto", "pobrano", "pobrano_teczke"].includes(x.akcja));
   assertEquals(wp.map((x) => [x.akcja, x.kto, x.info.dokumentow]), [["otwarto", "be@example.test", 1], ["pobrano", "kadrowa@example.test", 1], ["pobrano_teczke", "kadrowa@example.test", 3]]);
   assert(!JSON.stringify(wp).includes("token="), "adresy nie trafiają do śladu");
+  assertEquals(naZewnatrz, []);
+});
+
+Deno.test("podczęści: D1/D2 kary, E1 kontrola przy karze; przeniesienie do podczęści; zadanie w dniu usunięcia (bez usuwania); usunięcie całej podczęści ze stronami oryginału, przenumerowanie, ślad bez treści", opts, async () => {
+  const [jan] = T.zatrudnienie_zgloszenia;
+  const { PDFDocument } = await import("npm:pdf-lib@1.17.1");
+  const pdf = await PDFDocument.create(); for (let i = 0; i < 4; i++) pdf.addPage([200, 200 + i]);
+  const zr = crypto.randomUUID();
+  PLIKI.set("akta-osobowe/" + zr + "/teczka.pdf", { bytes: await pdf.save(), mime: "application/pdf" });
+  T.akta_dokumenty.push({ id: zr, path: zr + "/teczka.pdf", nazwa: "teczka.pdf", mime: "application/pdf", status: "zrodlo", worker_id: jan.id, worker_name: "Jan Testowy", czesc: "B", ai: {}, created_at: new Date().toISOString() });
+  const dok = (o: Any) => { const id = crypto.randomUUID(), path = id + "/d.pdf"; PLIKI.set("akta-osobowe/" + path, { bytes: new TextEncoder().encode("%PDF-1.4"), mime: "application/pdf" }); T.akta_dokumenty.push({ id, path, nazwa: "d.pdf", mime: "application/pdf", status: "przypisany", nip: NIP, worker_id: jan.id, worker_name: "Jan Testowy", czesc: "D", rodzaj: "Zawiadomienie o ukaraniu", created_at: new Date().toISOString(), ...o }); return id; };
+  const nowa = (o: Any) => wolaj({ action: "podczesc_nowa", worker_id: jan.id, ...o }, jako("kadrowa"));
+  // who and what may be created
+  assertEquals((await wolaj({ action: "podczesc_nowa", worker_id: jan.id, czesc: "D", data: "2025-01-10" }, jako("bezedycji"))).kod, "wylaczone");
+  assertEquals((await nowa({ czesc: "P" })).http, 400);
+  assertEquals((await nowa({ czesc: "D" })).error, "Wpisz datę ukarania — od niej liczy się rok do usunięcia.");
+  assertEquals((await nowa({ czesc: "D", data: "2025-02-30" })).http, 400);
+  assertEquals((await nowa({ czesc: "B", postepowanie: true })).http, 400);
+  const d1 = (await nowa({ czesc: "D", data: "2025-01-10", nazwa: "Kara 1" })).podczesc, d2 = (await nowa({ czesc: "D", data: "2026-06-01" })).podczesc;
+  const e1 = (await nowa({ czesc: "E", data: "2026-05-30", kara_id: d2.id })).podczesc;
+  assertEquals([d1.nr, d2.nr, e1.nr, e1.kara_id], [1, 2, 1, d2.id]);
+  assertEquals((await nowa({ czesc: "E", data: "2026-05-30", kara_id: crypto.randomUUID() })).error, "Wybierz karę tej samej osoby.");
+  // documents into D1: two pages of the original scan, and one plain document
+  const a = dok({ rodzic: zr, zakres: "2" }), b = dok({ rodzic: zr, zakres: "3" }), c = dok({});
+  const m = await wolaj({ action: "przenies", ids: [a, b, c], podczesc_id: d1.id }, jako("kadrowa"));
+  assertEquals([m.przeniesiono, ...[a, b, c].map((id) => T.akta_dokumenty.find((x) => x.id === id).podczesc)], [3, d1.id, d1.id, d1.id]);
+  assertEquals(T.akta_skany_log.filter((x) => x.akcja === "przeniesiono").slice(-1)[0].info.na.podczesc, "D1");
+  // back out of the sub-part (same part): moves, and only that
+  assertEquals((await wolaj({ action: "przenies", ids: [c], podczesc_id: null }, jako("kadrowa"))).przeniesiono, 1);
+  assertEquals(T.akta_dokumenty.find((x) => x.id === c).podczesc, null);
+  await wolaj({ action: "przenies", ids: [c], podczesc_id: d1.id }, jako("kadrowa"));
+  // the daily run: D1 is due (a year and a day after 2025-01-10), D2 and E1 not yet — one task, nothing removed
+  const przed = T.akta_dokumenty.length;
+  const dz = await wolaj({ action: "dzien" }, CRON);
+  assertEquals(dz.info.do_usuniecia, 1);
+  const zad = T.portal_zadania.filter((z) => String(z.klucz).startsWith("akta_usun:"));
+  assertEquals(zad.map((z) => [z.klucz, z.assignee, z.pilne]), [[`akta_usun:${d1.id}:2026-01-11`, "kadrowa@example.test", true]]);
+  assert(zad[0].tytul.includes("D1") && !zad[0].opis.includes("Kara 1"), "zadanie bez treści kary");
+  assertEquals(T.akta_dokumenty.length, przed);
+  await wolaj({ action: "dzien" }, CRON);
+  assertEquals(T.portal_zadania.filter((z) => String(z.klucz).startsWith("akta_usun:")).length, 1);
+  // removal: confirmed only, by a person with editing
+  assertEquals((await wolaj({ action: "podczesc_usun", id: d1.id }, jako("kadrowa"))).http, 400);
+  assertEquals((await wolaj({ action: "podczesc_usun", id: d1.id, potwierdz: true }, jako("bezedycji"))).http, 403);
+  const u = await wolaj({ action: "podczesc_usun", id: d1.id, potwierdz: true }, jako("kadrowa"));
+  assertEquals([u.ok, u.dokumentow, u.zrodel, u.zrodel_niezmienionych, u.przenumerowano], [true, 3, 1, 0, 1]);
+  for (const id of [a, b, c]) assert(!T.akta_dokumenty.some((x) => x.id === id) && !PLIKI.has("akta-osobowe/" + id + "/d.pdf"));
+  // the original keeps pages 1 and 4 only
+  const po = await PDFDocument.load(PLIKI.get("akta-osobowe/" + zr + "/teczka.pdf")!.bytes);
+  assertEquals([po.getPageCount(), po.getPage(0).getHeight(), po.getPage(1).getHeight(), T.akta_dokumenty.find((x) => x.id === zr).strony], [2, 200, 203, 2]);
+  // D2 is D1 now; its check still waits for it; the task is closed; the trail has numbers only
+  assertEquals([T.akta_podczesci.length, T.akta_podczesci.find((x) => x.id === d2.id).nr, T.akta_podczesci.find((x) => x.id === e1.id).usun_od], [2, 1, null]);
+  assertEquals(zad[0].status, "zrobione");
+  const wp = T.akta_skany_log.find((x) => x.akcja === "podczesc_usunieta");
+  assertEquals(wp.info, { worker_id: jan.id, czesc: "D", nr: 1, dokumentow: 3, zrodel: 1, zrodel_niezmienionych: 0, przed_terminem: false });
+  assert(!JSON.stringify(T.akta_skany_log.filter((x) => x.akcja.startsWith("podczesc_"))).includes("Kara 1"));
+  // removing the penalty D (now D1) makes its check due today
+  await wolaj({ action: "podczesc_zmien", id: d2.id, nazwa: "Nagana" }, jako("kadrowa"));
+  const u2 = await wolaj({ action: "podczesc_usun", id: d2.id, potwierdz: true }, jako("kadrowa"));
+  assertEquals([u2.dokumentow, T.akta_skany_log.filter((x) => x.akcja === "podczesc_usunieta").slice(-1)[0].info.przed_terminem], [0, true]);
+  assert(/^\d{4}-\d{2}-\d{2}$/.test(T.akta_podczesci.find((x) => x.id === e1.id).usun_od));
+
+  // the access log: only with its key; rows name the person and the documents; filters; CSV without formulas
+  assertEquals((await wolaj({ action: "dziennik" }, jako("ksiegowa"))).http, 403);
+  T.akta_skany_log.push({ at: new Date().toISOString(), akcja: "usunieto", kto: "kadrowa@example.test", skan_id: null, link_id: null, info: { dokument_id: crypto.randomUUID(), worker_id: jan.id, worker_name: "Jan Testowy", czesc: "B", rodzaj: "=HYPERLINK(1)" } });
+  const dj = await wolaj({ action: "dziennik", worker_id: jan.id }, jako("kadrowa"));
+  assert(dj.wiersze.length > 0 && dj.wiersze.every((r: Any) => r.osoby.some((o: Any) => o.id === jan.id)));
+  const akcje = new Set(dj.wiersze.map((r: Any) => r.akcja));
+  for (const x of ["przeniesiono", "podczesc_utworzona", "podczesc_usunieta", "usunieto"]) assert(akcje.has(x), x);
+  assertEquals((await wolaj({ action: "dziennik", akcja: "podczesc_usunieta" }, jako("kadrowa"))).wiersze.length, 2);
+  assertEquals((await wolaj({ action: "dziennik", kto: "nikt@example.test" }, jako("kadrowa"))).wiersze.length, 0);
+  const csv = await wolaj({ action: "dziennik", worker_id: jan.id, csv: true }, jako("kadrowa"));
+  assert(csv.csv.startsWith("﻿Data i godzina;Kto;Czynność") && csv.csv.includes("'=HYPERLINK(1)") && !csv.csv.includes(";=HYPERLINK"));
   assertEquals(naZewnatrz, []);
 });

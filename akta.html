@@ -184,6 +184,20 @@
     .bulk:not(.ma){display:none}.fl #dSort{grid-column:1/-1}
   }
   #druk .wk-m,#druk .wk-s{font-size:9.5pt;margin:2pt 0 6pt}#druk .wk-s{color:#444}
+  /* ---- sub-parts (§ 4 ust. 2–4), the access log ---- */
+  .ti.l4{padding-left:58px;font-size:12.5px}
+  section.cz.pc{margin:4px 0 6px 18px;border-left:3px solid #d4dbe6;padding-left:8px;border-radius:0 10px 10px 0}
+  .ph.pch{text-transform:none;letter-spacing:0;font-size:12.5px;flex-wrap:wrap}.ph.pch a{color:inherit;cursor:pointer;text-decoration:underline;text-decoration-color:#c9d6ea}
+  .hint.uw{color:#92400e;margin:4px 8px}
+  .gaps a{cursor:pointer;text-decoration:underline}
+  details.hist{margin:10px 0 0;font-size:13px}details.hist summary{cursor:pointer;color:#5a6577;font-weight:600}
+  .hl{list-style:none;margin:6px 0 0;padding:0;max-height:300px;overflow:auto}.hl li{padding:5px 0;border-top:1px solid #eef1f6}.hl .hc{color:#7a8699;font-variant-numeric:tabular-nums}
+  .dzf{grid-template-columns:minmax(180px,1.4fr) repeat(4,minmax(120px,1fr)) auto}
+  .rap td.dzd{white-space:normal;min-width:180px}.rap td a{cursor:pointer;text-decoration:underline}
+  label.chk{display:flex;gap:8px;align-items:flex-start;font-weight:500;font-size:13px;margin-top:10px}
+  @media(max-width:860px){.dzf{grid-template-columns:1fr 1fr}.dzf>div:first-child,.dzf>.acts{grid-column:1/-1}}
+  @media(max-width:600px){section.cz.pc{margin-left:4px}.ti.l4{padding-left:46px}
+    .rap table.dzt thead{display:none}.rap table.dzt tr{display:block;padding:8px 0;border-bottom:1px solid #eef1f6}.rap table.dzt td{display:inline;border:none;padding:2px 6px 2px 0;white-space:normal}.rap table.dzt td.dzd{display:block;min-width:0}}
   /* dark backgrounds with clear blocks: selection and hover as a light veil, the text stays light */
   html.pt-clear body.ps main .ti:hover,html.pt-clear body.ps main .dr:hover{background:rgba(255,255,255,.08)}
   html.pt-clear body.ps main .ti.on,html.pt-clear body.ps main .dr.on{background:rgba(255,255,255,.16);box-shadow:inset 3px 0 0 #fff}
@@ -196,6 +210,10 @@
   html.pt-clear body.ps main .ti.over,html.pt-clear body.ps main section.cz.over{background:rgba(255,255,255,.14);box-shadow:0 0 0 2px #fff}
   html.pt-clear body.ps main .lnk{color:inherit}
   html.pt-clear body.ps main .pusto,html.pt-clear body.ps main .sheet .q small{color:inherit;opacity:.75}
+  html.pt-clear body.ps main section.cz.pc{border-left-color:rgba(255,255,255,.3)}
+  html.pt-clear body.ps main .hint.uw{color:#fde68a!important}
+  html.pt-clear body.ps main .hl li{border-color:rgba(255,255,255,.14)}
+  html.pt-clear body.ps main .box .ph .pill.p-red{color:#991b1b!important}html.pt-clear body.ps main .box .ph .pill.p-amber{color:#92400e!important}html.pt-clear body.ps main .box .ph .pill.p-grey{color:#3a4759!important}
 </style>
 </head>
 <body>
@@ -244,6 +262,8 @@
 
   <section class="panel" id="p-kompletnosc" role="tabpanel" aria-label="Kompletność" hidden><div id="komplList"></div></section>
 
+  <section class="panel" id="p-dziennik" role="tabpanel" aria-label="Dziennik dostępu" hidden><div id="dziennikList"></div></section>
+
   <section class="panel" id="p-ustawienia" role="tabpanel" aria-label="Link i ustawienia" hidden>
     <div class="box" id="skAdmin" hidden>
       <h2>Link do skanowania</h2>
@@ -291,6 +311,7 @@
     <label for="przQ">Do teczki innej osoby — gdy dokument trafił do złej teczki</label>
     <input type="search" id="przQ" placeholder="Wpisz nazwisko… (puste: ta sama osoba)" autocomplete="off" />
     <div class="cands" id="przCands"></div>
+    <div id="przPcW" hidden><label for="przPc">Do podczęści (A1…, D1 kara, E1 kontrola)</label><select id="przPc"></select></div>
     <p class="hint" style="margin:8px 0 0">Dokument innej osoby w teczce to naruszenie poufności dokumentacji pracowniczej — przenieś go do właściwej teczki. Każde przeniesienie zapisuje się w historii (kto, kiedy, skąd, dokąd).</p>
     <div class="hint" id="przMsg" style="color:#b91c1c;margin-top:8px" role="alert"></div>
     <div class="row"><button type="button" id="przCancel">Anuluj</button><button type="button" class="go" id="przSave" data-upr="kadry.akta.edycja" data-upr-tryb="wylacz">Przenieś</button></div>
@@ -309,6 +330,7 @@
       <div><label for="dodPart">Część</label><select id="dodPart"></select></div>
       <div><label for="dodDate">Data dokumentu</label><input type="date" id="dodDate" /></div>
     </div>
+    <div id="dodPcW" hidden><label for="dodPc">Podczęść</label><select id="dodPc"></select></div>
     <label for="dodKind">Rodzaj dokumentu</label>
     <input type="text" id="dodKind" maxlength="200" list="dodRodzaje" placeholder="np. Orzeczenie lekarskie (puste: nazwa pliku)" />
     <datalist id="dodRodzaje"><option value="Kwestionariusz osobowy"><option value="Skierowanie na badania lekarskie"><option value="Orzeczenie lekarskie"><option value="Umowa o pracę"><option value="Aneks do umowy o pracę"><option value="Informacja o warunkach zatrudnienia"><option value="Zaświadczenie o szkoleniu BHP"><option value="Potwierdzenie zapoznania z przepisami BHP"><option value="Informacja o ryzyku zawodowym"><option value="Potwierdzenie zapoznania z regulaminem pracy"><option value="Świadectwo pracy"><option value="Wypowiedzenie umowy o pracę"><option value="Porozumienie o rozwiązaniu umowy"><option value="Karta pobytu"><option value="Zezwolenie na pracę"><option value="Ewidencja czasu pracy"><option value="Wniosek urlopowy"><option value="Karta wynagrodzeń"><option value="PIT-2"><option value="Deklaracja PPK"><option value="Umowa zlecenia"><option value="Rachunek do umowy zlecenia"></datalist>
@@ -316,12 +338,33 @@
     <div class="row"><button type="button" id="dodCancel">Anuluj</button><button type="button" class="go" id="dodSave">Dodaj do teczki</button></div>
   </div>
 </div>
+<div class="modal" id="pcd" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="pcdT">
+    <h3 id="pcdT">Podczęść</h3>
+    <p class="hint" id="pcdOpis" style="margin:0"></p>
+    <label for="pcdNazwa">Nazwa (opcjonalnie)</label>
+    <input type="text" id="pcdNazwa" maxlength="200" placeholder="np. nagana, kontrola alkomatem" autocomplete="off" />
+    <label for="pcdData" id="pcdDataL">Data</label><input type="date" id="pcdData" />
+    <div id="pcdE" hidden>
+      <label for="pcdKara">Kontrola była podstawą kary (art. 22¹c § 7 KP)</label><select id="pcdKara"></select>
+      <label class="chk"><input type="checkbox" id="pcdPost" /> Informacje są dowodem w postępowaniu — przechowuj do jego prawomocnego zakończenia (art. 22¹c § 8 KP)</label>
+    </div>
+    <div id="pcdUsunW" hidden>
+      <label for="pcdUsun">Usunąć od (zostaw puste — liczy się z ustawy)</label><input type="date" id="pcdUsun" />
+      <p class="hint" style="margin:4px 0 0">Wcześniej: gdy pracodawca uznał karę za niebyłą, uwzględnił sprzeciw albo sąd ją uchylił, albo gdy postępowanie się zakończyło. Później: gdy w ciągu roku pracownik znów został ukarany (praca nie była nienaganna).</p>
+    </div>
+    <p class="hint" id="pcdTermin" style="margin:10px 0 0;font-weight:600"></p>
+    <div class="hint" id="pcdMsg" style="color:#b91c1c;margin-top:8px" role="alert"></div>
+    <div class="row"><button type="button" id="pcdCancel">Anuluj</button><button type="button" class="go" id="pcdSave" data-upr="kadry.akta.edycja" data-upr-tryb="wylacz">Zapisz</button></div>
+  </div>
+</div>
 <script src="akta-raport.js?v=2"></script>
 <script src="zatrudnienie-zapis.js?v=1"></script>
 <script src="akta-skany.js?v=5"></script>
 <script src="akta-podglad.js?v=1"></script>
-<script src="akta-teczka.js?v=1"></script>
-<script src="akta.js?v=7"></script>
+<script src="akta-teczka.js?v=2"></script>
+<script src="akta-dziennik.js?v=1"></script>
+<script src="akta.js?v=8"></script>
 <div id="druk"></div>
 </body>
 </html>
