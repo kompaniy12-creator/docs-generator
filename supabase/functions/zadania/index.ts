@@ -18,6 +18,7 @@
 // Telegram texts carry task titles only; system titles name the firm, never the worker.
 
 import { mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
+import { zadanieZamowienia } from "../powiadom/logic.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -165,6 +166,47 @@ export function czysty(v: unknown, max: number): string {
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+|\bwww\.\S+|\bt\.me\/\S+/gi, "[link]").replace(/@(?=\w)/g, "@ ")
     .replace(/\s+/g, " ").trim().slice(0, max);
 }
+// Citizenship typed as free text: the duties of a foreigner's employer do not concern citizens of Poland,
+// the EU, the EEA and Switzerland (art. 1 ust. 4 pkt 6, art. 2 pkt 1, art. 3 ust. 1 pkt 4 ustawy z 20 marca 2025 r.,
+// Dz.U. 2025 poz. 621). The same list as obywatelstwo.js of the pages.
+const BEZ_POBYTU = /^(pl$|pol|niem|franc|wlos|hiszp|portug|holend|niderl|belg|luksemb|austriac|irland|dun|szwed|fin|eston|lotew|lotw|litew|czes|slowac|slowen|wegier|rumun|bulgar|chorwac|grec|cypr|malt|island|norwe|liechtenst|lichtenszt|szwajcar)/;
+export function cudzoziemiec(v: unknown): boolean {
+  const o = String(v ?? "").trim().toLowerCase().replace(/ł/g, "l").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  return !!o && !BEZ_POBYTU.test(o);
+}
+// A work-legalising document ordered in the public form is a paid order: its task is normally created when the
+// form announces the submission (function powiadom). If that call never came (tab closed, network), the daily
+// run creates the task here — the same content and the same unique key, so never twice. Returns how many were added.
+const ZAMOW_DNI = 90;
+async function brakujaceZamowienia(rows: Row[], jest: Set<string>, owner: string, dry: boolean): Promise<number> {
+  const rpc = async (fn: string, args: unknown) => {
+    const r = await db(`rpc/${fn}`, { method: "POST", body: JSON.stringify(args) });
+    const v = r.ok ? await r.json().catch(() => null) : (await r.body?.cancel(), null);
+    return typeof v === "string" && v.includes("@") ? v.toLowerCase() : "";
+  };
+  let n = 0;
+  for (const w of rows) {
+    if (!w.payload?.zamow_praca || jest.has(`zamow_praca:${w.id}`) || Date.now() - Date.parse(w.created_at) > ZAMOW_DNI * 86400000) continue;
+    const spec = zadanieZamowienia(w.payload, w.id);
+    if (!spec) continue;
+    n++;
+    if (dry) continue;
+    const { nip, ...zadanie } = spec;
+    let assignee = "";
+    if (nip.length === 10) {
+      const k = await db(`klienci_baza?nip=eq.${nip}&select=kadrowy&limit=1`);
+      const alias = String((k.ok ? (await k.json().catch(() => []))[0]?.kadrowy : (await k.body?.cancel(), "")) ?? "").trim();
+      if (alias) assignee = await rpc("portal_pracownik_po_aliasie", { p_alias: alias });
+    }
+    if (!assignee) assignee = await rpc("portal_pracownik_domyslny", { p_dzial: "kadry" });
+    if (!assignee) assignee = owner;
+    if (!assignee) { console.error("zamowienie bez osoby z kadr:", w.id); n--; continue; }
+    const r = await db("portal_zadania?on_conflict=klucz", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=minimal" }, body: JSON.stringify({ ...zadanie, assignee }) });
+    if (!r.ok) { console.error("zamowienie: zadanie odrzucone", r.status); n--; }
+    await r.body?.cancel();
+  }
+  return n;
+}
 // what the system wants open right now
 function desired(rows: Row[], dzis: string): Spec[] {
   const out: Spec[] = [];
@@ -176,7 +218,7 @@ function desired(rows: Row[], dzis: string): Spec[] {
     if (w.status === "nowe" && Date.now() - Date.parse(w.created_at) > 20 * 3600000) {
       out.push({ klucz: `zgl:${w.id}`, tytul: `Sprawdź nowe zgłoszenie — ${firma}`, opis: `${kto} Zgłoszenie czeka na sprawdzenie od ${pl(w.created_at.slice(0, 10))}.`, termin: dzis, pilne: false, link: "zatrudnienie.html" });
     }
-    const foreigner = !!p.p_obywatelstwo && !/^pol/i.test(p.p_obywatelstwo);
+    const foreigner = cudzoziemiec(p.p_obywatelstwo);
     if (!p._import && isDate(p.u_od)) {
       const start = days(p.u_od, dzis);
       if (["nowe", "sprawdzone", "wyslane"].includes(w.status) && start <= 3 && start >= -45) {
@@ -245,12 +287,15 @@ async function run(dry: boolean) {
       if (odrzucone) console.error("zadania insert: odrzucone wiersze:", odrzucone);
     }
   }
-  // 1c. the reason is gone -> the system closes its own task
-  const stale = all.filter((z) => z.zrodlo === "system" && z.klucz && ["nowe", "w_toku"].includes(z.status) && !wantKeys.has(z.klucz));
+  // 1b'. orders of a work-legalising document that never got their task
+  let zamowione = 0;
+  try { zamowione = await brakujaceZamowienia(rows, new Set(byKey.keys()), owner, dry); } catch (e) { console.error("zamowienia:", String((e as Error)?.message ?? e).slice(0, 200)); }
+  // 1c. the reason is gone -> the system closes its own task (never an order from the form: a person closes that one)
+  const stale = all.filter((z) => z.zrodlo === "system" && z.klucz && !z.klucz.startsWith("zamow_praca:") && ["nowe", "w_toku"].includes(z.status) && !wantKeys.has(z.klucz));
   if (stale.length && !dry) {
     await db(`portal_zadania?id=in.(${stale.map((z) => z.id).join(",")})`, { method: "PATCH", body: JSON.stringify({ status: "zrobione", done_at: new Date().toISOString(), done_by: "system" }) });
   }
-  if (!dry && (fresh.length || stale.length)) all = await pageAll<Zad>("portal_zadania?select=id,created_by,assignee,tytul,opis,termin,pilne,status,zrodlo,klucz,przypomniano,eskalacja,done_by&order=created_at.asc");
+  if (!dry && (fresh.length || stale.length || zamowione)) all = await pageAll<Zad>("portal_zadania?select=id,created_by,assignee,tytul,opis,termin,pilne,status,zrodlo,klucz,przypomniano,eskalacja,done_by&order=created_at.asc");
   const open = all.filter((z) => ["nowe", "w_toku"].includes(z.status));
 
   // 2. reminders: due by tomorrow, overdue or urgent — one message per person, once a day per task
@@ -293,7 +338,7 @@ async function run(dry: boolean) {
       await db(`portal_zadania?id=in.(${breaches.map((z) => z.id).join(",")})`, { method: "PATCH", body: JSON.stringify({ eskalacja: new Date().toISOString() }) });
     }
   }
-  return { open: open.length, nowe: fresh.length, zamkniete: stale.length, zsynchronizowane: synced, przypomnienia: reminded, bezTelegrama: noChat, naruszenia: breaches.length, eskalowane: escalated, szef: !!set.szef, odpowiedzialny: owner || null };
+  return { open: open.length, nowe: fresh.length, zamowienia: zamowione, zamkniete: stale.length, zsynchronizowane: synced, przypomnienia: reminded, bezTelegrama: noChat, naruszenia: breaches.length, eskalowane: escalated, szef: !!set.szef, odpowiedzialny: owner || null };
 }
 
 Deno.serve(async (req) => {

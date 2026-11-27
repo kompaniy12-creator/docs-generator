@@ -1,16 +1,26 @@
 // Test silnika PDF generatora pojedynczych dokumentów (dokumenty-pdf.js + dokumenty-wzory.js).
 // Buduje PDF dla KAŻDEGO dokumentu z treścią na fikcyjnych danych (KadryWzory.przyklad) — po polsku,
 // a dokumenty z tłumaczeniem także w wersji dwujęzycznej z atrapą tłumacza (bez sieci).
-// Wymaga pdf-lib i @pdf-lib/fontkit (te same wersje co na stronie) poza repozytorium:
-//   mkdir /tmp/dokgen && cd /tmp/dokgen && npm i pdf-lib@1.17.1 @pdf-lib/fontkit@1.1.1
-//   NODE_PATH=/tmp/dokgen/node_modules node tools/dokumenty-pdf.test.js [katalog-na-pdf]
+// Wymaga pdf-lib i @pdf-lib/fontkit (te same wersje co na stronie). Instalacja jednorazowa, do katalogu
+// pomijanego przez git (albo dowolnego innego wskazanego przez NODE_PATH):
+//   npm i --prefix tools/.deps --no-save --no-package-lock pdf-lib@1.17.1 @pdf-lib/fontkit@1.1.1
+//   node tools/dokumenty-pdf.test.js [katalog-na-pdf]
 // Bez katalogu pliki nie są zapisywane. Kod wyjścia 1 przy błędzie.
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const ROOT = path.join(__dirname, '..');
-const PDFLib = require('pdf-lib');
-const fontkit = require('@pdf-lib/fontkit');
+// biblioteki: zwykłe rozwiązywanie modułów (NODE_PATH), a potem tools/.deps
+function wymagaj(nazwa) {
+  try { return require(nazwa); } catch (e) { if (e.code !== 'MODULE_NOT_FOUND') throw e; }
+  try { return require(path.join(__dirname, '.deps', 'node_modules', nazwa)); } catch (e) {
+    if (e.code !== 'MODULE_NOT_FOUND') throw e;
+    console.error('Brak biblioteki „' + nazwa + '”. Zainstaluj ją raz:\n  npm i --prefix tools/.deps --no-save --no-package-lock pdf-lib@1.17.1 @pdf-lib/fontkit@1.1.1');
+    process.exit(2);
+  }
+}
+const PDFLib = wymagaj('pdf-lib');
+const fontkit = wymagaj('@pdf-lib/fontkit');
 const K = require(path.join(ROOT, 'dokumenty-wzory.js'));
 const P = require(path.join(ROOT, 'dokumenty-pdf.js'));
 

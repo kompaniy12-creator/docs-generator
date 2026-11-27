@@ -19,7 +19,7 @@
   var DOC_CATS = [
     { key: 'tozsamosc', label: 'Paszport', hint: 'paszport (strona ze zdjęciem) / dowód osobisty', required: true, ai: true },
     { key: 'pobyt', label: 'Dokumenty legalizujące pobyt', hint: 'karta pobytu / wiza / decyzja / potwierdzenie statusu UKR / zaświadczenie o złożeniu wniosku o pobyt — nie dotyczy obywateli Polski, UE, EOG i Szwajcarii', required: true, cudz: true, ai: true },
-    { key: 'praca', label: 'Dokumenty legalizujące pracę', hint: 'powiadomienie / zezwolenie na pracę / oświadczenie o powierzeniu pracy — albo dokument, z którego wynika, że zezwolenie nie jest potrzebne (np. karta pobytu stałego lub rezydenta UE, Karta Polaka, dyplom polskiej uczelni, zaświadczenie o studiach stacjonarnych); nie dotyczy obywateli Polski, UE, EOG i Szwajcarii', required: true, cudz: true, zamow: true, ai: true },
+    { key: 'praca', label: 'Dokumenty legalizujące pracę', hint: 'zezwolenie na pracę / oświadczenie o powierzeniu pracy wpisane do ewidencji — albo dokument, z którego wynika, że zezwolenie nie jest potrzebne (np. karta pobytu stałego lub rezydenta UE, Karta Polaka, dyplom polskiej uczelni, zaświadczenie o studiach stacjonarnych); nie dotyczy obywateli Polski, UE, EOG i Szwajcarii', required: true, cudz: true, zamow: true, ai: true },
     { key: 'student', label: 'Dla studenta — zaświadczenie / legitymacja', hint: 'jeżeli posiada', required: false, typ: 'zlecenie' },
     { key: 'bhp', label: 'Szkolenie wstępne BHP', hint: 'karta szkolenia wstępnego BHP', required: false },
     { key: 'badania', label: 'Skierowanie i orzeczenie lekarskie', hint: 'skierowanie na badanie + orzeczenie lekarskie', required: false },
@@ -29,17 +29,31 @@
     { key: 'inne', label: 'Inne załączniki', hint: 'opcjonalnie', required: false },
   ];
   // What the office can prepare instead of the client attaching the document (price list of the office, PLN).
+  // Names follow the act of 20 March 2025 (Dz.U. 2025 poz. 621), which has no lettered permit types:
+  //  - powiadomienie: art. 5a ust. 1 — within 7 days of the start of work, for a person with temporary protection;
+  //    art. 41 of the act of 23 January 2026 (Dz.U. 2026 poz. 203) applies it to Ukrainian citizens staying legally
+  //    without that protection, for 3 years; no fee is provided for;
+  //  - oświadczenie: citizens of Armenia, Belarus, Moldova, Ukraine (§ 2 rozp. Dz.U. 2025 poz. 1617), fee 400 zł
+  //    (§ 2 pkt 5 rozp. Dz.U. 2025 poz. 1622);
+  //  - zezwolenie na pracę: fee 200 zł up to 3 months, 400 zł above (§ 2 pkt 1–2 rozp. Dz.U. 2025 poz. 1622).
+  // The keys are stored in submissions and tasks — they stay as they were.
   var ZAMOW = [
-    { k: 'powiadomienie', nazwa: 'Powiadomienie o powierzeniu pracy obywatelowi Ukrainy', cena: 100, urzad: 0 },
-    { k: 'oswiadczenie', nazwa: 'Oświadczenie o powierzeniu pracy (Białoruś, Mołdawia, Armenia, Ukraina)', cena: 150, urzad: 400 },
-    { k: 'zezwolenie_a', nazwa: 'Zezwolenie na pracę typ A (pozostałe kraje)', cena: 250, urzad: 400, urzadUw: ' (przy pracy do 3 miesięcy — 200 zł)' },
+    { k: 'powiadomienie', nazwa: 'Powiadomienie urzędu pracy o powierzeniu pracy obywatelowi Ukrainy (składane w ciągu 7 dni od rozpoczęcia pracy)', cena: 100, urzad: 0 },
+    { k: 'oswiadczenie', nazwa: 'Oświadczenie o powierzeniu pracy cudzoziemcowi (obywatele Armenii, Białorusi, Mołdawii, Ukrainy)', cena: 150, urzad: 400 },
+    { k: 'zezwolenie_a', nazwa: 'Zezwolenie na pracę (wniosek do wojewody — pozostałe kraje)', cena: 250, urzad: 400, urzadUw: ' (przy pracy do 3 miesięcy — 200 zł)' },
   ];
   // the chosen order of a category, or null: { k, nazwa, cena }
   function zamowienie(catKey) {
-    var el = catEls[catKey], box = el && el.querySelector('.doc-zamow input[type=checkbox]');
+    var el = catEls[catKey], box = el && el.querySelector('.doc-zamow input[data-z=zamow]');
     if (!box || !box.checked) return null;
     var r = el.querySelector('.doc-zamow input[type=radio]:checked');
     return r ? ZAMOW.filter(function (z) { return z.k === r.value; })[0] : null;
+  }
+  // "we will notify the labour office ourselves": the notification about a Ukrainian citizen cannot exist
+  // before the work starts (art. 5a ust. 1), so there is nothing to attach at this point
+  function samiPowiadomia(catKey) {
+    var el = catEls[catKey], box = el && el.querySelector('.doc-zamow input[data-z=sami]');
+    return !!(box && box.checked);
   }
   var docFiles = {}; // key -> [{file, url}]
   var catEls = {};
@@ -61,11 +75,12 @@
       '<input type="file" accept="image/*,application/pdf" multiple hidden />' +
       '<button type="button" class="doc-add">+ Dodaj plik</button>' +
       '<ul class="files"></ul>' +
-      (c.zamow ? '<div class="doc-zamow"><label class="doc-zamow-main"><input type="checkbox" /> <span>Nie mam tego dokumentu — zamawiam przygotowanie w biurze</span></label>' +
+      (c.zamow ? '<div class="doc-zamow"><label class="doc-zamow-main"><input type="checkbox" data-z="zamow" /> <span>Nie mam tego dokumentu — zamawiam przygotowanie w biurze</span></label>' +
         '<div class="doc-zamow-opts" hidden>' + ZAMOW.map(function (z) {
           return '<label><input type="radio" value="' + z.k + '" /> <span>' + z.nazwa +
             '<small>opłata urzędowa: ' + (z.urzad ? z.urzad + ' zł' + (z.urzadUw || '') : 'bezpłatnie') + '</small></span> <b>' + z.cena + ' zł</b></label>';
-        }).join('') + '<p class="doc-zamow-note">Cena obejmuje przygotowanie dokumentu przez biuro. Opłatę urzędową firma płaci osobno, ze swojego rachunku.</p></div></div>' : '');
+        }).join('') + '<p class="doc-zamow-note">Cena obejmuje przygotowanie dokumentu przez biuro. Opłatę urzędową firma płaci osobno, ze swojego rachunku.</p></div>' +
+        '<label class="doc-zamow-main"><input type="checkbox" data-z="sami" /> <span>Obywatel Ukrainy — powiadomienie urzędu pracy złożymy sami, w ciągu 7 dni od rozpoczęcia pracy<small style="display:block;font-weight:400;color:#5b6779">Powiadomienie składa się dopiero po rozpoczęciu pracy (praca.gov.pl), dlatego nie trzeba go teraz dołączać.</small></span></label></div>' : '');
     var input = el.querySelector('input');
     if (c.zamow) {
       var zBox = el.querySelector('.doc-zamow-main input'), zOpts = el.querySelector('.doc-zamow-opts');
@@ -74,7 +89,13 @@
         zOpts.querySelectorAll('input').forEach(function (r) { if (r !== ev.target) r.checked = false; });
         el.classList.remove('missing');
       });
+      var sBox = el.querySelector('input[data-z=sami]');
+      sBox.addEventListener('change', function () {
+        if (sBox.checked && zBox.checked) { zBox.checked = false; zBox.dispatchEvent(new Event('change')); }
+        el.classList.remove('missing');
+      });
       zBox.addEventListener('change', function () {
+        if (zBox.checked) sBox.checked = false;
         zOpts.hidden = !zBox.checked;
         if (!zBox.checked) zOpts.querySelectorAll('input').forEach(function (r) { r.checked = false; });
         el.classList.remove('missing');
@@ -140,13 +161,8 @@
   function catActive(c) { return !c.typ || c.typ === $('u_typ').value; }
   // Residence and work documents concern foreigners only: a Polish citizen is not one, and citizens of the
   // EU / EEA / Switzerland need neither (ustawa z 20 marca 2025 r., art. 1 ust. 4 pkt 6, art. 2 pkt 1,
-  // art. 3 ust. 1 pkt 4, art. 4 ust. 5). The citizenship field is free text, e.g. "polskie", "Polska", "PL".
-  var BEZ_POBYTU = /^(pl$|pol|niem|franc|wlos|hiszp|portug|holend|niderl|belg|luksemb|austriac|irland|dun|szwed|fin|eston|lotew|lotw|litew|czes|slowac|slowen|wegier|rumun|bulgar|chorwac|grec|cypr|malt|island|norwe|liechtenst|lichtenszt|szwajcar)/;
-  function bezPobytu() {
-    var o = ($('p_obywatelstwo').value || '').trim().toLowerCase().replace(/ł/g, 'l');
-    try { o = o.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { /* old browser: Polish letters stay */ }
-    return BEZ_POBYTU.test(o);
-  }
+  // art. 3 ust. 1 pkt 4, art. 4 ust. 5). The list lives in obywatelstwo.js.
+  function bezPobytu() { return window.Obywatelstwo.bezPobytu($('p_obywatelstwo').value); }
   function catRequired(c) { return !!c.required && !(c.cudz && bezPobytu()); }
   function syncRequired() {
     DOC_CATS.forEach(function (c) {
@@ -161,7 +177,7 @@
     var miss = [];
     DOC_CATS.forEach(function (c) {
       // a category the office can prepare counts as covered once the order is chosen
-      if (catRequired(c) && docFiles[c.key].length === 0 && !(c.zamow && zamowienie(c.key))) { catEls[c.key].classList.add('missing'); miss.push(c); }
+      if (catRequired(c) && docFiles[c.key].length === 0 && !(c.zamow && (zamowienie(c.key) || samiPowiadomia(c.key)))) { catEls[c.key].classList.add('missing'); miss.push(c); }
     });
     return miss;
   }
@@ -454,15 +470,19 @@
     if (this.checked) { konto.value = ''; clearErr(konto); }
   });
 
-  // Polish phone number: 9 digits (not starting with 0), optionally prefixed +48 / 0048 / 48
-  function telDigits(v) {
-    var d = (v || '').replace(/[\s().-]/g, '').replace(/^(\+48|0048)/, '');
-    if (/^48\d{9}$/.test(d)) d = d.slice(2);
-    return /^[1-9]\d{8}$/.test(d) ? d : '';
+  // Phone: a Polish number (9 digits, optionally +48 / 0048 / 48) or any international one written with
+  // + or 00 (8–15 digits, E.164). Spaces, dashes, dots and brackets are tolerated. -> normalised text or ''
+  function telNorm(v) {
+    var d = (v || '').replace(/[\s().-]/g, '');
+    var pl = d.replace(/^(\+48|0048)/, '');
+    if (/^48\d{9}$/.test(pl)) pl = pl.slice(2);
+    if (/^[1-9]\d{8}$/.test(pl)) return '+48 ' + pl.slice(0, 3) + ' ' + pl.slice(3, 6) + ' ' + pl.slice(6);
+    var m = d.replace(/^00/, '+');
+    return /^\+[1-9]\d{7,14}$/.test(m) ? m : '';
   }
   $('p_telefon').addEventListener('blur', function () {
-    var d = telDigits(this.value);
-    if (d) { this.value = '+48 ' + d.slice(0, 3) + ' ' + d.slice(3, 6) + ' ' + d.slice(6); clearErr(this); }
+    var t = telNorm(this.value);
+    if (t) { this.value = t; clearErr(this); }
   });
 
   // further family members (the first one uses the fixed r_* fields above)
@@ -662,7 +682,7 @@
     if (znip.value && !nipValid(znip.value)) { setErr(znip, 'Nieprawidłowy NIP'); problems.push(znip); }
 
     var tel = $('p_telefon');
-    if (tel.value && !telDigits(tel.value)) { setErr(tel, 'Podaj polski numer: 9 cyfr, np. +48 500 600 700'); problems.push(tel); }
+    if (tel.value && !telNorm(tel.value)) { setErr(tel, 'Podaj numer: 9 cyfr (polski) albo zagraniczny z kierunkowym, np. +380 50 123 45 67'); problems.push(tel); }
 
     var zemail = $('z_email');
     if (zemail.value && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(zemail.value)) { setErr(zemail, 'Nieprawidłowy e-mail'); problems.push(zemail); }
@@ -670,6 +690,13 @@
 
     var email = $('p_email');
     if (email.value && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.value)) { setErr(email, 'Nieprawidłowy e-mail'); problems.push(email); }
+    // one way to reach the worker is enough
+    if (!tel.value.trim() && !email.value.trim()) { setErr(tel, 'Podaj telefon albo e-mail pracownika'); problems.push(tel); }
+    // the labour-office notification filed after the start of work concerns Ukrainian citizens
+    if (samiPowiadomia('praca') && !bezPobytu() && !window.Obywatelstwo.ukraina($('p_obywatelstwo').value)) {
+      setErr($('p_obywatelstwo'), 'Powiadomienie urzędu pracy dotyczy obywateli Ukrainy — dla innego obywatelstwa dołącz dokument legalizujący pracę albo zamów go w biurze');
+      problems.push($('p_obywatelstwo'));
+    }
 
     var rPesel = $('r_pesel');
     if ($('r_has').checked && rPesel.value && !peselValid(rPesel.value)) { setErr(rPesel, 'Nieprawidłowy PESEL'); problems.push(rPesel); }
@@ -682,6 +709,69 @@
 
     return problems;
   }
+
+  // ---------------- Draft (this tab only) ----------------
+  // What was typed survives a reload or an accidental "back" in the same tab: sessionStorage, which the
+  // browser drops when the tab is closed. Text fields and ticks only — never the files. Cleared after a
+  // successful submission and by "Wyczyść formularz".
+  var SZKIC = 'tdcg_formularz_szkic', szkicT = null;
+  function szkicZapisz() {
+    try {
+      var f = {}, ch = {};
+      Array.prototype.forEach.call(form.elements, function (el) {
+        if (!el.name || el.type === 'file') return;
+        if (el.type === 'checkbox') ch[el.name] = el.checked; else f[el.name] = el.value;
+      });
+      var zam = zamowienie('praca');
+      sessionStorage.setItem(SZKIC, JSON.stringify({
+        f: f, ch: ch, emailHint: emailHint, zam: zam ? zam.k : (catEls.praca.querySelector('input[data-z=zamow]').checked ? '' : null), sami: samiPowiadomia('praca'),
+        jak: !!form.querySelector('#rodzinaBlock > .field input[data-jak-prac]:checked'),
+        rodz: Array.prototype.map.call($('rodzinaExtra').children, function (el) {
+          var m = { _jak: !!el.querySelector('input[data-jak-prac]:checked') };
+          el.querySelectorAll('[data-r]').forEach(function (i) { m[i.getAttribute('data-r')] = i.value; });
+          return m;
+        }),
+      }));
+    } catch (e) { /* private mode / full storage: the form works without the draft */ }
+  }
+  function szkicPrzywroc() {
+    var d;
+    try { d = JSON.parse(sessionStorage.getItem(SZKIC) || 'null'); } catch (e) { d = null; }
+    if (!d || !d.f) return;
+    Object.keys(d.f).forEach(function (k) { var el = form.elements[k]; if (el && el.type !== 'file' && typeof d.f[k] === 'string') el.value = d.f[k]; });
+    Object.keys(d.ch || {}).forEach(function (k) { var el = form.elements[k]; if (el && el.type === 'checkbox') el.checked = d.ch[k] === true; });
+    $('meldBlock').hidden = $('m_same').checked;
+    $('rodzinaBlock').hidden = !$('r_has').checked;
+    $('p_pesel').disabled = $('p_nopesel').checked;
+    $('p_konto').disabled = $('p_gotowka').checked; $('kontoBox').style.display = $('p_gotowka').checked ? 'none' : '';
+    emailHint = typeof d.emailHint === 'string' ? d.emailHint : '';
+    $('z_email_req').style.display = emailHint ? 'none' : '';
+    (Array.isArray(d.rodz) ? d.rodz : []).slice(0, MAX_RODZINA - 1).forEach(function (m) {
+      addRodzina();
+      var el = $('rodzinaExtra').lastElementChild;
+      el.querySelectorAll('[data-r]').forEach(function (i) { var v = m[i.getAttribute('data-r')]; if (typeof v === 'string') i.value = v; });
+      if (m._jak) { var b = el.querySelector('input[data-jak-prac]'); b.checked = true; ustawJakPrac(b); }
+    });
+    if (d.jak) { var jb = form.querySelector('#rodzinaBlock > .field input[data-jak-prac]'); if (jb) { jb.checked = true; ustawJakPrac(jb); } }
+    var pr = catEls.praca;
+    if (d.zam != null) {
+      var zb = pr.querySelector('input[data-z=zamow]'); zb.checked = true; zb.dispatchEvent(new Event('change'));
+      var rd = d.zam && pr.querySelector('.doc-zamow-opts input[value="' + String(d.zam).replace(/[^a-z_]/g, '') + '"]'); if (rd) rd.checked = true;
+    } else if (d.sami) pr.querySelector('input[data-z=sami]').checked = true;
+    applyTyp(); syncRequired();
+    if ($('u_typ').value) setAi('Przywrócono dane wpisane wcześniej w tej karcie. Pliki dokumentów trzeba dodać ponownie.', 'success');
+  }
+  form.addEventListener('input', function () { clearTimeout(szkicT); szkicT = setTimeout(szkicZapisz, 400); });
+  form.addEventListener('change', function () { clearTimeout(szkicT); szkicT = setTimeout(szkicZapisz, 400); });
+  window.addEventListener('pagehide', szkicZapisz);
+  $('wyczysc').addEventListener('click', function (e) {
+    e.preventDefault();
+    if (!confirm('Wyczyścić cały formularz? Wpisane dane i dodane pliki zostaną usunięte.')) return;
+    window.removeEventListener('pagehide', szkicZapisz); clearTimeout(szkicT);
+    try { sessionStorage.removeItem(SZKIC); } catch (e2) { /* ignore */ }
+    location.reload();
+  });
+  szkicPrzywroc();
 
   // ---------------- Submit ----------------
   var submitBtn = $('submitBtn');
@@ -697,8 +787,9 @@
     ['p_nopesel', 'm_same', 'r_has', 'p_gotowka', 'u_godziny_zmienne', 'u_bezterminowo', 'u_minimalna'].forEach(function (k) { data[k] = $(k).checked; });
     data.r_dodatkowi = data.r_has ? extraRodzina() : [];
     data.zamow_praca = zamowienie('praca');
-    var td = telDigits(data.p_telefon); // same format whether or not the field was left with a blur
-    if (td) data.p_telefon = '+48 ' + td.slice(0, 3) + ' ' + td.slice(3, 6) + ' ' + td.slice(6);
+    data.praca_sami = samiPowiadomia('praca');
+    var tn = telNorm(data.p_telefon); // same format whether or not the field was left with a blur
+    if (tn) data.p_telefon = tn;
     // fields hidden for the chosen contract type are disabled and absent above
     if (data.u_minimalna && data.u_typ === 'zlecenie') data.u_jedn = 'godz';
     if (data.u_typ === 'praca') { data.u_jedn = 'mies'; if (data.u_bezterminowo) data.u_rodzaj = 'nieokreslony'; }
@@ -781,6 +872,8 @@
         } catch (e) { /* ignore */ }
       }
 
+      window.removeEventListener('pagehide', szkicZapisz); clearTimeout(szkicT);
+      try { sessionStorage.removeItem(SZKIC); } catch (e3) { /* ignore */ }
       form.style.display = 'none';
       $('done').classList.add('show');
       window.scrollTo({ top: 0, behavior: 'smooth' });

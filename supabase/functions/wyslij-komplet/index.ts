@@ -60,6 +60,16 @@ function db(path: string, init: RequestInit = {}) {
   });
 }
 
+// Daily caps of sends (table klienci_limity through klienci_limit(): one atomic counter per key and day).
+// When the counter cannot be read the send is refused — a komplet is never sent uncounted.
+const NA_OSOBE = 40, RAZEM = 120;
+async function limit(klucz: string, max: number): Promise<boolean> {
+  try {
+    const r = await db("rpc/klienci_limit", { method: "POST", body: JSON.stringify({ p_klucz: klucz, p_max: max, p_ile: 1 }) });
+    return r.ok ? (await r.json()) === true : (await r.body?.cancel(), false);
+  } catch (e) { console.error("limit", e instanceof Error ? e.name : "error"); return false; }
+}
+export const jedenAdres = (s: string) => s.length <= 254 && okMail(s) && !/[,;:<>()\[\]"\\]/.test(s);
 // the client's contact data from the client base (by NIP)
 async function clientContact(nip: string): Promise<{ email: string; chat: string }> {
   if (!/^\d{10}$/.test(nip)) return { email: "", chat: "" };
@@ -144,7 +154,12 @@ Deno.serve(async (req) => {
     const text = messageText(row.worker_name ?? "", p.z_nazwa ?? "", p.u_typ ?? "");
 
     let mail = "skipped", telegram = "skipped";
-    const to = (body.email ?? "").trim() || p.z_email || contact.email;
+    const to = String((body.email ?? "").trim() || p.z_email || contact.email || "");
+    // one recipient only: a single plain address (no lists, no display names), checked before anything is counted
+    if (body.mail && SMTP_PASS && !jedenAdres(to)) return json({ error: "Podaj jeden poprawny adres e-mail klienta (bez przecinków i dodatkowych adresów).", kod: "adres" }, 400, origin);
+    // a komplet carries a worker's full personal data: sends are counted per person and per day
+    if (!(await limit(`wyslij:${me.email.toLowerCase()}`, NA_OSOBE))) return json({ error: `Osiągnięto dzienny limit wysyłek kompletów z Twojego konta (${NA_OSOBE}). Spróbuj jutro albo poproś administratora.`, kod: "limit" }, 429, origin);
+    if (!(await limit("wyslij:razem", RAZEM))) return json({ error: `Osiągnięto dzienny limit wysyłek kompletów z portalu (${RAZEM}). Spróbuj jutro albo poproś administratora.`, kod: "limit" }, 429, origin);
     if (body.mail) {
       if (!SMTP_PASS) mail = "not_configured";
       else if (!okMail(to)) mail = "Brak poprawnego adresu e-mail klienta.";

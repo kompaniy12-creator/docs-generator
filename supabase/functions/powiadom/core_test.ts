@@ -147,10 +147,10 @@ Deno.test("zadanieZamowienia: names and amounts are the office's, not the form's
   const z = zadanieZamowienia({ zamow_praca: { k: "oswiadczenie", nazwa: "Cokolwiek https://zly.example", cena: 1 }, p_imiona: "Oksana", p_nazwisko: "Testowa", p_obywatelstwo: "ukraińskie", z_nazwa: "Przykładowa Firma", z_nip: "555-555-55-55", u_od: "2026-12-01" }, ID)!;
   assertEquals(z.klucz, "zamow_praca:" + ID);
   assertEquals(z.nip, "5555555555");
-  assert(z.tytul.startsWith("Zamówienie: Oświadczenie o powierzeniu pracy") && !z.tytul.includes("Testowa") && z.opis.includes("Pracownik: Oksana Testowa"), z.tytul);
+  assert(z.tytul.startsWith("Zamówienie: Oświadczenie o powierzeniu pracy cudzoziemcowi") && !z.tytul.includes("Testowa") && z.opis.includes("Pracownik: Oksana Testowa"), z.tytul);
   assert(z.opis.includes("Cena biura: 150 zł") && z.opis.includes("Opłata urzędowa: 400 zł — płaci firma osobno") && !z.opis.includes("zly.example"), z.opis);
   assert(zadanieZamowienia({ zamow_praca: { k: "powiadomienie" } }, ID)!.opis.includes("Opłata urzędowa: bezpłatnie"));
-  assert(tekstNowe({ zamow_praca: { k: "zezwolenie_a" } }, "P").includes("Zamówienie w biurze: Zezwolenie na pracę typ A — 250 zł"));
+  assert(tekstNowe({ zamow_praca: { k: "zezwolenie_a" } }, "P").includes("Zamówienie w biurze: Zezwolenie na pracę (wniosek do wojewody) — 250 zł"));
 });
 Deno.test("an ordered document -> one task for the client's HR officer; no order -> no task", async () => {
   const w = world(fresh({ zamow_praca: { k: "powiadomienie" }, z_nip: "5555555555", p_imiona: "Oksana", p_nazwisko: "Testowa" }));

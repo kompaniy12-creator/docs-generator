@@ -166,12 +166,14 @@
       </div>
       <div class="row">
         <div class="field">
-          <label for="z_miasto">Miejscowość</label>
-          <input id="z_miasto" name="z_miasto" type="text" />
+          <label for="z_miasto">Miejscowość <span class="req">*</span></label>
+          <input id="z_miasto" name="z_miasto" type="text" required />
+          <span class="err" data-for="z_miasto"></span>
         </div>
         <div class="field">
-          <label for="z_ulica">Ulica i nr</label>
-          <input id="z_ulica" name="z_ulica" type="text" placeholder="np. ul. Przykładowa 1/2" />
+          <label for="z_ulica">Ulica i nr <span class="req">*</span></label>
+          <input id="z_ulica" name="z_ulica" type="text" required placeholder="np. ul. Przykładowa 1/2" />
+          <span class="err" data-for="z_ulica"></span>
         </div>
       </div>
       <div class="field">
@@ -297,6 +299,7 @@
         <div class="field">
           <label for="p_obywatelstwo">Obywatelstwo <span class="req">*</span></label>
           <input id="p_obywatelstwo" name="p_obywatelstwo" type="text" required placeholder="np. polskie / ukraińskie" />
+          <span class="err" data-for="p_obywatelstwo"></span>
         </div>
         <div class="field">
           <label for="p_doc_typ">Rodzaj dokumentu</label>
@@ -406,13 +409,14 @@
       <legend>Dane do zatrudnienia</legend>
       <div class="row">
         <div class="field">
-          <label for="p_telefon">Telefon <span class="req">*</span></label>
-          <input id="p_telefon" name="p_telefon" type="tel" required placeholder="+48 000 000 000" maxlength="16" />
+          <label for="p_telefon">Telefon pracownika</label>
+          <input id="p_telefon" name="p_telefon" type="tel" placeholder="+48 000 000 000 albo zagraniczny, np. +380…" maxlength="24" />
           <span class="err" data-for="p_telefon"></span>
+          <span class="hint">Wystarczy telefon albo e-mail pracownika (co najmniej jedno).</span>
         </div>
         <div class="field">
-          <label for="p_email">E-mail <span class="req">*</span></label>
-          <input id="p_email" name="p_email" type="email" required />
+          <label for="p_email">E-mail pracownika</label>
+          <input id="p_email" name="p_email" type="email" />
           <span class="err" data-for="p_email"></span>
         </div>
       </div>
@@ -466,6 +470,7 @@
     <p class="hint" style="margin:0 0 10px;text-align:center">Dane pracownika przetwarzamy w imieniu pracodawcy, w celu przygotowania dokumentów zatrudnienia i zgłoszeń do urzędów — <a href="rodo.html" target="_blank" rel="noopener">informacja o przetwarzaniu danych (klauzula 3)</a>.</p>
     <button type="submit" id="submitBtn">Wyślij zgłoszenie</button>
     <div id="status" class="status"></div>
+    <p class="hint" style="margin:12px 0 0;text-align:center">Wpisane dane są pamiętane tylko w tej karcie przeglądarki, do jej zamknięcia (bez plików). <a href="#" id="wyczysc">Wyczyść formularz</a></p>
   </form>
 
   <div class="done" id="done">
@@ -482,6 +487,7 @@
 
 <script src="stawki.js?v=2"></script>
 <script src="urzedy.js"></script>
-<script src="formularz-pracownika.js?v=7"></script>
+<script src="obywatelstwo.js?v=1"></script>
+<script src="formularz-pracownika.js?v=8"></script>
 </body>
 </html>

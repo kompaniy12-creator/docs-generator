@@ -27,9 +27,9 @@ export function bezTokenu(s: string, token: string): string {
 // fee of the authority (PLN), which the firm pays separately from its own account. The form sends the
 // choice; only its key is taken from there — names and amounts are these.
 export const ZAMOW: Record<string, { nazwa: string; cena: number; urzad: number }> = {
-  powiadomienie: { nazwa: "Powiadomienie o powierzeniu pracy obywatelowi Ukrainy", cena: 100, urzad: 0 },
-  oswiadczenie: { nazwa: "Oświadczenie o powierzeniu pracy (Białoruś, Mołdawia, Armenia, Ukraina)", cena: 150, urzad: 400 },
-  zezwolenie_a: { nazwa: "Zezwolenie na pracę typ A", cena: 250, urzad: 400 },
+  powiadomienie: { nazwa: "Powiadomienie urzędu pracy o powierzeniu pracy obywatelowi Ukrainy", cena: 100, urzad: 0 },
+  oswiadczenie: { nazwa: "Oświadczenie o powierzeniu pracy cudzoziemcowi (Armenia, Białoruś, Mołdawia, Ukraina)", cena: 150, urzad: 400 },
+  zezwolenie_a: { nazwa: "Zezwolenie na pracę (wniosek do wojewody)", cena: 250, urzad: 400 },
 };
 // deno-lint-ignore no-explicit-any
 export function zamowienie(p: any) {
@@ -50,7 +50,8 @@ export function zadanieZamowienia(p: any, id: string) {
     "Klient zamówił w formularzu zgłoszenia pracownika przygotowanie dokumentu legalizującego pracę.",
     `Dokument: ${z.nazwa}`,
     `Cena biura: ${z.cena} zł`,
-    `Opłata urzędowa: ${z.urzad ? z.urzad + " zł" : "bezpłatnie"}${z.urzad ? " — płaci firma osobno, ze swojego rachunku" : ""}`,
+    `Opłata urzędowa: ${z.urzad ? z.urzad + " zł" : "bezpłatnie"}${z.k === "zezwolenie_a" ? " (przy pracy do 3 miesięcy 200 zł)" : ""}${z.urzad ? " — płaci firma osobno, ze swojego rachunku" : ""}`,
+    z.k === "powiadomienie" ? "Termin: w ciągu 7 dni od dnia rozpoczęcia pracy (art. 5a ust. 1 ustawy z 20 marca 2025 r.), przez praca.gov.pl." : "",
     `Pracownik: ${osoba}${czysty(p?.p_obywatelstwo, 40) ? ", obywatelstwo: " + czysty(p?.p_obywatelstwo, 40) : ""}`,
     `Firma: ${firma}${nip ? ", NIP " + nip : ""}`,
     od ? `Planowany początek pracy: ${od}` : "",

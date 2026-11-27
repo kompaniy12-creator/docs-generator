@@ -26,7 +26,8 @@
   function btKey(k) { return k === 'u_do' ? 'u_bezterminowo' : k.replace(/_do$/, '_bezterm'); }
   function bezterm(p, k) { return p[btKey(k)] === true; }
 
-  function foreigner(p) { var o = (p.p_obywatelstwo || '').toLowerCase(); return !!o && !/^pol/.test(o); }
+  // the duties of a foreigner's employer do not concern citizens of Poland, the EU, the EEA and Switzerland (obywatelstwo.js)
+  function foreigner(p) { return window.Obywatelstwo.cudzoziemiec(p.p_obywatelstwo); }
   function pill(d) {
     if (d < 0) return '<span class="pill p-red">po terminie ' + (-d) + ' dni</span>';
     if (d === 0) return '<span class="pill p-red">dziś</span>';

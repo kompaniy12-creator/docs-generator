@@ -51,9 +51,9 @@
   };
   var TYP_LABEL = { zlecenie: 'umowa zlecenie', praca: 'umowa o pracę' };
   var ZAMOW = {
-    powiadomienie: { nazwa: 'Powiadomienie o powierzeniu pracy obywatelowi Ukrainy', cena: 100, urzad: 0 },
-    oswiadczenie: { nazwa: 'Oświadczenie o powierzeniu pracy (Białoruś, Mołdawia, Armenia, Ukraina)', cena: 150, urzad: 400 },
-    zezwolenie_a: { nazwa: 'Zezwolenie na pracę typ A', cena: 250, urzad: 400 },
+    powiadomienie: { nazwa: 'Powiadomienie urzędu pracy o powierzeniu pracy obywatelowi Ukrainy', cena: 100, urzad: 0 },
+    oswiadczenie: { nazwa: 'Oświadczenie o powierzeniu pracy cudzoziemcowi (Armenia, Białoruś, Mołdawia, Ukraina)', cena: 150, urzad: 400 },
+    zezwolenie_a: { nazwa: 'Zezwolenie na pracę (wniosek do wojewody)', cena: 250, urzad: 400, uw: ', a przy pracy do 3 miesięcy 200 zł' },
   };
   var GROUPS = [
     { title: 'Pracodawca', keys: ['u_typ', 'u_stanowisko', 'u_miejsce', 'u_od', 'u_do', 'u_stawka', 'u_wymiar', 'u_godziny', 'z_nazwa', 'z_email', 'z_nip', 'z_miasto', 'z_ulica'] },
@@ -93,8 +93,9 @@
     // name and amounts of an ordered document come from the office's price list by its key, never from
     // what the public form sent (the same list as supabase/functions/powiadom/logic.ts)
     var zam = p.zamow_praca && Object.prototype.hasOwnProperty.call(ZAMOW, p.zamow_praca.k) ? ZAMOW[p.zamow_praca.k] : null;
-    if (zam) html += '<div class="grid"><div><b>Zamówienie w biurze:</b> ' + esc(zam.nazwa) + ' — ' + zam.cena + ' zł · opłata urzędowa: ' + (zam.urzad ? zam.urzad + ' zł (firma płaci osobno)' : 'bezpłatnie') + '</div></div>';
+    if (zam) html += '<div class="grid"><div><b>Zamówienie w biurze:</b> ' + esc(zam.nazwa) + ' — ' + zam.cena + ' zł · opłata urzędowa: ' + (zam.urzad ? zam.urzad + ' zł' + (zam.uw || '') + ' (firma płaci osobno)' : 'bezpłatnie') + '</div></div>';
     else if (p.zamow_praca) html += '<div class="grid"><div><b>Zamówienie w biurze:</b> nierozpoznana pozycja — skontaktuj się z klientem</div></div>';
+    if (p.praca_sami === true) html += '<div class="grid"><div><b>Dokument legalizujący pracę:</b> obywatel Ukrainy — klient sam złoży powiadomienie urzędu pracy w ciągu 7 dni od rozpoczęcia pracy</div></div>';
     if (p.p_gotowka === true) html += '<div class="grid"><div><b>Wynagrodzenie:</b> gotówką (wniosek w komplecie)</div></div>';
     var docs = r.doc_paths || [];
     html += '<div class="sec">Dokumenty (' + docs.length + ')</div><div class="docs" data-docs></div>';

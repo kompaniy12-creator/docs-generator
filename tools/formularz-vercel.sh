@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 D=$(mktemp -d)
 mkdir -p "$D/vendor"
 cp formularz-pracownika.html "$D/index.html"
-cp formularz-pracownika.html formularz-pracownika.js stawki.js supabase-config.js urzedy.js logo.png rodo.html "$D/"
+cp formularz-pracownika.html formularz-pracownika.js stawki.js supabase-config.js urzedy.js obywatelstwo.js logo.png rodo.html "$D/"
 cp vendor/supabase-2.117.3.js "$D/vendor/"
 cat > "$D/vercel.json" <<'JSON'
 { "cleanUrls": false, "headers": [ { "source": "/(.*)", "headers": [
