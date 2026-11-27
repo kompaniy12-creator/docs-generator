@@ -13,7 +13,7 @@ co 15 minut); ten skrypt pobiera ją na konto hostingowe biura w JDM (Polska) i 
 
 ## Uruchomienie ręczne
 
-    ssh jdm-td '/usr/bin/php83 ~/kopie-portal/pull.php'
+    ssh jdm-tdgroup '/usr/bin/php83 ~/kopie-portal/pull.php'
 
 Wynik to jedna linia, np. `ok pobrano=3 bajty=51234 bledy=0 usunieto=0 zostalo=0 czas=2s`.
 Skrypt można uruchamiać dowolnie często — pobiera tylko to, czego jeszcze nie potwierdził.
@@ -23,14 +23,14 @@ Skrypt można uruchamiać dowolnie często — pobiera tylko to, czego jeszcze n
 `crontab` z powłoki na tym hostingu nie działa; zadanie dodaje się w panelu JDM (Zadania cron / Cron jobs),
 co godzinę:
 
-    17 * * * * /usr/bin/php83 /home/wwqyviwr/kopie-portal/pull.php >/dev/null 2>&1
+    17 * * * * /usr/bin/php83 /home/omiqjtac/kopie-portal/pull.php >/dev/null 2>&1
 
 Jeśli panel ma osobne pola: minuta `17`, godzina `*`, dzień `*`, miesiąc `*`, dzień tygodnia `*`,
-polecenie `/usr/bin/php83 /home/wwqyviwr/kopie-portal/pull.php >/dev/null 2>&1`.
+polecenie `/usr/bin/php83 /home/omiqjtac/kopie-portal/pull.php >/dev/null 2>&1`.
 
 ## Aktualizacja skryptu po zmianie w repozytorium
 
-    ssh jdm-td 'umask 077; cat > ~/kopie-portal/pull.php && /usr/bin/php83 -l ~/kopie-portal/pull.php' < tools/kopia-jdm/pull.php
+    ssh jdm-tdgroup 'umask 077; cat > ~/kopie-portal/pull.php && /usr/bin/php83 -l ~/kopie-portal/pull.php' < tools/kopia-jdm/pull.php
 
 ## Jak przywrócić plik
 
@@ -44,7 +44,7 @@ polecenie `/usr/bin/php83 /home/wwqyviwr/kopie-portal/pull.php >/dev/null 2>&1`.
    Plik wraca na swoje miejsce w magazynie; istniejącego pliku funkcja nigdy nie nadpisuje. Przywracany jest sam plik —
    jeśli usunięto też wpis w bazie (np. całe zgłoszenie), wpis trzeba odtworzyć osobno (kopia zapasowa bazy).
 2. Awaria Supabase / brak kopii w buckecie `kopie` — plik leży na JDM:
-   `scp jdm-td:'kopie-portal/pliki/<bucket>/<wersja>/<ścieżka>' .` i wgranie go z powrotem do właściwego bucketu.
+   `scp jdm-tdgroup:'kopie-portal/pliki/<bucket>/<wersja>/<ścieżka>' .` i wgranie go z powrotem do właściwego bucketu.
 
 ## Retencja i RODO
 
@@ -54,3 +54,5 @@ polecenie `/usr/bin/php83 /home/wwqyviwr/kopie-portal/pull.php >/dev/null 2>&1`.
 - Dostęp: bucket `kopie` i tabele `kopie_*` — tylko klucz serwisowy (brak polityk); katalog na JDM — tylko konto
   hostingowe biura. Klucz `KOPIA_KEY` pozwala pobrać wyłącznie pliki czekające na potwierdzenie (linki ważne 10 minut).
 - Wymiana klucza: `openssl rand -hex 32` → `supabase secrets set KOPIA_KEY=…` → ten sam ciąg do `~/kopie-portal/.klucz`.
+
+Konto: strona td-group.pl na JDM (web13.jdm.pl:2233, użytkownik omiqjtac; alias SSH `jdm-tdgroup`, klucz ~/.ssh/jdm_tdgroup_ed25519). Przeniesione 27.11.2026 z konta strony twojadecyzja.pl — tam zadanie cron jest wyłączone, a folder usunięty.
