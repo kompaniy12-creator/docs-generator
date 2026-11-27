@@ -25,7 +25,7 @@
   var STAN_POZ = { jest: 'jest', brak: 'brak', niewazny: 'nieważny', konczy_sie: 'kończy się' };
   var TABS = [['teczki', 'Teczki'], ['sprawdzenie', 'Do sprawdzenia'], ['kompletnosc', 'Kompletność'], ['ustawienia', 'Link i ustawienia'], ['raport', 'Raport skanowania']];
 
-  var rows = [], workers = [], kompl = null, tab = 'teczki', me = '', editing = null, picked = null, zHasha = false;
+  var rows = [], workers = [], kompl = null, tab = 'teczki', me = '', editing = null, picked = null, zHasha = false, wanted = null;
   var ex = { q: '', braki: false, terminy: false, open: {}, sel: null, lista: [], otwarty: null };
 
   // Uprawnienia szczegółowe (portal-shell.js: PortalUpr): buttons of a switched-off function carry data-upr and are
@@ -130,6 +130,8 @@
   function doSprawdzenia() { return rows.filter(function (r) { return r.status !== 'przypisany' && r.status !== 'zrodlo'; }); }
   function render() {
     var tabs = widoczne();
+    // a tab asked for in the address (admin tabs appear only once the account is known) is kept until it shows up
+    if (zHasha && wanted && tabs.some(function (t) { return t[0] === wanted; })) { tab = wanted; wanted = null; }
     if (!tabs.some(function (t) { return t[0] === tab; })) tab = 'teczki';
     var s = S(), z = s ? s.zakladki() : [], ile = function (k) { var x = z.filter(function (t) { return t[0] === k; })[0]; return x ? x[2] : 0; };
     var liczby = { teczki: '', sprawdzenie: doSprawdzenia().length + (Number(ile('skany')) || 0), kompletnosc: '', ustawienia: '', raport: '' };
@@ -422,7 +424,9 @@
         poprzedni: function () { otworzDok(ex.lista[i - 1].id); }, nastepny: function () { otworzDok(ex.lista[i + 1].id); },
         onZamknij: function () { ex.otwarty = null; $('exDocs').classList.remove('zp'); $('exDocs').querySelectorAll('.dr.on').forEach(function (el) { el.classList.remove('on'); }); },
       });
-      if (window.matchMedia('(max-width:860px)').matches) $('viewer').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      // the viewer sits under the list: bring it into sight when its top is not on the screen
+      var vr = $('viewer').getBoundingClientRect();
+      if (vr.top < 0 || vr.top > window.innerHeight * 0.4) $('viewer').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (e) { alert(e.message); }
   }
   async function pobierz(d) {
@@ -489,7 +493,7 @@
     if (!window.sb) return;
     me = (window.PortalUser && window.PortalUser.email) || '';
     var h = czytajHash();
-    if (h.tab) { tab = h.tab; zHasha = true; if (h.w) ex.sel = { w: h.w }; }
+    if (h.tab) { tab = h.tab; wanted = h.tab; zHasha = true; if (h.w) ex.sel = { w: h.w }; }
     var r = await window.sb.from(T).select('*').order('created_at', { ascending: false }).limit(5000);
     if (r.error) { $('tree').innerHTML = '<div class="empty">Błąd: ' + esc(r.error.message) + '</div>'; return; }
     rows = r.data || [];
