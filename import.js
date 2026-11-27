@@ -252,17 +252,20 @@
       if (onStep) onStep(i + 1, list.length);
       var old = byName ? names[nameKey] : existing[k];
       if (old) {
-        var merged = Object.assign({}, old.payload), changed = false;
-        Object.keys(p).forEach(function (f) { if (merged[f] == null || merged[f] === '') { merged[f] = p[f]; changed = true; } });
+        var merged = Object.assign({}, old.payload), changed = false, zm = {}, ocz = {};
+        Object.keys(p).forEach(function (f) {
+          if ((merged[f] == null || merged[f] === '') && p[f] != null) { ocz[f] = merged[f] === undefined ? null : merged[f]; zm[f] = p[f]; merged[f] = p[f]; changed = true; }
+        });
         if (changed) {
           if (!old.id) { // added earlier in this batch: look its id up
             var f0 = await window.sb.from(TABLE).select('id').eq('worker_name', ((merged.p_imiona || '') + ' ' + merged.p_nazwisko).trim()).eq('payload->>z_nip', nip).limit(1);
             if (f0.error || !f0.data || !f0.data.length) continue;
             old.id = f0.data[0].id;
           }
-          var u = await window.sb.from(TABLE).update({ payload: merged }).eq('id', old.id);
-          if (u.error) throw u.error;
-          old.payload = merged; updated++;
+          // only the fields that were empty, and only while they still are (zatrudnienie-zapis.js): a field filled
+          // in the meantime by someone else is left as it is now
+          var z = await window.ZatrudnienieZapis.zapisz(window.sb, old.id, zm, ocz, { pomijaj: true });
+          old.payload = z.payload || merged; updated++;
         }
         continue;
       }

@@ -265,7 +265,8 @@ async function run(dry: boolean) {
     const flag = m[1] === "zus" ? "k_zus" : "k_pup";
     if (!w || w.payload?.[flag]) continue;
     synced++;
-    if (!dry) await db(`zatrudnienie_zgloszenia?id=eq.${w.id}`, { method: "PATCH", body: JSON.stringify({ payload: { ...w.payload, [flag]: dzis } }) });
+    // only this one field, and only while it is still empty: the rest of the record is never written back
+    if (!dry) await (await db("rpc/zatrudnienie_payload_zmien", { method: "POST", body: JSON.stringify({ p_id: w.id, p_zmiany: { [flag]: dzis }, p_oczekiwane: { [flag]: null } }) })).body?.cancel();
     wantKeys.delete(z.klucz!);
   }
   // 1b. new system tasks

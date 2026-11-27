@@ -1711,13 +1711,12 @@ form.addEventListener('submit', async (e) => {
           // history, but it cannot be attached to the submission — said in words, never skipped silently
           let dolaczono = false;
           if (uprMoze('kadry.dane.edycja')) {
-            const cur = await window.sb.from('zatrudnienie_zgloszenia').select('payload').eq('id', zgloszenieId).single();
-            if (!cur.error && cur.data) {
-              const u = await window.sb.from('zatrudnienie_zgloszenia').update({
-                payload: Object.assign({}, cur.data.payload, { komplet: { path: saved.pdf_path, filename, at: new Date().toISOString() } }),
-              }).eq('id', zgloszenieId).select('id');
-              dolaczono = !u.error && !!u.data && u.data.length > 0;
-            }
+            // only the key "komplet" is merged in (zatrudnienie-zapis.js) — the rest of the record stays as it is now;
+            // the newest set always replaces an older one, so no loaded value is checked
+            try {
+              await window.ZatrudnienieZapis.zapisz(window.sb, zgloszenieId, { komplet: { path: saved.pdf_path, filename, at: new Date().toISOString() } }, {});
+              dolaczono = true;
+            } catch (e) { console.warn('komplet', e); }
           }
           if (!dolaczono) {
             uwaga = window.PortalUpr && window.PortalUpr.ograniczony

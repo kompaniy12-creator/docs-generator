@@ -177,21 +177,31 @@
     var b = e.target.closest('[data-v]'); if (!b) return;
     view = b.getAttribute('data-v'); render();
   });
-  // change a few payload fields of one worker without overwriting anything else
-  // (Uprawnienia szczegółowe: with "Zmiana danych pracowników" switched off the account is read-only — the database
-  // would simply change nothing, so the page says it in words instead)
+  // change a few payload fields of one worker: only what differs from the record as loaded is sent, and a field
+  // somebody changed in the meantime (another person, a date from a scan) is not overwritten without asking
+  // (zatrudnienie-zapis.js). Uprawnienia szczegółowe: with "Zmiana danych pracowników" switched off the account is
+  // read-only — the database would change nothing, so the page says it in words instead.
+  var ETYKIETY = { k_zus: 'Zgłoszenie do ZUS', k_pup: 'Powiadomienie urzędu pracy', u_bezterminowo: 'Umowa bezterminowa' };
+  DOCS.forEach(function (d) { ETYKIETY[d.k] = d.label + ' do'; if (d.k !== 'u_do') ETYKIETY[btKey(d.k)] = d.label + ' bezterminowo'; });
   async function patchWorker(id, fields) {
     var TYLKO_PODGLAD = 'kadry.dane.edycja';
     var komunikat = function () { return window.PortalUpr ? window.PortalUpr.komunikat(TYLKO_PODGLAD) : 'Zmiana danych pracowników jest wyłączona dla Twojego konta.'; };
     if (window.PortalUpr && !window.PortalUpr.moze(TYLKO_PODGLAD)) throw new Error(komunikat());
+    var w = rows.filter(function (x) { return x.id === id; })[0];
+    var r = window.ZatrudnienieZapis.roznica(w ? w.payload : {}, fields);
+    try {
+      var z = await window.ZatrudnienieZapis.zapisz(window.sb, id, r.zmiany, r.oczekiwane, { etykiety: ETYKIETY });
+      if (w) w.payload = z.payload || Object.assign({}, w.payload, r.zmiany);
+    } catch (err) {
+      // somebody changed the record meanwhile and the person kept that: show what is there now
+      if (err.kod === 'konflikt') await odswiezPracownika(id);
+      throw err;
+    }
+  }
+  async function odswiezPracownika(id) {
     var cur = await window.sb.from(TABLE).select('payload').eq('id', id).single();
-    if (cur.error) throw new Error(cur.error.message);
-    var payload = Object.assign({}, cur.data.payload || {}, fields);
-    var u = await window.sb.from(TABLE).update({ payload: payload }).eq('id', id).select('id');
-    if (u.error) throw new Error(u.error.message);
-    // nothing changed although nothing failed: the database did not let this account write
-    if (!u.data || !u.data.length) throw new Error(window.PortalUpr && window.PortalUpr.ograniczony ? komunikat() : 'Zmiana nie została zapisana — odśwież stronę i spróbuj ponownie.');
-    rows.forEach(function (w) { if (w.id === id) w.payload = payload; });
+    if (!cur.error && cur.data) rows.forEach(function (w) { if (w.id === id) w.payload = cur.data.payload || {}; });
+    render();
   }
   var editing = null;
   $('list').addEventListener('click', async function (e) {

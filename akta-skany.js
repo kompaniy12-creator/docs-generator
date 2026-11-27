@@ -112,7 +112,7 @@
     var pill = x.poziom !== 'wymagany' && x.stan === 'brak' ? '<span class="pill p-grey">brak</span>' : '<span class="pill ' + st[1] + '">' + st[0] + '</span>';
     return '<div class="kp"><span class="n">' + esc(x.nazwa) + lvl + (x.czesc ? ' <small style="display:inline">· część ' + esc(x.czesc) + '</small>' : '') +
       (x.wazny_do ? '<small>ważny do ' + pl(x.wazny_do) + (x.w_rejestrze && x.w_rejestrze !== x.wazny_do ? ' (w Rejestrze: ' + pl(x.w_rejestrze) + ')' : '') + '</small>' : '') + (x.uwaga ? '<small>' + esc(x.uwaga) + '</small>' : '') + '</span>' +
-      (x.rozni_sie && x.pole && moze('kadry.dane.edycja') ? '<button type="button" class="mini" data-rej="' + esc(o.id) + '" data-pole="' + esc(x.pole) + '" data-data="' + esc(x.ze_skanu) + '">Wpisz ' + pl(x.ze_skanu) + ' do Rejestru</button>' : '') + pill + '</div>';
+      (x.rozni_sie && x.pole && moze('kadry.dane.edycja') ? '<button type="button" class="mini" data-rej="' + esc(o.id) + '" data-pole="' + esc(x.pole) + '" data-data="' + esc(x.ze_skanu) + '" data-bylo="' + esc(x.w_rejestrze || '') + '">Wpisz ' + pl(x.ze_skanu) + ' do Rejestru</button>' : '') + pill + '</div>';
   }
   function rysujKarte(el) {
     var braki = karta.osoby.reduce(function (s, o) { return s + (o.dokumentow ? o.brakow : 0); }, 0);
@@ -227,11 +227,15 @@
     if (rej) {
       var pole = rej.getAttribute('data-pole'), data = rej.getAttribute('data-data');
       if (!/^p_[a-z_]+_do$/.test(pole) || !/^\d{4}-\d{2}-\d{2}$/.test(data) || !confirm('Wpisać do Rejestru datę ważności ' + pl(data) + ' (ze skanu)?')) return;
-      var w = await window.sb.from('zatrudnienie_zgloszenia').select('payload').eq('id', rej.getAttribute('data-rej')).single();
-      if (w.error) return alert('Błąd: ' + w.error.message);
-      var np = Object.assign({}, w.data.payload); np[pole] = data;
-      var u = await window.sb.from('zatrudnienie_zgloszenia').update({ payload: np }).eq('id', rej.getAttribute('data-rej')).select('id');
-      if (u.error || !(u.data || []).length) return alert('Nie udało się zapisać' + (u.error ? ': ' + u.error.message : ' — brak uprawnienia do zmiany danych pracowników.'));
+      // only this field, and only over the value the card showed (zatrudnienie-zapis.js): a date written meanwhile
+      // by someone else or by the scans is not overwritten without asking
+      var zm = {}, ocz = {}, et = {}; zm[pole] = data; ocz[pole] = rej.getAttribute('data-bylo') || null; et[pole] = (POLE[pole] || pole) + ' do';
+      try { await window.ZatrudnienieZapis.zapisz(window.sb, rej.getAttribute('data-rej'), zm, ocz, { etykiety: et }); }
+      catch (er) {
+        alert(er.message);
+        try { karta = await call({ action: 'kompletnosc', nip: karta.nip }); } catch (e2) { /* the old card stays */ }
+        return rysuj();
+      }
       call({ action: 'zdarzenie', typ: 'data_do_rejestru' }).catch(function () { /* the count in the report only */ });
       try { karta = await call({ action: 'kompletnosc', nip: karta.nip }); } catch (er) { /* the old card stays */ }
       return rysuj();

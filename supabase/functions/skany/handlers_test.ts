@@ -35,7 +35,8 @@ const USERS: Record<string, Any> = {
   bezskanow: { email: "b@example.test", app_metadata: { portal: true, portal_sections: ["kadry"], portal_wylaczone: ["kadry.akta.skany"] } },
   ksiegowa: { email: "ks@example.test", app_metadata: { portal: true, portal_sections: ["onboarding"] } },
 };
-let odczytow = 0, mfPytan = 0;
+let odczytow = 0, mfPytan = 0, BEZ_FUNKCJI = false, przedZapisem: (() => void) | null = null;
+const RPC_ZMIAN: Any[] = [];
 // the VAT register (MF) stand-in: the only register the tests have (no rejestr.io key, no CEIDG / DataPort key)
 const MF: Record<string, Any> = {};
 const naZewnatrz: string[] = [];
@@ -96,6 +97,19 @@ globalThis.fetch = (async (input: Any, init: Any = {}) => {
       T.klienci_baza.push({ id: b.p_nowe_id, nip: b.p_dane.nip, nazwa: b.p_dane.nazwa, forma: b.p_dane.forma, adres: b.p_dane.adres, miasto: b.p_dane.miasto, opiekun: null, kadrowy: null, status: "obslugiwany" });
       T.klienci_zmiany.push({ klient: b.p_nowe_id, kto: b.p_kto, akcja: "dodanie", zmiany: b.p_zmiany });
       return J(b.p_nowe_id);
+    }
+    if (nazwa === "rpc/zatrudnienie_payload_zmien") {
+      // as the SQL function (migration zatrudnienie_payload_zmien.sql); BEZ_FUNKCJI: the migration is not applied yet
+      if (BEZ_FUNKCJI) return J({ code: "PGRST202", message: "Could not find the function" }, 404);
+      RPC_ZMIAN.push(b);
+      przedZapisem?.(); przedZapisem = null;
+      const w = T.zatrudnienie_zgloszenia.find((x) => x.id === b.p_id);
+      if (!w) return J({ ok: false, powod: "brak" });
+      const v = (x: unknown) => JSON.stringify(x ?? null), konflikt: Any = {};
+      for (const [k, x] of Object.entries(b.p_oczekiwane ?? {})) if (v(w.payload[k]) !== v(x)) konflikt[k] = w.payload[k] ?? null;
+      if (Object.keys(konflikt).length) return J({ ok: false, powod: "konflikt", konflikt });
+      for (const [k, x] of Object.entries(b.p_zmiany)) { if (x === null) delete w.payload[k]; else w.payload[k] = x; }
+      return J({ ok: true, id: w.id, payload: w.payload });
     }
     throw new Error("nieznane rpc " + nazwa);
   }
@@ -532,5 +546,28 @@ Deno.test("daty do Rejestru: przy przyjęciu późniejsza data wchodzi, wcześni
   await wolaj({ action: "zdarzenie", typ: "data_do_rejestru" }, jako("kadrowa"));
   const r = await wolaj({ action: "raport" }, jako("szef"));
   assertEquals(r.automaty, { podzialy_auto: 1, podzialy_recznie: 2, daty_do_rejestru_auto: 2, daty_do_rejestru_zalegle: 1, daty_do_rejestru_recznie: 1 });
+  assertEquals(naZewnatrz, []);
+});
+
+Deno.test("daty do Rejestru: tylko jedno pole przez funkcję bazy; zmienione w międzyczasie — nie nadpisane; bez migracji — dotychczasowy zapis", opts, async () => {
+  const jan = T.zatrudnienie_zgloszenia[0];
+  const orz = (wazny_do: string, sol: string) => skan(ODCZYT({ dokumenty: [{ strony: "1", rodzaj: "Orzeczenie lekarskie", typ: "orzeczenie_lekarskie", czesc: "A", data: "2026-11-01", wazny_do, osoba: "" }], rodzaj: "Orzeczenie lekarskie", czesc: "A" }), sol);
+  // the function gets the one field and the value it must still hold — never the whole record
+  const ostatni = RPC_ZMIAN[RPC_ZMIAN.length - 1];
+  assertEquals([ostatni.p_zmiany, ostatni.p_oczekiwane], [{ p_badania_do: "2030-01-01" }, { p_badania_do: "2029-06-30" }]);
+  // HR changes the field just before the write: the scan's date does not overwrite it, nothing is logged
+  const logPrzed = T.akta_skany_log.filter((x) => x.akcja === "data_do_rejestru_auto").length;
+  przedZapisem = () => { jan.payload.p_badania_do = "2032-02-02"; };
+  const s1 = await wgraj("o5.pdf", orz("2031-05-05", "o5"));
+  const run = await wolaj({ action: "przetworz" }, CRON);
+  assertEquals([wiersz(s1.id).status, run.info.daty, jan.payload.p_badania_do], ["przyjety", 0, "2032-02-02"]);
+  assertEquals(T.akta_skany_log.filter((x) => x.akcja === "data_do_rejestru_auto").length, logPrzed);
+  // the migration not applied yet: the guarded whole-record write still works
+  BEZ_FUNKCJI = true;
+  jan.payload.p_badania_do = "2027-01-01";
+  await wgraj("o6.pdf", orz("2033-03-03", "o6"));
+  const r2 = await wolaj({ action: "przetworz" }, CRON);
+  BEZ_FUNKCJI = false;
+  assertEquals([r2.info.daty, jan.payload.p_badania_do, jan.payload.u_typ], [1, "2033-03-03", "praca"]);
   assertEquals(naZewnatrz, []);
 });

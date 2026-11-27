@@ -220,18 +220,27 @@ async function zloz(s: Any, pola: Any, kto: string, decyzja: "auto" | "osoba", d
 
 // ---------------------------------------------------------------- validity dates into the Rejestr
 const wymagania = () => rows<L.Wymaganie>("akta_wymagania?select=*&order=kolejnosc");
+/** One field of a worker's record, only while it still holds `bylo`: the same atomic per-field change the pages use
+ *  (database function zatrudnienie_payload_zmien) — the rest of the record is never written back. */
+async function zmienPole(id: string, pole: string, nowa: string, bylo: string | null): Promise<boolean> {
+  const r = await db("rpc/zatrudnienie_payload_zmien", { method: "POST", body: JSON.stringify({ p_id: id, p_zmiany: { [pole]: nowa }, p_oczekiwane: { [pole]: bylo } }) });
+  if (r.ok) return (await r.json())?.ok === true;
+  const t = await r.text();
+  if (r.status !== 404 || !t.includes("PGRST202")) { console.error("rejestr", r.status, t.slice(0, 200)); return false; }
+  // the function is not in the database yet (migration waiting): the guarded write of the whole record, as before
+  const cur = (await rows(`zatrudnienie_zgloszenia?id=eq.${id}&select=payload`))[0];
+  if (!cur) return false;
+  const p = await patch(`zatrudnienie_zgloszenia?id=eq.${id}&payload->>${pole}=${bylo == null ? "is.null" : "eq." + enc(bylo)}`, { payload: { ...(cur.payload ?? {}), [pole]: nowa } }, true);
+  return p.ok ? (await p.json()).length > 0 : (await p.body?.cancel(), false);
+}
 /** Writes the dates (L.datyDoRejestru) into one worker's record, field by field, each only if the field still holds
  *  what the rule saw (HR may be editing the record at that moment), and logs the old and the new value. */
 async function wpiszDaty(w: Any, zmiany: L.ZmianaDaty[], info: Any, zeSkanow: Set<string>): Promise<L.ZmianaDaty[]> {
   const ok: L.ZmianaDaty[] = [];
-  let payload = { ...(w.payload ?? {}) };
   for (const z of zmiany) {
     if (!L.POLE_TERMINU.test(z.pole) || !L.dataWazna(z.data)) continue;
-    const nowy = { ...payload, [z.pole]: z.data };
-    const r = await patch(`zatrudnienie_zgloszenia?id=eq.${w.id}&payload->>${z.pole}=${z.bylo == null ? "is.null" : "eq." + enc(z.bylo)}`, { payload: nowy }, true);
-    const n = r.ok ? (await r.json()).length : (await r.body?.cancel(), 0);
-    if (!n) continue;
-    payload = nowy; ok.push(z);
+    if (!(await zmienPole(w.id, z.pole, z.data, z.bylo))) continue;
+    ok.push(z);
     await wpis("data_do_rejestru_auto", "system", zeSkanow.has(z.akta_id) ? z.akta_id : null, { worker_id: w.id, pole: z.pole, bylo: z.bylo, nowa: z.data, wymaganie: z.kod, dokument_id: z.akta_id, ...info });
   }
   return ok;
