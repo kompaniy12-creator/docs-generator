@@ -17,15 +17,15 @@
   var UMOWA = { P: 'umowa o pracę', Z: 'umowa zlecenie', D: 'umowa o dzieło', O: 'organ zarządzający', '?': 'umowa nieznana' };
   var dane = null, tylkoOtwarte = true, q = '';
 
-  function okres(od, d) { return (od ? pl(od) : '?') + ' – ' + (d ? pl(d) : 'bezterminowo'); }
+  function okres(od, d) { return esc((od ? pl(od) : '?') + ' – ' + (d ? pl(d) : 'bezterminowo')); }
   function wiersz(r, zad) {
     var rd = RODZAJ[r.rodzaj] || [r.rodzaj, 'p-grey'], z = r.zadanie_klucz ? zad[r.zadanie_klucz] : null;
-    var wf = r.wf ? 'wFirma: ' + (UMOWA[r.wf.umowa] || '') + ', ' + okres(r.wf.od, r.wf.do) : '';
+    var wf = r.wf ? 'wFirma: ' + esc(UMOWA[r.wf.umowa] || '') + ', ' + okres(r.wf.od, r.wf.do) : '';
     var po = r.portal ? 'Rejestr: ' + esc(r.portal.status) + ', ' + okres(r.portal.u_od, r.portal.bezterminowo ? null : r.portal.u_do) : '';
     var akcje = [];
     if (r.worker_id) akcje.push('<a class="mini" href="kontrola.html#w=' + esc(r.worker_id) + '">Karta</a>');
     if (z) akcje.push('<span class="pill ' + (z.status === 'zrobione' ? 'p-ok' : z.status === 'anulowane' ? 'p-grey' : 'p-amber') + '">zadanie: ' + (z.status === 'zrobione' ? 'zamknięte' : z.status === 'anulowane' ? 'anulowane' : 'otwarte') + '</span><a class="mini" href="zadania.html">Zadania</a>');
-    return '<div class="wfz-r"><div class="n"><b>' + esc(r.osoba || '—') + '</b> <span class="pill ' + rd[1] + '">' + rd[0] + '</span>' +
+    return '<div class="wfz-r"><div class="n"><b>' + esc(r.osoba || '—') + '</b> <span class="pill ' + rd[1] + '">' + esc(rd[0]) + '</span>' +
       '<small>' + [wf, po].filter(Boolean).join(' · ') + '</small>' + (r.wynik ? '<small>' + esc(r.wynik) + (z && z.assignee ? ' · ' + esc(z.assignee) : '') + '</small>' : z && z.assignee ? '<small>dla: ' + esc(z.assignee) + '</small>' : '') + '</div>' +
       '<div class="a">' + akcje.join('') + '</div></div>';
   }

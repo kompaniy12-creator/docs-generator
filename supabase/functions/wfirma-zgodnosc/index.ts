@@ -37,6 +37,11 @@ function json(body: unknown, status = 200) {
 function db(path: string, init: RequestInit = {}) {
   return fetch(`${SUPABASE_URL}/rest/v1/${path}`, { ...init, headers: { apikey: SERVICE, Authorization: `Bearer ${SERVICE}`, "Content-Type": "application/json", ...(init.headers ?? {}) } });
 }
+// the error code of a failed PostgREST answer, never its text: a failing row is quoted there with names and dates
+async function kod(r: Response): Promise<string> {
+  const t = await r.text().catch(() => "");
+  try { return String(JSON.parse(t)?.code ?? "").slice(0, 12); } catch { return ""; }
+}
 async function wszystkie<T = Any>(path: string): Promise<T[]> {
   const out: T[] = [];
   for (let from = 0; ; from += 1000) {
@@ -90,7 +95,7 @@ async function wczytaj(dane: L.Dane, kto: string) {
   const suma = await sha256Hex(JSON.stringify(dane));
   const osob = dane.firmy.reduce((s, f) => s + f.pracownicy.length, 0);
   const m = await db("wfirma_migawki?on_conflict=suma", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=minimal" }, body: JSON.stringify({ pobrano_at: dane.pobrano_at, suma, kto, firm: dane.firmy.length, osob, dane }) });
-  if (!m.ok) throw new Error("migawka: " + m.status + " " + (await m.text()).slice(0, 120));
+  if (!m.ok) throw new Error("migawka: " + m.status + " " + (await kod(m)));
   await m.body?.cancel();
   const migawka = (await wszystkie<{ id: number }>(`wfirma_migawki?suma=eq.${suma}&select=id`))[0]?.id;
   if (!migawka) throw new Error("migawka: brak po zapisie");
@@ -126,7 +131,7 @@ async function wczytaj(dane: L.Dane, kto: string) {
     if (!assignee) { zadWynik.set(z.klucz, "brak osoby z kadr — zadania nie utworzono"); continue; }
     const r = await db("portal_zadania?on_conflict=klucz", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=representation" }, body: JSON.stringify({ klucz: z.klucz, tytul: z.tytul.slice(0, 300), opis: z.opis.slice(0, 4000), link: z.link, termin: plusDni(dzis, 7), pilne: false, assignee, created_by: "system", zrodlo: "system" }) });
     if (r.ok) { const n = (await r.json()).length; zadan += n; zadWynik.set(z.klucz, n ? "utworzono zadanie" : "zadanie już jest"); }
-    else { zadWynik.set(z.klucz, "nie udało się utworzyć zadania"); console.error("zadanie", r.status, (await r.text()).slice(0, 160)); }
+    else { zadWynik.set(z.klucz, "nie udało się utworzyć zadania"); console.error("zadanie", r.status, await kod(r)); }
   }
   // the difference is gone -> the task closes itself (only tasks of firms this list covered)
   for (let i = 0; i < plan.zamknij.length; i += 50) {
@@ -149,7 +154,7 @@ async function wczytaj(dane: L.Dane, kto: string) {
   });
   for (let i = 0; i < wiersze.length; i += 500) {
     const r = await db("wfirma_roznice", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(wiersze.slice(i, i + 500)) });
-    if (!r.ok) console.error("roznice", r.status, (await r.text()).slice(0, 160)); else await r.body?.cancel();
+    if (!r.ok) console.error("roznice", r.status, await kod(r)); else await r.body?.cancel();
   }
   const pods = { ...L.podsumowanie(roznice, plan), utworzono_kart: kart, nowych_zadan: zadan, klienci: klienci.map((k) => ({ nip: k.nip, stan: k.stan })), dzis };
   await (await db(`wfirma_migawki?id=eq.${migawka}`, { method: "PATCH", body: JSON.stringify({ podsumowanie: pods, wczytano_at: teraz }) })).body?.cancel();
