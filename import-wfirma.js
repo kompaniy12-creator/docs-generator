@@ -55,12 +55,18 @@
   document.addEventListener('change', function (e) { if (e.target && e.target.id === 'wfzOtw') { tylkoOtwarte = e.target.checked; rysuj(); } });
   document.addEventListener('input', function (e) { if (e.target && e.target.id === 'wfzQ') { q = e.target.value.toLowerCase().trim(); rysuj(); var i = $('wfzQ'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } } });
 
+  function komunikat(t) { var b = $('wfzBody'); if (b) b.innerHTML = '<div class="hint">' + t + '</div>'; }
+  var proby = 0;
   async function wczytaj() {
-    if (!window.sb || !$('wfz')) return;
+    if (!$('wfz')) return;
+    // the page restores the login after DOMContentLoaded: wait for the session, otherwise RLS answers as anonymous
+    var s = window.sb ? await window.sb.auth.getSession() : null;
+    if (!s || !s.data || !s.data.session) { if (++proby < 40) setTimeout(wczytaj, 250); return; }
     var m = await window.sb.from('wfirma_migawki').select('id,wczytano_at,pobrano_at,kto,firm,osob,podsumowanie').order('wczytano_at', { ascending: false }).limit(1);
-    if (m.error || !m.data || !m.data.length) return; // no access, the migration not applied yet, or never compared
+    if (m.error) return; // no access (kadry.import) — the section stays hidden
+    if (!m.data || !m.data.length) { $('wfz').hidden = false; komunikat('Porównania z wFirma jeszcze nie było.'); return; }
     var r = await window.sb.from('wfirma_roznice').select('nip,firma,rodzaj,osoba,worker_id,wf,portal,dzialanie,zadanie_klucz,wynik').eq('migawka_id', m.data[0].id).limit(5000);
-    if (r.error) return;
+    if (r.error) { $('wfz').hidden = false; komunikat('Nie udało się wczytać różnic: ' + esc(r.error.message)); return; }
     var klucze = (r.data || []).map(function (x) { return x.zadanie_klucz; }).filter(Boolean), zad = {};
     for (var i = 0; i < klucze.length; i += 100) {
       var z = await window.sb.from('portal_zadania').select('klucz,status,assignee').in('klucz', klucze.slice(i, i + 100));
