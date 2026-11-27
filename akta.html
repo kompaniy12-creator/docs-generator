@@ -93,6 +93,79 @@
     #druk h1{font-size:15pt;text-align:left;color:#000;margin:0 0 4pt}#druk h2{font-size:11.5pt;margin:10pt 0 2pt}
     #druk table{border-collapse:collapse;width:100%}#druk td,#druk th{border:1px solid #999;padding:3pt 5pt;text-align:left;font-size:9.5pt;vertical-align:top}
   }
+  /* ---- tabs as panels, the file explorer (Teczki) and the document viewer ---- */
+  .panel[hidden]{display:none}
+  .ex{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:16px;align-items:start}
+  .ex>.box{margin:0}
+  .ex-l{position:sticky;top:12px;max-height:calc(100vh - 24px);display:flex;flex-direction:column}
+  .ex-l .flt{display:flex;flex-wrap:wrap;gap:4px 12px;margin:8px 0 6px;font-size:12.5px}
+  .ex-l .flt label{display:inline-flex;align-items:center;gap:5px;font-weight:500;margin:0;cursor:pointer}
+  .legend{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:11.5px;color:#7a8699;margin:0 0 6px}
+  .legend span{display:inline-flex;align-items:center;gap:4px}
+  .tree{overflow:auto;flex:1;min-height:120px;margin:0 -6px;padding:2px}
+  .ti{display:flex;align-items:center;gap:6px;padding:5px 6px;border-radius:8px;cursor:pointer;font-size:13.5px;line-height:1.3;outline:none;user-select:none}
+  .ti:hover{background:rgba(27,63,127,.06)}
+  .ti.on{background:var(--brand-tint);box-shadow:inset 3px 0 0 var(--brand-navy)}
+  .ti:focus-visible{box-shadow:0 0 0 2px var(--brand-navy)}
+  .ti .tw{width:14px;flex:none;text-align:center;color:#7a8699;font-size:11px}
+  .ti .tn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ti .tc{font-size:11.5px;color:#7a8699;flex:none}
+  .ti.l1 .tn{font-weight:700}.ti.l2{padding-left:20px}.ti.l3{padding-left:40px;font-size:13px}
+  .mk{width:9px;height:9px;border-radius:50%;flex:none;display:inline-block;background:#cbd5e1}
+  .mk.ok{background:#16a34a}.mk.brak{background:#dc2626}.mk.konczy{background:#f59e0b}.mk.niewazny{background:#7f1d1d;box-shadow:0 0 0 2px #fca5a5}.mk.pusta{background:transparent;box-shadow:inset 0 0 0 2px #94a3b8}
+  .ex-r{min-height:320px}
+  .ex-h{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap;margin-bottom:6px}
+  .ex-h h2{font-size:17px;margin:0}
+  .crumb{font-size:12.5px;color:#7a8699;margin:0 0 4px}
+  .crumb a{color:inherit;cursor:pointer;text-decoration:underline}
+  .gaps{margin:8px 0 4px;padding:0;list-style:none;font-size:13px}
+  .gaps li{display:flex;gap:8px;align-items:center;padding:2px 0}
+  .ph{display:flex;align-items:center;gap:8px;margin:14px 0 4px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#7a8699}
+  .ph:first-child{margin-top:4px}
+  .dr{display:flex;gap:10px;align-items:center;padding:7px 8px;border-top:1px solid #eef1f6;font-size:13.5px;border-radius:8px;cursor:pointer}
+  .dr:hover{background:rgba(27,63,127,.05)}
+  .dr.on{background:var(--brand-tint)}
+  .dr.hit .n b{text-decoration:underline;text-decoration-color:#f59e0b;text-decoration-thickness:2px}
+  .dr .nr{width:26px;flex:none;text-align:right;color:#7a8699;font-variant-numeric:tabular-nums;font-size:12.5px}
+  .dr .n{flex:1;min-width:0}.dr .n b{display:block;overflow:hidden;text-overflow:ellipsis}.dr .n small{display:block;color:#7a8699;font-size:12px}
+  .ex-docs.zp{max-height:34vh;overflow:auto}
+  .src{margin-top:12px;font-size:13px}.src summary{cursor:pointer;color:#7a8699}
+  /* the viewer: a dark frame of its own in every theme */
+  .akv{margin-top:12px;background:#1f2430;color:#e8ecf3;border-radius:12px;overflow:hidden;display:flex;flex-direction:column;height:78vh;min-height:420px}
+  .akv[hidden]{display:none}
+  .akv:fullscreen{height:100vh;border-radius:0;margin:0}
+  .akv-bar{display:flex;align-items:center;gap:4px;padding:6px 8px;background:#151922;flex-wrap:wrap}
+  .akv-t{flex:1;min-width:140px;padding:0 6px;overflow:hidden}
+  .akv-t b,.akv-t small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#e8ecf3}
+  .akv-t small{color:#9aa6b8;font-size:11.5px}
+  .akv-b{font:inherit;font-size:16px;line-height:1;min-width:34px;height:32px;border-radius:8px;border:1px solid #333b4d;background:#232a38;color:#e8ecf3;cursor:pointer}
+  .akv-b:hover:not([disabled]){background:#2f384a}.akv-b[disabled]{opacity:.35;cursor:default}
+  .akv-z{min-width:44px;text-align:center;font-size:12px;color:#9aa6b8}
+  .akv-sep{width:1px;height:22px;background:#333b4d;margin:0 4px}
+  .akv-body{flex:1;display:flex;min-height:0}
+  .akv-th{width:120px;flex:none;overflow:auto;padding:8px;background:#181c25;display:flex;flex-direction:column;gap:8px;align-items:center}
+  .akv-th[hidden]{display:none}
+  .akv-tb{border:2px solid transparent;border-radius:6px;background:#2a3140;padding:4px;cursor:pointer;color:#9aa6b8;font-size:11px;display:flex;flex-direction:column;align-items:center;gap:2px}
+  .akv-tb:hover{border-color:#5b7bd5}.akv-tb canvas{background:#fff;display:block;min-height:40px;min-width:60px}
+  .akv-main{flex:1;overflow:auto;padding:14px;outline:none;text-align:center}
+  .akv-p{position:relative;margin:0 auto 14px;display:inline-block}
+  .akv-p canvas{display:block;background:#fff;box-shadow:0 4px 18px rgba(0,0,0,.45)}
+  .akv-p span{position:absolute;right:6px;bottom:6px;font-size:11px;background:rgba(0,0,0,.55);color:#fff;padding:1px 6px;border-radius:6px}
+  .akv-img{margin:0 auto;display:flex;align-items:center;justify-content:center}
+  .akv-img img{display:block;background:#fff;box-shadow:0 4px 18px rgba(0,0,0,.45)}
+  .akv-msg{padding:40px 16px;color:#9aa6b8}
+  @media(max-width:860px){
+    .ex{grid-template-columns:minmax(0,1fr)}
+    .ex-l{position:static;max-height:none}.tree{max-height:46vh}
+    .akv{height:72vh}.akv-th{display:none}.akv-sep{display:none}
+  }
+  /* dark backgrounds with clear blocks: selection and hover as a light veil, the text stays light */
+  html.pt-clear body.ps main .ti:hover,html.pt-clear body.ps main .dr:hover{background:rgba(255,255,255,.08)}
+  html.pt-clear body.ps main .ti.on,html.pt-clear body.ps main .dr.on{background:rgba(255,255,255,.16);box-shadow:inset 3px 0 0 #fff}
+  html.pt-clear body.ps main .dr{border-color:rgba(255,255,255,.14)}
+  html.pt-clear body.ps main .box .akv.akv :is(b,small,span,div){color:inherit!important}
+  html.pt-clear body.ps main .box .akv.akv .akv-t small,html.pt-clear body.ps main .box .akv.akv .akv-msg{color:#9aa6b8!important}
+  html.pt-clear body.ps main .box .akv.akv .akv-p span{color:#fff!important}
 </style>
 </head>
 <body>
@@ -100,24 +173,50 @@
   <a href="index.html" class="back">← Powrót do portalu</a>
   <div class="brand"><img src="logo.png" alt="TD Consulting Group" /></div>
   <h1>Akta osobowe</h1>
-  <p class="lead">Wgraj skany papierowych akt — portal sam odczyta, kogo i której firmy dotyczą, i ułoży je według firm, pracowników i części akt (A–E). To, czego nie jest pewien, trafia do sprawdzenia.</p>
+  <p class="lead">Teczki pracowników według firm i części akt (A–E, a dokumenty zleceniobiorców osobno jako Z), z podglądem dokumentów. Skany wgrane tutaj albo przez link portal sam odczytuje, dzieli na dokumenty i układa; to, czego nie jest pewien, czeka w „Do sprawdzenia”.</p>
 
-  <div class="box">
-    <h2>Wgraj skany</h2>
-    <p class="hint">PDF albo zdjęcia, do 24 MB na plik. Najlepiej jeden plik = dokumenty jednej osoby. Jeżeli skanujesz teczki jednej firmy, wskaż ją — rozpoznawanie będzie pewniejsze.</p>
-    <div class="drop" id="drop" data-upr="kadry.akta.dodaj"><b>Przeciągnij pliki tutaj</b>albo kliknij, aby wybrać z dysku<input type="file" id="file" accept="application/pdf,image/*" multiple hidden /></div>
-    <div class="uprow">
-      <div><label for="hintFirm">Firma, której dotyczą skany (opcjonalnie)</label><select id="hintFirm"><option value="">— rozpoznaj automatycznie —</option></select></div>
-      <span class="hint" id="upMsg" style="margin:0"></span>
+  <div class="tabs" id="tabs" role="tablist" aria-label="Akta osobowe"></div>
+
+  <section class="panel" id="p-teczki" role="tabpanel" aria-label="Teczki">
+    <div class="ex">
+      <div class="box ex-l">
+        <input type="search" id="exQ" placeholder="Szukaj: pracownik, firma, rodzaj dokumentu…" aria-label="Szukaj w teczkach" />
+        <div class="flt"><label><input type="checkbox" id="fBraki" /> tylko z brakami</label><label><input type="checkbox" id="fTerminy" /> terminy ≤ 30 dni</label></div>
+        <div class="legend" aria-hidden="true"><span><i class="mk ok"></i>komplet</span><span><i class="mk brak"></i>braki</span><span><i class="mk konczy"></i>kończy się</span><span><i class="mk niewazny"></i>nieważny</span><span><i class="mk pusta"></i>bez skanów</span></div>
+        <div class="tree" id="tree" role="tree" aria-label="Firmy, pracownicy i części akt"><div class="empty">Ładowanie…</div></div>
+      </div>
+      <div class="box ex-r" id="exR" aria-live="polite">
+        <div id="exHead"></div>
+        <div id="exDocs" class="ex-docs"></div>
+        <div id="viewer" class="akv" hidden aria-label="Podgląd dokumentu"></div>
+      </div>
     </div>
-    <div class="queue" id="queue"></div>
-  </div>
+  </section>
 
-  <div class="box" id="skBox" hidden>
-    <h2>Skany z linku — stan</h2>
-    <div class="sksum" id="skSum"></div>
-    <div id="skAdmin" hidden>
-      <h2 style="margin-top:14px">Link do skanowania</h2>
+  <section class="panel" id="p-sprawdzenie" role="tabpanel" aria-label="Do sprawdzenia" hidden>
+    <div class="box">
+      <h2>Wgraj skany</h2>
+      <p class="hint">PDF albo zdjęcia, do 24 MB na plik. Najlepiej jeden plik = dokumenty jednej osoby. Jeżeli skanujesz teczki jednej firmy, wskaż ją — rozpoznawanie będzie pewniejsze.</p>
+      <div class="drop" id="drop" data-upr="kadry.akta.dodaj"><b>Przeciągnij pliki tutaj</b>albo kliknij, aby wybrać z dysku<input type="file" id="file" accept="application/pdf,image/*" multiple hidden /></div>
+      <div class="uprow">
+        <div><label for="hintFirm">Firma, której dotyczą skany (opcjonalnie)</label><select id="hintFirm"><option value="">— rozpoznaj automatycznie —</option></select></div>
+        <span class="hint" id="upMsg" style="margin:0"></span>
+      </div>
+      <div class="queue" id="queue"></div>
+    </div>
+    <div class="box" id="skBox" hidden>
+      <h2>Skany z linku — stan</h2>
+      <div class="sksum" id="skSum"></div>
+    </div>
+    <div id="sprList"></div>
+    <div id="skList"></div>
+  </section>
+
+  <section class="panel" id="p-kompletnosc" role="tabpanel" aria-label="Kompletność" hidden><div id="komplList"></div></section>
+
+  <section class="panel" id="p-ustawienia" role="tabpanel" aria-label="Link i ustawienia" hidden>
+    <div class="box" id="skAdmin" hidden>
+      <h2>Link do skanowania</h2>
       <p class="hint">Dla osoby, która skanuje papierowe akta i nie ma konta w portalu. Przez link można wyłącznie wysyłać pliki — nie da się nic przeglądać ani pobierać. Adres linku widać tylko raz, zaraz po utworzeniu.</p>
       <div class="uprow" style="grid-template-columns:1fr 110px auto;margin-top:0">
         <div><label for="skNazwa">Imię i nazwisko osoby skanującej</label><input type="text" id="skNazwa" maxlength="120" autocomplete="off" /></div>
@@ -132,11 +231,9 @@
       <div class="hint" id="skUstMsg" style="margin:8px 0 0"></div>
       <div id="skZadania"></div>
     </div>
-  </div>
+  </section>
 
-  <div class="tabs" id="tabs"></div>
-  <input type="search" class="search" id="q" placeholder="Szukaj: pracownik, firma, rodzaj dokumentu…" />
-  <div id="list"><div class="empty">Ładowanie…</div></div>
+  <section class="panel" id="p-raport" role="tabpanel" aria-label="Raport skanowania" hidden><div id="raportList"></div></section>
 </main>
 
 <div class="modal" id="edit" hidden>
@@ -156,10 +253,11 @@
     <div class="row"><button type="button" id="edCancel">Anuluj</button><button type="button" class="go" id="edSave" data-upr="kadry.akta.edycja" data-upr-tryb="wylacz">Zapisz i zatwierdź</button></div>
   </div>
 </div>
-<script src="akta-raport.js?v=1"></script>
+<script src="akta-raport.js?v=2"></script>
 <script src="zatrudnienie-zapis.js?v=1"></script>
-<script src="akta-skany.js?v=3"></script>
-<script src="akta.js?v=4"></script>
+<script src="akta-skany.js?v=4"></script>
+<script src="akta-podglad.js?v=1"></script>
+<script src="akta.js?v=5"></script>
 <div id="druk"></div>
 </body>
 </html>

@@ -303,7 +303,7 @@
       $('skNazwa').value = ''; linki();
     } catch (e) { $('skLinkMsg').textContent = e.message; }
   }
-  var POLA = [['odbior', 'Przyjmowanie i odczyt skanów', 's'], ['auto', 'Automatyczne przypisywanie pewnych', 's'], ['podzial_auto', 'Automatyczny podział PDF kilku osób', 's'], ['daty_auto', 'Daty ważności ze skanów → Rejestr', 's'], ['zadania', 'Codzienne zadania o brakach', 's'], ['ai_dzien', 'Odczytów AI dziennie (limit kosztu)', 'n'], ['na_przebieg', 'Odczytów na jeden przebieg (co 5 min)', 'n'], ['link_dzien', 'Plików dziennie na link', 'n'], ['retencja_dni', 'Dni przechowywania odrzuconych', 'n'],
+  var POLA = [['odbior', 'Przyjmowanie i odczyt skanów', 's'], ['auto', 'Automatyczne przypisywanie pewnych', 's'], ['podzial_auto', 'Automatyczny podział PDF kilku osób', 's'], ['podzial_dok', 'Teczka → osobny plik na każdy dokument', 's'], ['daty_auto', 'Daty ważności ze skanów → Rejestr', 's'], ['zadania', 'Codzienne zadania o brakach', 's'], ['ai_dzien', 'Odczytów AI dziennie (limit kosztu)', 'n'], ['na_przebieg', 'Odczytów na jeden przebieg (co 5 min)', 'n'], ['link_dzien', 'Plików dziennie na link', 'n'], ['retencja_dni', 'Dni przechowywania odrzuconych', 'n'],
     ['budzet_usd_dzien', 'Budżet odczytów AI dziennie, USD (0 = bez)', 'd'], ['kurs_usd_pln', 'Kurs USD → zł w raporcie', 'd'], ['klienci_auto', 'Nowi pracodawcy ze skanów → Baza klientów', 's'], ['klienci_dzien', 'Nowych klientów ze skanów dziennie', 'n']];
   async function ustaw(zapisz) {
     try {
@@ -311,7 +311,7 @@
       $('skUst').innerHTML = POLA.map(function (p) {
         return '<div><label for="sku_' + p[0] + '">' + p[1] + '</label>' + (p[2] === 's' ? '<select id="sku_' + p[0] + '"><option value="on"' + (u[p[0]] === 'on' ? ' selected' : '') + '>włączone</option><option value="off"' + (u[p[0]] === 'off' ? ' selected' : '') + '>wyłączone</option></select>'
           : '<input type="text" inputmode="' + (p[2] === 'd' ? 'decimal' : 'numeric') + '" id="sku_' + p[0] + '" value="' + esc(u[p[0]]) + '" maxlength="' + (p[2] === 'd' ? 8 : 5) + '" />') + '</div>';
-      }).join('') + '<div class="acts"><button type="button" class="mini ok" id="skuZapisz">Zapisz ustawienia</button><button type="button" class="mini" id="skuPodglad">Podgląd zadań o brakach</button><button type="button" class="mini" id="skuDaty">Zaległe daty ze skanów → Rejestr</button></div>';
+      }).join('') + '<div class="acts"><button type="button" class="mini ok" id="skuZapisz">Zapisz ustawienia</button><button type="button" class="mini" id="skuPodglad">Podgląd zadań o brakach</button><button type="button" class="mini" id="skuDaty">Zaległe daty ze skanów → Rejestr</button><button type="button" class="mini" id="skuRozdziel">Podziel zapisane teczki na dokumenty</button></div>';
       $('skUstMsg').textContent = (zapisz ? 'Zapisano. ' : '') + 'Dziś wykonano odczytów AI: ' + r.odczytow_dzis + ' z ' + u.ai_dzien + (r.usd_dzis != null ? ', koszt $' + String(r.usd_dzis).replace('.', ',') + (u.budzet_usd_dzien ? ' z budżetu $' + String(u.budzet_usd_dzien).replace('.', ',') : '') : '') + '.';
     } catch (e) { $('skUstMsg').textContent = e.message; }
   }
@@ -320,6 +320,20 @@
     if (t.id === 'skNowy') { t.disabled = true; await nowyLink($('skNazwa').value, $('skDni').value); t.disabled = false; return; }
     if (t.id === 'skKopiuj') { $('skUrl').select(); try { await navigator.clipboard.writeText($('skUrl').value); t.textContent = 'Skopiowano'; } catch (er) { document.execCommand('copy'); } return; }
     if (t.id === 'skuZapisz') { var z = {}; POLA.forEach(function (p) { var v = $('sku_' + p[0]).value; z[p[0]] = p[2] === 's' || p[2] === 'd' ? v.trim() : Number(v); }); return ustaw(z); }
+    if (t.id === 'skuRozdziel') {
+      // files filed before the split: first how many, then the split (no new reading, safe to run again)
+      t.disabled = true;
+      try {
+        var r0 = await call({ action: 'rozdziel_zalegle', dry: true }), pom = Object.keys(r0.pominiete || {}).map(function (k) { return k + ': ' + r0.pominiete[k]; }).join('; ');
+        if (!r0.podzielonych) $('skUstMsg').textContent = 'Nie ma teczek do podzielenia' + (pom ? ' (pominięte — ' + pom + ')' : '') + '.';
+        else if (confirm('Podzielić zapisane teczki na osobne dokumenty?\nTeczek: ' + r0.podzielonych + ', dokumentów: ' + r0.czesci + (pom ? '\nPominięte (zostaną jednym plikiem): ' + pom : '') + '.\nDokumenty trafią do części akt według § 3 rozporządzenia, bez ponownego odczytu; oryginalny plik zostaje jako źródło.')) {
+          var r1 = await call({ action: 'rozdziel_zalegle' });
+          $('skUstMsg').textContent = 'Podzielono teczek: ' + r1.podzielonych + ', dokumentów: ' + r1.czesci + (r1.bledow ? ', błędów: ' + r1.bledow : '') + (r1.pozostalo ? ' — zostało ' + r1.pozostalo + ', kliknij jeszcze raz.' : '.');
+          if (window.AktaStrona && window.AktaStrona.odswiez) window.AktaStrona.odswiez();
+        }
+      } catch (er) { $('skUstMsg').textContent = er.message; }
+      t.disabled = false; return;
+    }
     if (t.id === 'skuDaty') {
       // once, for scans filed before the automatic dates: first how many, then the writes (later dates only)
       t.disabled = true;
@@ -353,12 +367,14 @@
 
   window.AktaSkany = {
     zakladki: zakladki, moja: moja,
+    // what the page needs for its tabs: may this account see the inbox, is it an administrator
+    info: function () { return { dostep: dostep, admin: admin }; },
     rysuj: function (t, el) { if (t === 'skany') rysujSkany(el); else if (t === 'raport') { if (window.AktaRaport) window.AktaRaport.rysuj(el); } else rysujKompl(el); },
     start: async function () {
       if (!moze('kadry.akta.skany')) { rysuj(); return; }
       await wczytaj(); rysuj(); stan();
       // something waits for a person: that is where the page opens
-      if (dostep && skany.some(function (s) { return KOLEJKA.indexOf(s.status) !== -1; })) window.AktaStrona.zakladka('skany');
+      if (dostep && skany.some(function (s) { return KOLEJKA.indexOf(s.status) !== -1; })) window.AktaStrona.zakladka('sprawdzenie', true);
     },
   };
 })();

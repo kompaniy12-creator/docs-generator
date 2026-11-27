@@ -15,7 +15,8 @@
 //   POST { action: "zdrowie" }     for the watchdog (terminy): scans waiting too long
 // Portal (JWT, Kadry; key kadry.akta.skany, reading the completeness: kadry.akta):
 //   podglad {id} · przyjmij {id, worker_id, czesc, rodzaj, data_dok} · odrzuc {id, powod} · przywroc {id} · ponow {id}
-//   podziel {id, zakresy} · kompletnosc {nip?} · stan
+//   podziel {id, zakresy} · kompletnosc {nip?, pelna?} · stan
+//   rozdziel {id} (key kadry.akta.edycja)  a filed file of one person -> one document per document (setting podzial_dok)
 //   zdarzenie {typ: "karta_pracownika" | "data_do_rejestru", id?}  the page notes what HR did in the Rejestr from a scan
 //   klienci_nowi   clients added automatically from scans, and which of them still wait for their caretakers
 // Administrator only: linki · link_nowy {nazwa, dni, zastap?} · link_uniewaznij {id} · ustawienia {zapisz?} · zadania_podglad
@@ -23,6 +24,7 @@
 //        only, no worker data (raport.ts)
 //   klient_ustalony {nip}           an automatically added client is settled (caretakers set, or the office does not serve it)
 //   klient_sprawdz {nip}            dry run of the automatic adding: what the register says, nothing is saved
+//   rozdziel_zalegle {dry?}         a whole personnel file filed before podzial_dok -> one document per document (safe to repeat)
 //   daty_zalegle {dry?}             once, for scans filed before daty_auto: later validity dates of filed documents
 //        into the Rejestr by the same rule (dry: only how many)
 //
@@ -47,9 +49,9 @@ const ANTHROPIC_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
 const CRON_KEY = Deno.env.get("CRON_KEY") ?? "";
 const KWARANTANNA = "akta-skany", AKTA = "akta-osobowe";
 const BAZA = "kadry.akta.skany";
-const AKCJE: Record<string, string> = { kompletnosc: "kadry.akta" };
+const AKCJE: Record<string, string> = { kompletnosc: "kadry.akta", rozdziel: "kadry.akta.edycja" };
 const ZDARZENIA = new Set(["karta_pracownika", "data_do_rejestru"]);
-const ADMIN = new Set(["linki", "link_nowy", "link_uniewaznij", "ustawienia", "zadania_podglad", "raport", "klient_ustalony", "klient_sprawdz", "daty_zalegle"]);
+const ADMIN = new Set(["linki", "link_nowy", "link_uniewaznij", "ustawienia", "zadania_podglad", "raport", "klient_ustalony", "klient_sprawdz", "daty_zalegle", "rozdziel_zalegle"]);
 const MAX_REJESTR_DZIEN = 300; // the same daily cap of paid register requests as Baza klientów (key "rejestr")
 const KOLEJKA = ["do_przypisania", "do_podzialu", "nieczytelne", "do_konwersji", "blad"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -179,7 +181,7 @@ const today = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Warsaw"
 const plusDni = (d: string, n: number) => new Date(Date.parse(d) + n * 86400000).toISOString().slice(0, 10);
 
 // ---------------------------------------------------------------- data the intake needs
-const WORKERS = "zatrudnienie_zgloszenia?select=id,worker_name,status,payload->>z_nip,payload->>z_nazwa,payload->>p_pesel,payload->>p_dataur,payload->>p_imiona,payload->>p_nazwisko&order=id";
+const WORKERS = "zatrudnienie_zgloszenia?select=id,worker_name,status,payload->>z_nip,payload->>z_nazwa,payload->>p_pesel,payload->>p_dataur,payload->>p_imiona,payload->>p_nazwisko,payload->>u_typ&order=id";
 const klienci = () => wszystkie<L.Klient>("klienci_baza?select=nip,nazwa&nip=not.is.null&order=id");
 
 async function rozmiarPliku(bucket: string, path: string): Promise<number | null> {
@@ -277,6 +279,96 @@ async function datyZalegle(dry: boolean, kto: string) {
   return out;
 }
 
+// ---------------------------------------------------------------- a whole personnel file -> one file per document
+/** The id of a part, the same on every run (original + its pages): a repeated or interrupted run never adds a copy. */
+async function idCzesci(rodzic: string, zakres: string): Promise<string> {
+  const h = await L.sha256Hex("akta-czesc:" + rodzic + ":" + zakres);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${(8 + (parseInt(h[16], 16) & 3)).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+const KOLUMNY_AKT = "id,path,nazwa,mime,status,nip,firma,worker_id,worker_name,czesc,rodzaj,data_dok,spis,ai,uploaded_by,rodzic,analiza_at,created_at";
+type Rozdzial = { stan: "podzielono" | "pominieto" | "blad"; powod?: string; czesci?: number };
+/** A filed file of one person with several documents in its reading -> one filed document per page range, each in its
+ *  part of the files and with its own kind, date and validity date from the same reading (no new reading, no cost).
+ *  The original stays as status 'zrodlo' (hidden, retrievable). Safe to run again: parts have fixed ids. */
+async function rozdzielTeczke(d: Any, kto: string, dry = false): Promise<Rozdzial> {
+  if (!d || d.status !== "przypisany" || d.rodzic || d.mime !== "application/pdf" || !d.worker_id) return { stan: "pominieto", powod: "to nie jest przypisany plik PDF" };
+  if (!Array.isArray(d.spis) || d.spis.length < 2) return { stan: "pominieto", powod: "w pliku jest jeden dokument" };
+  if (d.ai?.pewnosc === "niska") return { stan: "pominieto", powod: "odczyt jest niepewny" };
+  const f = await st(`object/${AKTA}/${sciezka(d.path)}`);
+  if (!f.ok) { await f.body?.cancel(); return { stan: "blad", powod: "nie udało się odczytać pliku" }; }
+  const { PDFDocument } = await import("npm:pdf-lib@1.17.1");
+  let src: Any;
+  try { src = await PDFDocument.load(new Uint8Array(await f.arrayBuffer()), { ignoreEncryption: false }); } catch { return { stan: "pominieto", powod: "plik PDF uszkodzony albo zabezpieczony hasłem" }; }
+  const w = (await rows(`zatrudnienie_zgloszenia?id=eq.${d.worker_id}&select=payload->>u_typ`))[0];
+  const plan = L.podzialNaDokumenty(d, src.getPageCount(), L.umowaTeczki(w?.u_typ, d.spis));
+  if (!plan.ok) return { stan: "pominieto", powod: plan.powod };
+  if (dry) return { stan: "podzielono", czesci: plan.czesci.length };
+  // one run at a time for one file (the scheduler and a person may meet here)
+  const lock = await patch(`akta_dokumenty?id=eq.${d.id}&status=eq.przypisany&or=(analiza_at.is.null,analiza_at.lt.${enc(new Date(Date.now() - 10 * 60000).toISOString())})`, { analiza_at: new Date().toISOString() }, true);
+  if (!lock.ok || !(await lock.json()).length) return { stan: "pominieto", powod: "plik jest właśnie dzielony" };
+  const ids: string[] = [];
+  try {
+    for (const c of plan.czesci) {
+      const id = await idCzesci(d.id, c.zakres), path = `${id}/${c.nazwa}`;
+      const out = await PDFDocument.create();
+      for (const pg of await out.copyPages(src, Array.from({ length: c.do - c.od + 1 }, (_, i) => c.od - 1 + i))) out.addPage(pg);
+      const bytes: Uint8Array = await out.save();
+      const up = await st(`object/${AKTA}/${sciezka(path)}`, { method: "POST", headers: { "Content-Type": "application/pdf", "x-upsert": "true" }, body: bytes as BodyInit });
+      if (!up.ok) throw new Error("zapis części: " + up.status);
+      await up.body?.cancel();
+      const stron = c.do - c.od + 1;
+      const ins = await db("akta_dokumenty?on_conflict=id", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=minimal" }, body: JSON.stringify({
+        id, path, nazwa: c.nazwa, rozmiar: bytes.length, mime: "application/pdf", uploaded_by: d.uploaded_by, status: "przypisany",
+        nip: d.nip, firma: d.firma, worker_id: d.worker_id, worker_name: d.worker_name, czesc: c.czesc, rodzaj: String(c.dok?.rodzaj ?? "").slice(0, 200) || null,
+        data_dok: c.data, strony: stron, spis: [{ ...c.dok, strony: stron > 1 ? `1-${stron}` : "1", czesc: c.czesc }],
+        ai: { pewnosc: d.ai?.pewnosc ?? null, z_pliku: { dokument_id: d.id, strony: c.zakres } },
+        uwagi: c.dolaczone.length ? `Dołączono ${c.dolaczone.length > 1 ? "strony" : "stronę"} ${c.dolaczone.join(", ")} bez opisu w odczycie (zwykle odwrotna strona kartki).` : null,
+        rodzic: d.id, zakres: c.zakres,
+      }) });
+      if (!ins.ok) throw new Error("wiersz części: " + ins.status + " " + (await ins.text()).slice(0, 120));
+      await ins.body?.cancel();
+      ids.push(id);
+    }
+  } catch (e) {
+    // nothing half-done stays visible: the parts made in this run go, the original stays as it was
+    console.error("rozdzial", d.id, e);
+    for (const id of ids) { const x = (await rows(`akta_dokumenty?id=eq.${id}&select=path`))[0]; if (x) await usunPlik(AKTA, x.path); await (await db(`akta_dokumenty?id=eq.${id}`, { method: "DELETE" })).body?.cancel(); }
+    await (await patch(`akta_dokumenty?id=eq.${d.id}`, { analiza_at: null })).body?.cancel();
+    return { stan: "blad", powod: "podział nie powiódł się" };
+  }
+  await (await patch(`akta_dokumenty?id=eq.${d.id}`, { status: "zrodlo", analiza_at: null, ai: { ...(d.ai ?? {}), podzial: { czesci: ids, at: new Date().toISOString(), przez: kto } } })).body?.cancel();
+  const zeSkanu = String(d.uploaded_by ?? "").startsWith("skan:");
+  await wpis("rozdzielono", kto.includes("@") ? kto : "system", zeSkanu ? d.id : null, { dokument_id: d.id, czesci: ids.length, auto: !kto.includes("@") });
+  return { stan: "podzielono", czesci: ids.length };
+}
+/** After filing (scheduler, HR in the inbox, the Akta page): the file is split when the setting says so. */
+async function rozdzielPoPrzyjeciu(id: string, kto: string): Promise<Rozdzial | null> {
+  try {
+    if ((await ust()).podzial_dok !== "on") return null;
+    return await rozdzielTeczke((await rows(`akta_dokumenty?id=eq.${id}&select=${KOLUMNY_AKT}`))[0], kto);
+  } catch (e) {
+    console.error("rozdzial", id, e);
+    return { stan: "blad", powod: "podział nie powiódł się" };
+  }
+}
+/** Once (and again whenever wanted): every filed file of one person with several documents. Bounded in time; what is
+ *  left is reported and taken by the next run. */
+async function rozdzielZalegle(dry: boolean, kto: string) {
+  const out = { dry, plikow: 0, podzielonych: 0, czesci: 0, pominiete: {} as Record<string, number>, bledow: 0, pozostalo: 0 };
+  const start = Date.now();
+  const kandydaci = await wszystkie(`akta_dokumenty?status=eq.przypisany&rodzic=is.null&mime=eq.application%2Fpdf&select=${KOLUMNY_AKT}&order=created_at`);
+  for (const d of kandydaci) {
+    if (!Array.isArray(d.spis) || d.spis.length < 2) continue;
+    if (Date.now() - start > 100000) { out.pozostalo++; continue; }
+    out.plikow++;
+    const r = await rozdzielTeczke(d, kto, dry);
+    if (r.stan === "podzielono") { out.podzielonych++; out.czesci += r.czesci ?? 0; }
+    else if (r.stan === "blad") out.bledow++;
+    else out.pominiete[r.powod ?? "inne"] = (out.pominiete[r.powod ?? "inne"] ?? 0) + 1;
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- splitting a PDF of several people
 type Zakresy = { ok: true; zakresy: [number, number][] } | { ok: false; error: string };
 /** Cuts a quarantined PDF into parts (new scans, status "nowy": read again like any upload, within the day's cap of
@@ -326,7 +418,7 @@ async function podzielSkan(s: Any, wybierz: (stron: number) => Zakresy, kto: str
 // ---------------------------------------------------------------- the scheduler: read and file
 async function przetworz() {
   const u = await ust();
-  const info = { wzietych: 0, przyjete: 0, kolejka: 0, bledy: 0, limit: false, wylaczone: u.odbior !== "on", klienci: 0, podzielone: 0, daty: 0 };
+  const info = { wzietych: 0, przyjete: 0, kolejka: 0, bledy: 0, limit: false, wylaczone: u.odbior !== "on", klienci: 0, podzielone: 0, daty: 0, rozdzielone: 0 };
   if (u.odbior !== "on") return info;
   const start = Date.now();
   // a reading that died half-way is taken again (three tries, then it is HR's)
@@ -419,6 +511,8 @@ async function przetworz() {
         if (z.ok) {
           info.przyjete++;
           if (u.daty_auto === "on") info.daty += (await datyPoPrzyjeciu(z.dok, d.propozycja.worker_id, { ...d.propozycja, powody: [] }, {})).length;
+          // a whole personnel file: one filed document per document of the reading
+          if ((await rozdzielPoPrzyjeciu(s.id, "system"))?.stan === "podzielono") info.rozdzielone++;
           continue;
         }
         await odloz("do_przypisania", [z.error], { propozycja: d.propozycja });
@@ -557,7 +651,7 @@ async function raport(body: Any) {
     wszystkie(`akta_skany?created_at=gte.${od}&status=neq.wysylanie&select=${KOLUMNY_SKANU}&order=created_at`),
     wszystkie(`akta_skany_log?at=gte.${od}&select=at,skan_id,link_id,akcja,kto,info&order=id`),
     wszystkie(`akta_skany_koszty?at=gte.${od}&select=at,zrodlo,skan_id,dokument_id,link_id,kto,powod,model,wejscie,wyjscie,usd,ok,odtworzone&order=id`),
-    wszystkie(`akta_dokumenty?or=(created_at.gte.${od},sprawdzono_at.gte.${od})&select=id,created_at,uploaded_by,sprawdzil,sprawdzono_at,nip,ai->>pewnosc&order=id`),
+    wszystkie(`akta_dokumenty?or=(created_at.gte.${od},sprawdzono_at.gte.${od})&rodzic=is.null&select=id,created_at,uploaded_by,sprawdzil,sprawdzono_at,nip,ai->>pewnosc&order=id`),
     wszystkie("akta_skany_koszty?dokument_id=not.is.null&select=dokument_id&order=id"),
     rows(`akta_skany?status=in.(nowy,analiza,${KOLEJKA.join(",")})&select=id,created_at,status,link_id,propozycja&limit=5000`),
     wszystkie<Any>("klienci_baza?select=nip,nazwa,kadrowy&nip=not.is.null&order=id"),
@@ -746,6 +840,12 @@ Deno.serve(async (req) => {
       if (!L.nipOk(nip)) return json({ error: "Nieprawidłowy NIP." }, 400, origin);
       return json({ ok: true, dry: true, ...(await K.zalozKlienta(nip, { zrodlo_nip: "dokument", maxDzien: 0, dry: true }, ZALEZNOSCI)) }, 200, origin);
     }
+    if (akcja === "rozdziel_zalegle") {
+      // numbers only; every split file is in the trail ("rozdzielono")
+      const r = await rozdzielZalegle(body.dry === true, me);
+      if (body.dry !== true) await wpis("rozdziel_zalegle", me, null, { plikow: r.plikow, podzielonych: r.podzielonych, czesci: r.czesci, pozostalo: r.pozostalo });
+      return json({ ok: true, ...r }, 200, origin);
+    }
     if (akcja === "daty_zalegle") {
       // numbers only: how many people and fields; who and what is in the trail (akta_skany_log)
       const dry = body.dry === true;
@@ -788,6 +888,14 @@ Deno.serve(async (req) => {
         if (!f) return json({ error: "Ta firma nie ma pracowników w Rejestrze." }, 404, origin);
         return json({ nip, firma: f.nazwa, dzis, osoby: kartaFirmy(f, wym, dzis), wiedza }, 200, origin);
       }
+      // the file explorer (Teczki): every firm with filed documents, each person with the state of each requirement
+      if (body.pelna === true) {
+        return json({ dzis, firmy: [...firmy.values()].filter((f) => f.dokumentow).map((f) => ({
+          nip: f.nip, firma: f.nazwa,
+          osoby: kartaFirmy(f, wym, dzis).map((o) => ({ id: o.id, osoba: o.osoba, status: o.status, dokumentow: o.dokumentow, brakow: o.brakow, umowa: o.umowa, ustalo: o.ustalo,
+            pozycje: o.pozycje.map((x) => ({ kod: x.kod, nazwa: x.nazwa, czesc: x.czesc, poziom: x.poziom, stan: x.stan, wazny_do: x.wazny_do })) })),
+        })) }, 200, origin);
+      }
       // the overview: every firm with at least one filed document (its files are kept here), numbers only
       const lista = [...firmy.values()].map((f) => {
         const k = f.dokumentow ? kartaFirmy(f, wym, dzis) : [];
@@ -797,6 +905,11 @@ Deno.serve(async (req) => {
     }
 
     if (!UUID.test(body.id ?? "")) return json({ error: "Nieprawidłowe żądanie." }, 400, origin);
+    if (akcja === "rozdziel") {
+      // the Akta page after a document was filed there (by the reading or by a person): split it when the setting says so
+      const r = await rozdzielPoPrzyjeciu(body.id, me);
+      return json({ ok: true, ...(r ?? { stan: "wylaczone" }) }, 200, origin);
+    }
     const s = (await rows(`akta_skany?id=eq.${body.id}&select=*`))[0];
     if (!s) return json({ error: "Nie znaleziono skanu." }, 404, origin);
     const otwarty = KOLEJKA.includes(s.status);
@@ -824,7 +937,8 @@ Deno.serve(async (req) => {
       const z = await zloz(s, { worker_id: w.id, worker_name: w.worker_name, nip: digits(w.z_nip) || null, firma: w.z_nazwa ?? null, czesc: body.czesc, rodzaj, data_dok, strony: p.strony ?? null, spis: Array.isArray(p.spis) ? p.spis : [], uwagi: p.uwagi ?? null }, me, "osoba", zgoda);
       if (!z.ok) { await (await patch(`akta_skany?id=eq.${s.id}`, { status: s.status })).body?.cancel(); return json({ error: z.error }, 502, origin); }
       const daty = (await ust()).daty_auto === "on" ? await datyPoPrzyjeciu(z.dok, w.id, s.propozycja, { przyjal: me }) : [];
-      return json({ ok: true, akta_id: s.id, rejestr: daty.map((x) => ({ pole: x.pole, data: x.data, bylo: x.bylo })) }, 200, origin);
+      const rozdzial = await rozdzielPoPrzyjeciu(s.id, "system");
+      return json({ ok: true, akta_id: s.id, rejestr: daty.map((x) => ({ pole: x.pole, data: x.data, bylo: x.bylo })), rozdzial }, 200, origin);
     }
     if (akcja === "odrzuc") {
       const powod = String(body.powod ?? "").trim().slice(0, 500);

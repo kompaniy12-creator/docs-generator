@@ -122,7 +122,7 @@ globalThis.fetch = (async (input: Any, init: Any = {}) => {
     for (const r of [JSON.parse(init.body)].flat()) {
       const stary = klucz ? tab.find((x) => x[klucz] === r[klucz]) : null;
       if (stary) { if ((h.get("Prefer") ?? "").includes("merge-duplicates")) Object.assign(stary, r); continue; }
-      const w = { ...(nazwa === "akta_skany" ? { status: "wysylanie", proby: 0, created_at: new Date().toISOString() } : {}), ...(nazwa === "akta_skany_log" || nazwa === "akta_skany_koszty" ? { at: new Date().toISOString() } : {}), ...(nazwa === "akta_skany_linki" ? { id: crypto.randomUUID(), n_plikow: 0, n_bajtow: 0, revoked_at: null, created_at: new Date().toISOString() } : {}), ...(nazwa === "portal_zadania_log" ? { id: tab.length + 1 } : {}), ...r };
+      const w = { ...(nazwa === "akta_skany" ? { status: "wysylanie", proby: 0, created_at: new Date().toISOString() } : {}), ...(nazwa === "akta_dokumenty" ? { created_at: new Date().toISOString() } : {}), ...(nazwa === "akta_skany_log" || nazwa === "akta_skany_koszty" ? { at: new Date().toISOString() } : {}), ...(nazwa === "akta_skany_linki" ? { id: crypto.randomUUID(), n_plikow: 0, n_bajtow: 0, revoked_at: null, created_at: new Date().toISOString() } : {}), ...(nazwa === "portal_zadania_log" ? { id: tab.length + 1 } : {}), ...r };
       tab.push(w); nowe.push(w);
     }
     return J(nowe, 201);
@@ -219,7 +219,7 @@ Deno.test("odbiór: pewny odczyt trafia do akt, niepewny do kolejki; ten sam pli
   const pusta = await wgraj("pusta.pdf", skan(ODCZYT({ czytelny: "nie", dokumenty: [] })));
   const falszywy = await wgraj("udaje.pdf", new TextEncoder().encode("MZ to nie jest PDF"));
   const run = await wolaj({ action: "przetworz" }, CRON);
-  assertEquals(run.info, { wzietych: 5, przyjete: 1, kolejka: 4, bledy: 0, limit: false, wylaczone: false, klienci: 0, podzielone: 0, daty: 0 });
+  assertEquals(run.info, { wzietych: 5, przyjete: 1, kolejka: 4, bledy: 0, limit: false, wylaczone: false, klienci: 0, podzielone: 0, daty: 0, rozdzielone: 0 });
   // two people said, one person in the list of documents: nothing to cut automatically, HR sees why and the ranges
   assertEquals(wiersz(dwie.id).propozycja.podzial, { zakresy: "1", opis: "" });
   assert(wiersz(dwie.id).propozycja.powody.includes("Nie podzielono automatycznie: według odczytu wszystkie dokumenty należą do jednej osoby — sprawdź zakresy i podziel ręcznie."));
@@ -569,5 +569,77 @@ Deno.test("daty do Rejestru: tylko jedno pole przez funkcję bazy; zmienione w m
   const r2 = await wolaj({ action: "przetworz" }, CRON);
   BEZ_FUNKCJI = false;
   assertEquals([r2.info.daty, jan.payload.p_badania_do, jan.payload.u_typ], [1, "2033-03-03", "praca"]);
+  assertEquals(naZewnatrz, []);
+});
+
+// ---------------------------------------------------------------- a whole personnel file -> one file per document
+Deno.test("teczka jednej osoby: po przyjęciu jeden plik na dokument (bez ponownego odczytu), części wg § 3, oryginał ukryty; kompletność bez podwójnego liczenia; nadrabianie bezpieczne do powtórzenia", opts, async () => {
+  const { PDFDocument } = await import("npm:pdf-lib@1.17.1");
+  const jan = T.zatrudnienie_zgloszenia[0];
+  const spis = [DOKUMENT("1", "", { typ: "umowa_o_prace", czesc: "Z", data: "2026-01-02" }), { strony: "2", rodzaj: "Orzeczenie lekarskie", typ: "orzeczenie_lekarskie", czesc: "A", data: "2026-01-01", wazny_do: "2028-01-01", osoba: "" }, { strony: "4", rodzaj: "Karta szkolenia wstępnego BHP", typ: "szkolenie_bhp", czesc: "B", data: "2026-01-03", wazny_do: "", osoba: "" }];
+  const t = await wgraj("teczka_jana.pdf", await pdfZOdczytem(4, ODCZYT({ dokumenty: spis, rodzaj: "teczka — 3 dokumenty" }), "teczka"));
+  const przed = odczytow, run = await wolaj({ action: "przetworz" }, CRON);
+  assertEquals([run.info.przyjete, run.info.rozdzielone, odczytow - przed], [1, 1, 1]); // the parts are not read again
+  const rodzic = T.akta_dokumenty.find((x) => x.id === t.id), dzieci = T.akta_dokumenty.filter((x) => x.rodzic === t.id);
+  assertEquals([rodzic.status, rodzic.ai.podzial.czesci.length, PLIKI.has("akta-osobowe/" + rodzic.path)], ["zrodlo", 3, true]);
+  assertEquals(dzieci.map((x) => [x.nazwa, x.czesc, x.data_dok, x.zakres, x.strony, x.status, x.worker_id, x.spis[0].strony, x.uploaded_by]), [
+    ["B_2026-01-02_umowa_o_prace.pdf", "B", "2026-01-02", "1", 1, "przypisany", jan.id, "1", "skan: Druga Osoba Testowa"],
+    ["A_2026-01-01_orzeczenie_lekarskie.pdf", "A", "2026-01-01", "2-3", 2, "przypisany", jan.id, "1-2", "skan: Druga Osoba Testowa"],
+    ["B_2026-01-03_szkolenie_bhp.pdf", "B", "2026-01-03", "4", 1, "przypisany", jan.id, "1", "skan: Druga Osoba Testowa"],
+  ]);
+  assertEquals([dzieci[1].spis[0].wazny_do, dzieci[1].uwagi], ["2028-01-01", "Dołączono stronę 3 bez opisu w odczycie (zwykle odwrotna strona kartki)."]);
+  for (const [i, n] of [[0, 1], [1, 2], [2, 1]]) assertEquals((await PDFDocument.load(PLIKI.get("akta-osobowe/" + dzieci[i].path)!.bytes)).getPageCount(), n);
+  assert(T.akta_skany_log.some((x) => x.akcja === "rozdzielono" && x.kto === "system" && x.skan_id === t.id && x.info.auto === true && x.info.czesci === 3));
+  // completeness counts the documents, never the original beside them
+  const karta = await wolaj({ action: "kompletnosc", nip: NIP }, jako("kadrowa"));
+  const przedJan = karta.osoby.find((o: Any) => o.id === jan.id).dokumentow;
+  assertEquals(T.akta_dokumenty.filter((x) => x.worker_id === jan.id && x.status === "przypisany").length, przedJan);
+  assert(!T.akta_dokumenty.some((x) => x.status === "przypisany" && x.id === t.id));
+  // the explorer's view: every firm with its people and the state of each requirement
+  const pelna = await wolaj({ action: "kompletnosc", pelna: true }, jako("kadrowa"));
+  assertEquals(pelna.firmy[0].osoby.find((o: Any) => o.id === jan.id).pozycje.find((p: Any) => p.kod === "orzeczenie").czesc, "A");
+  // catch-up: administrator only; nothing left to split; an interrupted run is finished without copies
+  assertEquals((await wolaj({ action: "rozdziel_zalegle", dry: true }, jako("kadrowa"))).http, 403);
+  assertEquals((await wolaj({ action: "rozdziel_zalegle", dry: true }, jako("szef"))).podzielonych, 0);
+  rodzic.status = "przypisany"; delete rodzic.ai.podzial; // as if the run had stopped before closing the original
+  const dry = await wolaj({ action: "rozdziel_zalegle", dry: true }, jako("szef"));
+  assertEquals([dry.plikow, dry.podzielonych, dry.czesci, rodzic.status], [1, 1, 3, "przypisany"]);
+  const raz = await wolaj({ action: "rozdziel_zalegle" }, jako("szef"));
+  assertEquals([raz.podzielonych, raz.czesci, rodzic.status, T.akta_dokumenty.filter((x) => x.rodzic === t.id).length], [1, 3, "zrodlo", 3]);
+  assertEquals((await wolaj({ action: "rozdziel_zalegle" }, jako("szef"))).podzielonych, 0);
+  assertEquals(naZewnatrz, []);
+});
+
+Deno.test("teczka ze strony Akta: podział na żądanie strony; wyłączone ustawienie; niejednoznaczne zakresy zostają jednym plikiem", opts, async () => {
+  const anna = T.zatrudnienie_zgloszenia[1]; // a contract of mandate: her papers are not personnel files -> Z
+  const dodaj = async (spis: Any[], stron: number, o: Any = {}) => {
+    const id = crypto.randomUUID(), path = id + "/teczka.pdf";
+    const { PDFDocument } = await import("npm:pdf-lib@1.17.1");
+    const pdf = await PDFDocument.create(); for (let i = 0; i < stron; i++) pdf.addPage([200, 200]);
+    PLIKI.set("akta-osobowe/" + path, { bytes: await pdf.save(), mime: "application/pdf" });
+    T.akta_dokumenty.push({ id, path, nazwa: "teczka.pdf", mime: "application/pdf", status: "przypisany", uploaded_by: "kadrowa@example.test", nip: NIP, firma: "TEST PORTALU Przykładowa Sp. z o.o.", worker_id: anna.id, worker_name: "Anna Przykładowa", czesc: "B", spis, ai: { pewnosc: "wysoka" }, created_at: new Date().toISOString(), ...o });
+    return id;
+  };
+  const sp = [{ strony: "1", rodzaj: "Karta szkolenia", typ: "szkolenie_bhp", czesc: "B", data: "2026-02-01", wazny_do: "", osoba: "" }, { strony: "2", rodzaj: "Umowa zlecenia", typ: "umowa_zlecenie", czesc: "Z", data: "2026-02-01", wazny_do: "", osoba: "" }];
+  const a = await dodaj(sp, 2);
+  assertEquals((await wolaj({ action: "rozdziel", id: a }, jako("ksiegowa"))).http, 403);
+  const r = await wolaj({ action: "rozdziel", id: a }, jako("kadrowa"));
+  assertEquals([r.stan, r.czesci], ["podzielono", 2]);
+  assertEquals(T.akta_dokumenty.filter((x) => x.rodzic === a).map((x) => [x.czesc, x.nazwa]), [["Z", "Z_2026-02-01_szkolenie_bhp.pdf"], ["Z", "Z_2026-02-01_umowa_zlecenie.pdf"]]);
+  assert(T.akta_skany_log.some((x) => x.akcja === "rozdzielono" && x.kto === "kadrowa@example.test" && x.skan_id === null && x.info.dokument_id === a));
+  // overlapping pages: one file, as it was
+  const b = await dodaj([{ ...sp[0], strony: "1-2" }, { ...sp[1], strony: "2" }], 2);
+  assertEquals((await wolaj({ action: "rozdziel", id: b }, jako("kadrowa"))).powod, "zakresy stron dokumentów nakładają się");
+  assertEquals(T.akta_dokumenty.find((x) => x.id === b).status, "przypisany");
+  // switched off: nothing happens on filing
+  await wolaj({ action: "ustawienia", zapisz: { podzial_dok: "off" } }, jako("szef"));
+  const c = await dodaj(sp, 2);
+  assertEquals((await wolaj({ action: "rozdziel", id: c }, jako("kadrowa"))).stan, "wylaczone");
+  assertEquals(T.akta_dokumenty.find((x) => x.id === c).status, "przypisany");
+  await wolaj({ action: "ustawienia", zapisz: { podzial_dok: "on" } }, jako("szef"));
+  // the report does not count the cut-out parts as documents added by a person
+  const rap = await wolaj({ action: "raport" }, jako("szef"));
+  assertEquals(rap.kadry.find((k: Any) => k.kto === "kadrowa@example.test")?.akta_dodane ?? 0, 3); // the three files added "on the Akta page" here
+  for (const id of [b, c]) T.akta_dokumenty.find((x) => x.id === id).status = "do_sprawdzenia";
   assertEquals(naZewnatrz, []);
 });

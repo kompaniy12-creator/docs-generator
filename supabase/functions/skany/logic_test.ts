@@ -265,3 +265,61 @@ Deno.test("daty do Rejestru: puste pole, późniejsza, wcześniejsza, błędna d
   assertEquals(zm(w({ p_obywatelstwo: "ukraińskie", p_karta_do: "2027-03-31" }), [karta, orz("2028-01-01")]).map((z) => [z.pole, z.bylo, z.data]), [["p_badania_do", null, "2028-01-01"], ["p_karta_do", "2027-03-31", "2029-03-31"]]);
   assert(L.POLE_TERMINU.test("p_badania_do") && !L.POLE_TERMINU.test("u_do") && !L.POLE_TERMINU.test("p_badania_do;drop"));
 });
+
+// ---------------------------------------------------------------- a whole personnel file -> one file per document
+const SP = (strony: string, typ: string, czesc = "B", o: Any = {}) => ({ strony, rodzaj: typ.replace(/_/g, " "), typ, czesc, data: "2026-03-01", wazny_do: "", osoba: "", ...o });
+Deno.test("części akt wg § 3: umowa o pracę — litera z odczytu tylko gdy dozwolona; zlecenie — wszystko w Z; nieznana umowa — z dokumentów", () => {
+  assertEquals(L.czescDokumentu("umowa_o_prace", "Z", "praca"), "B");
+  assertEquals(L.czescDokumentu("szkolenie_bhp", "A", "praca"), "B");
+  assertEquals(L.czescDokumentu("orzeczenie_lekarskie", "B", "praca"), "B"); // a periodic examination
+  assertEquals(L.czescDokumentu("orzeczenie_lekarskie", "Z", "praca"), "A");
+  assertEquals(L.czescDokumentu("swiadectwo_pracy", "A", "praca"), "A"); // from a former employer
+  assertEquals(L.czescDokumentu("swiadectwo_pracy", "B", "praca"), "C");
+  assertEquals(L.czescDokumentu("rozwiazanie_umowy", "B", "praca"), "C");
+  assertEquals([L.czescDokumentu("inny", "E", "praca"), L.czescDokumentu("inny", "D", "praca"), L.czescDokumentu("inny", "Z", "praca"), L.czescDokumentu("inny", "", "praca")], ["E", "D", null, null]);
+  assertEquals(L.czescDokumentu("umowa_zlecenie", "B", "praca"), "Z"); // a civil contract stays apart also for an employee
+  for (const t of ["szkolenie_bhp", "paszport", "pit2", "inny", "umowa_o_prace"]) assertEquals(L.czescDokumentu(t, "B", "zlecenie"), "Z", t);
+  assertEquals([L.czescDokumentu("ppk", "", ""), L.czescDokumentu("ppk", "A", ""), L.czescDokumentu("inny", "", "")], ["B", "A", null]);
+  // the contract: the Rejestr, or the documents when it is silent; a contract of employment in the file wins
+  assertEquals(L.umowaTeczki("zlecenie", [SP("1", "szkolenie_bhp")]), "zlecenie");
+  assertEquals(L.umowaTeczki("", [SP("1", "umowa_zlecenie"), SP("2", "pit2")]), "zlecenie");
+  assertEquals(L.umowaTeczki("zlecenie", [SP("1", "umowa_o_prace")]), "praca");
+  assertEquals(L.umowaTeczki(undefined, [SP("1", "pit2")]), "");
+});
+Deno.test("teczka -> dokumenty: czysty podział, strona bez opisu dołączona do poprzedniego, nakładanie, poza plikiem, inna osoba, niepewny, jeden dokument", () => {
+  const row = (spis: Any[], o: Any = {}) => ({ spis, ai: { pewnosc: "wysoka" }, ...o });
+  const r = L.podzialNaDokumenty(row([SP("1", "umowa_o_prace", "Z"), SP("2-3", "orzeczenie_lekarskie", "A", { wazny_do: "2028-01-01", data: "" }), SP("5", "szkolenie_bhp", "B", { data: "2026-02-30" })]), 6, "praca");
+  assert(r.ok);
+  assertEquals(r.czesci.map((c) => [c.zakres, c.czesc, c.data, c.nazwa, c.dolaczone]), [
+    ["1", "B", "2026-03-01", "B_2026-03-01_umowa_o_prace.pdf", []],
+    ["2-4", "A", null, "A_bez_daty_orzeczenie_lekarskie.pdf", [4]],
+    ["5-6", "B", null, "B_bez_daty_szkolenie_bhp.pdf", [6]], // an impossible date is not taken
+  ]);
+  assertEquals(r.czesci[1].dok.wazny_do, "2028-01-01");
+  // pages before the first document go with it; the order of the reading does not matter
+  const p = L.podzialNaDokumenty(row([SP("4", "pit2"), SP("2-3", "umowa_o_prace")]), 4, "praca") as Any;
+  assertEquals(p.czesci.map((c: Any) => [c.zakres, c.dok.typ, c.dolaczone]), [["1-3", "umowa_o_prace", [1]], ["4", "pit2", []]]);
+  // a document of an unknown kind keeps a name from its description
+  assertEquals((L.podzialNaDokumenty(row([SP("1", "inny", "B", { rodzaj: "Zaświadczenie o niekaralności" }), SP("2", "pit2")]), 2, "praca") as Any).czesci[0].nazwa, "B_2026-03-01_zaswiadczenie_o_niekaralnosci.pdf");
+  const nie = (spis: Any[], stron = 4, o: Any = {}) => (L.podzialNaDokumenty(row(spis, o), stron, "praca") as Any).powod;
+  assertEquals(nie([SP("1-2", "umowa_o_prace"), SP("2-3", "pit2")]), "zakresy stron dokumentów nakładają się");
+  assertEquals(nie([SP("1-2", "umowa_o_prace"), SP("3-5", "pit2")]), "zakres stron wychodzi poza plik");
+  assertEquals(nie([SP("1", "umowa_o_prace"), SP("1, 3", "pit2")]), "strony dokumentu nie są podane jako jeden zakres");
+  assertEquals(nie([SP("1", "umowa_o_prace"), SP("2", "pit2", "B", { osoba: "Anna Przykładowa" })]), "w pliku są dokumenty innej osoby");
+  assertEquals(nie([SP("1", "umowa_o_prace"), SP("2", "pit2")], 4, { ai: { pewnosc: "niska" } }), "odczyt jest niepewny");
+  assertEquals(nie([SP("1-4", "umowa_o_prace")]), "w pliku jest jeden dokument");
+  assertEquals(nie([SP("1", "umowa_o_prace"), SP("2", "pit2")], 0), "nie wiadomo, ile stron ma plik");
+  // a civil contract file: everything in Z
+  assertEquals((L.podzialNaDokumenty(row([SP("1", "szkolenie_bhp"), SP("2", "paszport", "A"), SP("3", "umowa_zlecenie")]), 3, "zlecenie") as Any).czesci.map((c: Any) => c.czesc), ["Z", "Z", "Z"]);
+});
+Deno.test("porządek w części: chronologicznie, bez daty na końcu, przy tej samej dacie kolejność stron", () => {
+  const d = (data_dok: string | null, zakres: string, created_at = "2026-11-27T10:00:00Z") => ({ data_dok, zakres, created_at });
+  assertEquals(L.porzadekCzesci([d(null, "1"), d("2026-03-01", "5"), d("2025-01-01", "9"), d("2026-03-01", "2")]).map((x) => x.zakres), ["9", "2", "5", "1"]);
+});
+Deno.test("decyzja: część pojedynczego dokumentu wg umowy osoby (zleceniobiorca -> Z, pracownik -> B)", () => {
+  const ws = [W("w1", "Jan Testowy", NIP_A, { p_pesel: "90010112345", p_dataur: "1990-01-01", u_typ: "zlecenie" })];
+  const szk = A({ dokumenty: [{ strony: "1", rodzaj: "karta szkolenia", typ: "szkolenie_bhp", czesc: "B", data: "2026-01-02", wazny_do: "", osoba: "" }], czesc: "B" });
+  assertEquals(L.zdecyduj(szk, ws, KL, null).propozycja.czesc, "Z");
+  assertEquals(L.zdecyduj(szk, [{ ...ws[0], u_typ: "praca" }], KL, null).propozycja.czesc, "B");
+  assertEquals(L.zdecyduj(A({ czesc: "Z" }), [{ ...ws[0], u_typ: "praca" }], KL, null).propozycja.czesc, "B"); // umowa o pracę read as Z
+});

@@ -72,19 +72,20 @@ export function rodzajZBajtow(b: Uint8Array): string {
 }
 export const zgodnyRodzaj = (zBajtow: string, mime: string) => !!zBajtow && (zBajtow === mime || (zBajtow === "image/heic" && mime === "image/heif"));
 
-export type Ustawienia = { odbior: "on" | "off"; auto: "on" | "off"; podzial_auto: "on" | "off"; daty_auto: "on" | "off"; zadania: "on" | "off"; ai_dzien: number; na_przebieg: number; link_dzien: number; wszystkie_dzien: number; retencja_dni: number; budzet_usd_dzien: number; kurs_usd_pln: number; klienci_auto: "on" | "off"; klienci_dzien: number };
+export type Ustawienia = { odbior: "on" | "off"; auto: "on" | "off"; podzial_auto: "on" | "off"; podzial_dok: "on" | "off"; daty_auto: "on" | "off"; zadania: "on" | "off"; ai_dzien: number; na_przebieg: number; link_dzien: number; wszystkie_dzien: number; retencja_dni: number; budzet_usd_dzien: number; kurs_usd_pln: number; klienci_auto: "on" | "off"; klienci_dzien: number };
 // budzet_usd_dzien: the day's money cap for readings by the scheduler (0 = none, only the count cap ai_dzien);
 // kurs_usd_pln: the rate the report uses to show the cost in PLN (NBP table A of 2026-11-27, edited by the administrator);
 // klienci_auto: an employer read from a scan that is not a client is added to the clients base (owner's decision: on),
 // at most klienci_dzien a day; podzial_auto: a PDF of several people whose pages map cleanly is split by the scheduler;
+// podzial_dok: a filed file of one person holding several documents becomes one file per document (no new reading);
 // daty_auto: validity dates of a filed scan go into the worker's Rejestr record (never earlier than what is there)
-export const DOMYSLNE: Ustawienia = { odbior: "on", auto: "on", podzial_auto: "on", daty_auto: "on", zadania: "off", ai_dzien: 300, na_przebieg: 5, link_dzien: 400, wszystkie_dzien: 1500, retencja_dni: 30, budzet_usd_dzien: 0, kurs_usd_pln: 4.0754, klienci_auto: "on", klienci_dzien: 20 };
+export const DOMYSLNE: Ustawienia = { odbior: "on", auto: "on", podzial_auto: "on", podzial_dok: "on", daty_auto: "on", zadania: "off", ai_dzien: 300, na_przebieg: 5, link_dzien: 400, wszystkie_dzien: 1500, retencja_dni: 30, budzet_usd_dzien: 0, kurs_usd_pln: 4.0754, klienci_auto: "on", klienci_dzien: 20 };
 const GRANICE: Record<string, [number, number]> = { ai_dzien: [0, 2000], na_przebieg: [1, 10], link_dzien: [1, 2000], wszystkie_dzien: [1, 5000], retencja_dni: [7, 365], klienci_dzien: [0, 200] };
 const GRANICE_UL: Record<string, [number, number, number]> = { budzet_usd_dzien: [0, 1000, 2], kurs_usd_pln: [1, 20, 4] }; // min, max, decimals
 /** Settings as stored -> settings that can be trusted (unknown keys dropped, numbers clamped, switches on/off only). */
 export function ustawienia(v: Any): Ustawienia {
   const o: Any = { ...DOMYSLNE }, s = v && typeof v === "object" ? v : {};
-  for (const k of ["odbior", "auto", "podzial_auto", "daty_auto", "zadania", "klienci_auto"]) if (s[k] === "on" || s[k] === "off") o[k] = s[k];
+  for (const k of ["odbior", "auto", "podzial_auto", "podzial_dok", "daty_auto", "zadania", "klienci_auto"]) if (s[k] === "on" || s[k] === "off") o[k] = s[k];
   for (const [k, [min, max]] of Object.entries(GRANICE)) { const n = Number(s[k]); if (Number.isFinite(n)) o[k] = Math.max(min, Math.min(max, Math.round(n))); }
   for (const [k, [min, max, m]] of Object.entries(GRANICE_UL)) { const n = Number(typeof s[k] === "string" ? s[k].replace(",", ".") : s[k]); if (s[k] !== "" && s[k] != null && Number.isFinite(n)) o[k] = Math.max(min, Math.min(max, Math.round(n * 10 ** m) / 10 ** m)); }
   return o;
@@ -175,9 +176,13 @@ export function zdecyduj(a: Any, workers: Any[], klienci: Klient[], hint: unknow
     if (second && best.s - second.s < 15) powody.push("Pasuje więcej niż jedna osoba.");
   }
   if (best && firma && digits(best.w.z_nip) !== firma.nip) powody.push("Firma z dokumentu nie zgadza się z firmą tej osoby w rejestrze.");
-  if (!baza.czesc) powody.push("Nie ustalono części akt.");
   if (!dokumenty.length) powody.push("Nie rozpoznano rodzaju dokumentu.");
   if (a?.czytelny === "czesciowo" && a?.pewnosc !== "wysoka") powody.push("Część skanu jest nieczytelna.");
+  if (best && dokumenty.length === 1) {
+    const cz = czescDokumentu(dokumenty[0]?.typ, baza.czesc, umowaTeczki(best.w.u_typ, dokumenty));
+    if (cz) prop.czesc = cz;
+  }
+  if (!prop.czesc && !powody.includes("Nie ustalono części akt.")) powody.push("Nie ustalono części akt.");
   if (powody.length || !best) return { status: "do_przypisania", powody, propozycja: prop };
   return { status: "przyjety", powody: [], propozycja: { ...prop, nip: digits(best.w.z_nip) || prop.nip, firma: best.w.z_nazwa ?? prop.firma } };
 }
@@ -360,4 +365,78 @@ export function datyDoRejestru(w: Any, docs: Any[], wym: Wymaganie[], dzis: stri
     if (!juz || best.wazny_do! > juz.data) out.set(r.termin_pole, { pole: r.termin_pole, data: best.wazny_do!, bylo: teraz == null ? null : String(teraz), kod: r.kod, akta_id: best.akta_id });
   }
   return [...out.values()];
+}
+
+// ---------------------------------------------------------------- a whole personnel file -> one file per document
+// Parts of the personnel file: § 3 of the regulation on employee documentation (t.j. Dz.U. 2026 poz. 474, read in ELI
+// on 2026-11-27). Papers of a civil contract (zlecenie, dzieło) are not personnel files at all: they go to Z, kept
+// apart. The reading's own letter is kept only where the regulation allows it for that kind of document (a medical
+// certificate may be A, B or C; a certificate of employment from a former employer A, the copy of one issued here C).
+const Z_TYPY = new Set(["umowa_zlecenie", "rachunek_zlecenie", "oswiadczenie_zleceniobiorcy"]);
+const CZESCI_TYPU: Record<string, [string[], string]> = { // allowed parts, the part when the reading says something else
+  umowa_o_prace: [["B"], "B"], aneks: [["B"], "B"], informacja_warunki: [["B"], "B"], szkolenie_bhp: [["B"], "B"],
+  zapoznanie_bhp: [["B"], "B"], ryzyko_zawodowe: [["B"], "B"], regulamin: [["B"], "B"],
+  kwestionariusz: [["A", "B"], "B"], orzeczenie_lekarskie: [["A", "B", "C"], "A"], skierowanie_badania: [["A", "B", "C"], "A"],
+  swiadectwo_pracy: [["A", "C"], "C"], rozwiazanie_umowy: [["C"], "C"],
+  // not named in § 3: kept with the course of employment (the office's practice), A when the reading says so
+  dokument_pobytowy: [["A", "B"], "B"], podstawa_pracy: [["A", "B"], "B"], paszport: [["A", "B"], "B"], rodo: [["A", "B"], "B"],
+  pit2: [["B"], "B"], ppk: [["B"], "B"],
+  inny: [["A", "B", "C", "D", "E"], ""],
+};
+/** What kind of contract the file is about: the Rejestr says it; the documents decide when it is silent or when a
+ *  contract of employment lies in the file of a person registered on a civil contract. */
+export function umowaTeczki(uTyp: unknown, spis: Any[]): "praca" | "zlecenie" | "" {
+  const typy = new Set((spis ?? []).map((d) => d?.typ));
+  const praca = typy.has("umowa_o_prace"), zlec = [...Z_TYPY].some((t) => typy.has(t));
+  if (uTyp === "praca" || praca) return "praca";
+  if (uTyp === "zlecenie" || zlec) return "zlecenie";
+  return "";
+}
+/** The part of the files for one document. null: an unknown kind with no usable part read. */
+export function czescDokumentu(typ: unknown, czOdczyt: unknown, umowa: "praca" | "zlecenie" | ""): string | null {
+  const t = znanyTyp(typ) ? typ : "inny", cz = /^[A-EZ]$/.test(String(czOdczyt ?? "")) ? String(czOdczyt) : "";
+  if (Z_TYPY.has(t) || umowa === "zlecenie") return "Z";
+  if (!umowa) return cz || (t === "inny" ? null : CZESCI_TYPU[t][1]);
+  const [dozw, dom] = CZESCI_TYPU[t];
+  return dozw.includes(cz) ? cz : dom || null;
+}
+/** A date of a document as written on it (older papers too: diplomas, certificates of former employers). */
+const dataDokumentu = (v: unknown): v is string => { const t = isDate(v) ? Date.parse(v + "T00:00:00Z") : NaN; return !isNaN(t) && (v as string) >= "1950-01-01" && (v as string) <= "2100-12-31" && new Date(t).toISOString().slice(0, 10) === v; };
+export type CzescTeczki = { od: number; do: number; zakres: string; dok: Any; czesc: string | null; nazwa: string; data: string | null; dolaczone: number[] };
+/** One person's whole file read as a list of documents -> one part per document. Clean only when the reading is
+ *  confident, every document has one page range, ranges do not overlap and stay within the file, nobody else's paper
+ *  is inside, and there are at least two documents. A page no document claims (a blank back side, as a rule) goes
+ *  with the document before it, so no page is ever lost. */
+export function podzialNaDokumenty(row: Any, stron: number, umowa: "praca" | "zlecenie" | ""): { ok: true; czesci: CzescTeczki[] } | { ok: false; powod: string } {
+  const spis: Any[] = Array.isArray(row?.spis) ? row.spis.slice(0, 80) : [];
+  if (row?.ai?.pewnosc === "niska") return { ok: false, powod: "odczyt jest niepewny" };
+  if (spis.length < 2) return { ok: false, powod: "w pliku jest jeden dokument" };
+  if (!(stron > 0)) return { ok: false, powod: "nie wiadomo, ile stron ma plik" };
+  if (spis.some((d) => String(d?.osoba ?? "").trim())) return { ok: false, powod: "w pliku są dokumenty innej osoby" };
+  const zakresy: { od: number; do: number; i: number }[] = [];
+  for (let i = 0; i < spis.length; i++) {
+    const m = /^(\d{1,4})(?:\s*[-–]\s*(\d{1,4}))?$/.exec(String(spis[i]?.strony ?? "").trim());
+    if (!m) return { ok: false, powod: "strony dokumentu nie są podane jako jeden zakres" };
+    const od = Number(m[1]), d = Number(m[2] ?? m[1]);
+    if (od < 1 || d < od) return { ok: false, powod: "błędny zakres stron" };
+    if (d > stron) return { ok: false, powod: "zakres stron wychodzi poza plik" };
+    zakresy.push({ od, do: d, i });
+  }
+  zakresy.sort((a, b) => a.od - b.od);
+  for (let k = 1; k < zakresy.length; k++) if (zakresy[k].od <= zakresy[k - 1].do) return { ok: false, powod: "zakresy stron dokumentów nakładają się" };
+  // unclaimed pages: before the first document -> the first one; any other -> the document before it
+  const czesci = zakresy.map((z, k) => {
+    const od = k === 0 ? 1 : z.od, doS = k === zakresy.length - 1 ? stron : zakresy[k + 1].od - 1;
+    const dolaczone: number[] = [];
+    for (let p = od; p <= doS; p++) if (p < z.od || p > z.do) dolaczone.push(p);
+    const dok = spis[z.i], czesc = czescDokumentu(dok?.typ, dok?.czesc, umowa), data = dataDokumentu(dok?.data) ? dok.data : null;
+    const rodzaj = znanyTyp(dok?.typ) && dok.typ !== "inny" ? dok.typ : norm(dok?.rodzaj).replace(/ /g, "_").slice(0, 40) || "dokument";
+    return { od, do: doS, zakres: od === doS ? String(od) : `${od}-${doS}`, dok, czesc, data, dolaczone, nazwa: bezpiecznaNazwa(`${czesc ?? "X"}_${data ?? "bez_daty"}_${rodzaj}.pdf`) };
+  });
+  return { ok: true, czesci };
+}
+/** Documents of one part in the order of § 4 ust. 1: by date, undated ones after them, ties in the order of the file. */
+export function porzadekCzesci<T extends { data_dok?: string | null; zakres?: string | null; created_at?: string }>(docs: T[]): T[] {
+  const od = (d: T) => Number(String(d.zakres ?? "").split("-")[0]) || 0;
+  return [...docs].sort((a, b) => (a.data_dok ? 0 : 1) - (b.data_dok ? 0 : 1) || String(a.data_dok ?? "").localeCompare(String(b.data_dok ?? "")) || String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")) || od(a) - od(b));
 }
