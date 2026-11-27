@@ -1,4 +1,4 @@
-// Run in the owner's Chrome on a wfirma.pl tab (logged in to the office account) via javascript_tool.
+// Run in the owner's Chrome on the tab wfirma.pl/user_company_commons/index/staffs (office account) via javascript_tool.
 // Starts in the background and returns at once; poll window.__wf.fin, then read window.__wf.linie in slices.
 // Read only: it switches the active firm (as clicking "Wejdź do firmy" does) and returns to the office firm at the end.
 // Only a table whose header has "Nazwisko i imię" and "Rodzaj umowy" is read (wFirma may serve another Kadry tab);
@@ -30,11 +30,13 @@
   }
   (async () => {
     try {
+      // the firm list is read from this tab's own table, paging with its "next" button (wFirma keeps the list view in
+      // the session, so fetching other pages of it is unreliable)
+      if (location.pathname !== '/user_company_commons/index/staffs') throw new Error('otwórz najpierw wfirma.pl/user_company_commons/index/staffs');
       const firmy = new Map(); // nip -> {id, prac}
-      for (let p = 1; p <= 5; p++) {
-        const d = await html('/user_company_commons/index/staffs' + (p > 1 ? '/page:' + p : ''));
+      const czytaj = () => {
         let nowe = 0;
-        for (const r of d.querySelectorAll('table tbody tr')) {
+        for (const r of document.querySelectorAll('table tbody tr')) {
           const a = r.querySelector('a[href^="/user_companies/login/"]');
           const c = [...r.querySelectorAll('td')].map((t) => t.innerText.trim());
           const i = c.findIndex((x) => /^\d{10}$/.test(x));
@@ -42,7 +44,16 @@
           const nip = c[i], id = a.getAttribute('href').split('/').pop();
           if (!firmy.has(nip)) { firmy.set(nip, { id, prac: c[i + 2] }); nowe++; }
         }
-        if (!nowe) break;
+        return nowe;
+      };
+      czytaj();
+      for (let p = 2; p <= 10; p++) {
+        const nast = document.querySelector('button.next');
+        if (!nast || nast.disabled || nast.classList.contains('disabled')) break;
+        const pierwszy = (document.querySelector('table tbody tr') || {}).innerText;
+        nast.click();
+        for (let t = 0; t < 30 && (document.querySelector('table tbody tr') || {}).innerText === pierwszy; t++) await new Promise((r) => setTimeout(r, 300));
+        if (!czytaj()) break;
       }
       wf.firm = firmy.size;
       for (const [nip, f] of firmy) {

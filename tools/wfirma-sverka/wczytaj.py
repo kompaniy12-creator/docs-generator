@@ -8,7 +8,7 @@ for l in open(src, encoding='utf-8'):
     p = l.rstrip('\n').split(';')
     if len(p) != 6: continue
     nip, fid, name, u, od, do = p
-    f = firmy.setdefault(nip, {'nip': nip, 'nazwa': None, 'wfirma_id': fid, 'pracownicy': []})
+    f = firmy.setdefault(nip, {'nip': nip, 'nazwa': None, 'wfirma_id': fid or None, 'pracownicy': []})
     f['pracownicy'].append({'nazwisko_imie': name, 'umowa': u if u in 'PZDO?' else '?', 'od': od or None, 'do': do or None})
 dane = {'pobrano_at': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'firmy': list(firmy.values())}
 body = {'action': 'wczytaj', 'dry': not real, 'dane': dane}
