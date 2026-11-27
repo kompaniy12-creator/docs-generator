@@ -19,6 +19,7 @@
 
 import { mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
 import { zadanieZamowienia } from "../powiadom/logic.ts";
+import { OBCE_KLUCZE, osobaZKadr } from "./osoba.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -179,11 +180,6 @@ export function cudzoziemiec(v: unknown): boolean {
 // run creates the task here — the same content and the same unique key, so never twice. Returns how many were added.
 const ZAMOW_DNI = 90;
 async function brakujaceZamowienia(rows: Row[], jest: Set<string>, owner: string, dry: boolean): Promise<number> {
-  const rpc = async (fn: string, args: unknown) => {
-    const r = await db(`rpc/${fn}`, { method: "POST", body: JSON.stringify(args) });
-    const v = r.ok ? await r.json().catch(() => null) : (await r.body?.cancel(), null);
-    return typeof v === "string" && v.includes("@") ? v.toLowerCase() : "";
-  };
   let n = 0;
   for (const w of rows) {
     if (!w.payload?.zamow_praca || jest.has(`zamow_praca:${w.id}`) || Date.now() - Date.parse(w.created_at) > ZAMOW_DNI * 86400000) continue;
@@ -192,13 +188,7 @@ async function brakujaceZamowienia(rows: Row[], jest: Set<string>, owner: string
     n++;
     if (dry) continue;
     const { nip, ...zadanie } = spec;
-    let assignee = "";
-    if (nip.length === 10) {
-      const k = await db(`klienci_baza?nip=eq.${nip}&select=kadrowy&limit=1`);
-      const alias = String((k.ok ? (await k.json().catch(() => []))[0]?.kadrowy : (await k.body?.cancel(), "")) ?? "").trim();
-      if (alias) assignee = await rpc("portal_pracownik_po_aliasie", { p_alias: alias });
-    }
-    if (!assignee) assignee = await rpc("portal_pracownik_domyslny", { p_dzial: "kadry" });
+    let assignee = await osobaZKadr(db, nip);
     if (!assignee) assignee = owner;
     if (!assignee) { console.error("zamowienie bez osoby z kadr:", w.id); n--; continue; }
     const r = await db("portal_zadania?on_conflict=klucz", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=minimal" }, body: JSON.stringify({ ...zadanie, assignee }) });
@@ -291,8 +281,9 @@ async function run(dry: boolean) {
   // 1b'. orders of a work-legalising document that never got their task
   let zamowione = 0;
   try { zamowione = await brakujaceZamowienia(rows, new Set(byKey.keys()), owner, dry); } catch (e) { console.error("zamowienia:", String((e as Error)?.message ?? e).slice(0, 200)); }
-  // 1c. the reason is gone -> the system closes its own task (never an order from the form: a person closes that one)
-  const stale = all.filter((z) => z.zrodlo === "system" && z.klucz && !z.klucz.startsWith("zamow_praca:") && ["nowe", "w_toku"].includes(z.status) && !wantKeys.has(z.klucz));
+  // 1c. the reason is gone -> the system closes its own task (never an order from the form: a person closes that one;
+  // never a task of another function either — the wFirma comparison closes its own)
+  const stale = all.filter((z) => z.zrodlo === "system" && z.klucz && !OBCE_KLUCZE.test(z.klucz) && ["nowe", "w_toku"].includes(z.status) && !wantKeys.has(z.klucz));
   if (stale.length && !dry) {
     await db(`portal_zadania?id=in.(${stale.map((z) => z.id).join(",")})`, { method: "PATCH", body: JSON.stringify({ status: "zrobione", done_at: new Date().toISOString(), done_by: "system" }) });
   }

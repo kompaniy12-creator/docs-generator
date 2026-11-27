@@ -43,6 +43,21 @@
   .status.error{display:block;background:#fef2f2;color:#991b1b;border:1px solid #fecaca}
   .status.success{display:block;background:#f0fdf4;color:#166534;border:1px solid #bbf7d0}
   .status.info{display:block;background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe}
+  /* ---- Zgodność z wFirma ---- */
+  .wfz-sum{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 4px}
+  .pill{display:inline-block;font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:999px;white-space:nowrap}
+  .p-red{background:#fee2e2;color:#991b1b}.p-amber{background:#fef3c7;color:#92400e}.p-ok{background:#dcfce7;color:#166534}.p-grey{background:#eef1f6;color:#5a6577}.p-navy{background:var(--brand-tint);color:var(--brand-navy)}
+  .wfz-tools{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:10px 0 4px;font-size:13px}
+  .wfz-tools label{display:inline-flex;gap:6px;align-items:center;margin:0;font-size:13px;color:inherit}
+  .wfz-tools input[type=search]{max-width:280px;padding:8px 10px;border:1px solid #d4dbe6;border-radius:8px;font:inherit;font-size:13.5px}
+  .wfz-f{border-top:1px solid #eef1f6;padding:10px 0 4px}
+  .wfz-f>b{font-size:14px}.wfz-f>small{color:#7a8699;margin-left:6px}
+  .wfz-r{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;padding:6px 0;border-top:1px dashed #eef1f6;font-size:13.5px}
+  .wfz-r .n{flex:1;min-width:220px}.wfz-r .n small{display:block;color:#7a8699;font-size:12.5px}
+  .wfz-r .a{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .mini{font:inherit;font-size:12.5px;font-weight:600;padding:5px 10px;border-radius:8px;border:1px solid #d4dbe6;background:#fff;color:var(--brand-navy);text-decoration:none;white-space:nowrap}
+  html.pt-clear body.ps main .wfz-r{border-color:rgba(255,255,255,.14)}
+  html.pt-clear body.ps main .wfz-f{border-color:rgba(255,255,255,.18)}
   [hidden]{display:none!important}
 </style>
 </head>
@@ -93,10 +108,16 @@
     <button type="button" class="btn-main" id="go" data-upr="kadry.dane.edycja" data-upr-tryb="wylacz">Importuj pracowników</button>
     <div id="result" class="status"></div>
   </div>
+  <div class="step" id="wfz" hidden>
+    <h2>Zgodność z wFirma</h2>
+    <p class="hint">Co tydzień lista pracowników każdej firmy z modułu Kadry w wFirma jest porównywana z Rejestrem portalu. Osoby aktywne w wFirma, których nie ma w Rejestrze, dostają kartę automatycznie (bez członków zarządu). Wszystkie inne różnice trafiają jako zadania do kadrowej danej firmy — portal niczego sam nie archiwizuje ani nie nadpisuje. Zadanie zamyka się samo, gdy przy kolejnym porównaniu różnicy już nie ma.</p>
+    <div id="wfzBody"><div class="hint">Ładowanie…</div></div>
+  </div>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="workers.js?v=2"></script>
 <script src="zatrudnienie-zapis.js?v=1"></script>
 <script src="import.js?v=4"></script>
+<script src="import-wfirma.js?v=1"></script>
 </body>
 </html>
