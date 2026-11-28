@@ -164,7 +164,7 @@
   // ---------------- data ----------------
   async function token() { var s = await window.sb.auth.getSession(); return s && s.data && s.data.session ? s.data.session.access_token : ''; }
   async function wczytajKlientow() {
-    var res = await fetch(KL, { headers: { apikey: window.sb.supabaseKey || '', Authorization: 'Bearer ' + await token() } });
+    var res = await (window.KlienciCache ? window.KlienciCache.fetch : fetch)(KL, { headers: { apikey: window.sb.supabaseKey || '', Authorization: 'Bearer ' + await token() } });
     var k = await res.json().catch(function () { return {}; });
     if (!res.ok || !Array.isArray(k.clients)) throw new Error(k.error || ('HTTP ' + res.status));
     kontaktyWidoczne = k.kontakty !== false;

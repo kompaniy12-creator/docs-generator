@@ -12,7 +12,7 @@
     { id: 'aurora', sw: 'linear-gradient(135deg,#7c3aed,#2563eb 55%,#06b6d4)', name: 'Aurora', dark: true, accent: '#5b5bf0',
       bg: 'radial-gradient(1100px 700px at 12% 8%,#7c3aed 0%,transparent 60%),radial-gradient(900px 700px at 88% 18%,#2563eb 0%,transparent 62%),radial-gradient(1000px 800px at 70% 96%,#06b6d4 0%,transparent 58%),radial-gradient(900px 700px at 8% 92%,#4f46e5 0%,transparent 60%),#1e1b4b' },
     // made by the office's owner: night sky over water, clear blocks and menus
-    { id: 'kosmos', sw: 'url(/motywy/kosmos.jpg) center/cover', name: 'Kosmos', dark: true, accent: '#2563eb', card: 30, menu: 0,
+    { id: 'kosmos', sw: 'url(/motywy/kosmos.jpg) center/cover', name: 'Kosmos', dark: true, accent: '#2563eb', card: 30, menu: 0, webp: true,
       bg: 'url("/motywy/kosmos.jpg")' },
     { id: 'noworoczny', sw: 'url(/motywy/swieta.jpg) center/cover', name: 'Noworoczny', dark: true, accent: '#1B3F7F', card: 30, menu: 0,
       bg: 'url("/motywy/swieta.jpg")' },
@@ -29,6 +29,14 @@
     { id: 'mietowy', sw: 'linear-gradient(135deg,#a7f3d0,#bfdbfe 55%,#ddd6fe)', name: 'Miętowy', dark: false, accent: '#0f766e',
       bg: 'radial-gradient(1000px 700px at 5% 5%,#a7f3d0 0%,transparent 60%),radial-gradient(1000px 800px at 95% 20%,#bfdbfe 0%,transparent 60%),radial-gradient(1000px 700px at 60% 100%,#ddd6fe 0%,transparent 62%),#f0fdfa' },
   ];
+  // webp: true = the picture is also kept as .webp next to the .jpg (about half the size). A browser that understands
+  // image-set(… type()) — all of them show WebP — gets the .webp; any other keeps the .jpg. The value stays a plain
+  // url("…"), the form onboarding.js passes on to the embedded app.
+  try {
+    if (window.CSS && CSS.supports && CSS.supports('background-image', 'image-set(url("x.webp") type("image/webp"))')) {
+      THEMES.forEach(function (t) { if (t.webp) { t.bg = t.bg.replace(/\.jpg/g, '.webp'); t.sw = t.sw.replace(/\.jpg/g, '.webp'); } });
+    }
+  } catch (e) {}
   var ACCENTS = ['#1B3F7F', '#2563eb', '#5b5bf0', '#7c3aed', '#c026d3', '#e11d48', '#c2410c', '#b45309', '#15803d', '#0f766e', '#0e7490', '#334155'];
 
   function read() { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { return {}; } }
@@ -65,7 +73,7 @@
     'html.pt #psSide{background:var(--pt-glass);backdrop-filter:blur(var(--pt-blur)) saturate(1.05);-webkit-backdrop-filter:blur(var(--pt-blur)) saturate(1.05);border-right:1px solid var(--pt-line)}',
     'html.pt #psBar,html.pt #psTop,html.pt #psTabs{background:var(--pt-glass);backdrop-filter:blur(var(--pt-blur)) saturate(1.05);-webkit-backdrop-filter:blur(var(--pt-blur)) saturate(1.05);border-color:var(--pt-line)}',
     // on dark menus: the sign in colour, the lettering in white
-    'html.pt-dark .ps-logo{background-image:url(/logo-kolor-jasny.png)}',
+    'html.pt-dark .ps-logo{background-image:url(/logo-kolor-jasny.png);background-image:image-set(url(/logo-kolor-jasny.webp) type("image/webp"),url(/logo-kolor-jasny.png) type("image/png"))}',
     'html.pt .ps-item{border-radius:12px;transition:background .15s,transform .15s}',
     'html.pt .ps-item:hover{transform:translateX(2px)}',
     'html.pt .ps-item.on{box-shadow:0 6px 18px rgba(0,0,0,.18)}',

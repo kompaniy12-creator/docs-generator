@@ -81,7 +81,7 @@
     try {
       var s = await window.sb.auth.getSession();
       var token = s.data.session ? s.data.session.access_token : '';
-      var res = await fetch(KLIENCI_FN, { headers: { apikey: window.sb.supabaseKey || '', Authorization: 'Bearer ' + token } });
+      var res = await (window.KlienciCache ? window.KlienciCache.fetch : fetch)(KLIENCI_FN, { headers: { apikey: window.sb.supabaseKey || '', Authorization: 'Bearer ' + token } });
       var data = await res.json();
       (data.clients || []).forEach(function (f) {
         var o = document.createElement('option');
@@ -98,15 +98,36 @@
   });
 
   // ---------------- step 2: file ----------------
+  // the spreadsheet library (about 315 KB) is fetched only when a file is being chosen, with the same integrity
+  // check as the <script> tag it replaces; the request starts when the person clicks or drags a file over the field
+  var LIB_XLSX = ['https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js', 'sha512-r22gChDnGvBylk90+2e/ycr3RVrDi8DIOkIGNhJlKfuyQM4tIRAI062MaV8sfjQKYVGjOBaZBOA87z+IhZE9DA=='];
+  var xlsxP = null;
+  function xlsx() {
+    if (window.XLSX) return Promise.resolve(window.XLSX);
+    if (!xlsxP) {
+      xlsxP = new Promise(function (ok, zle) {
+        var s = document.createElement('script');
+        s.src = LIB_XLSX[0]; s.integrity = LIB_XLSX[1]; s.crossOrigin = 'anonymous';
+        var nie = function () { s.remove(); xlsxP = null; zle(new Error('nie udało się wczytać biblioteki arkuszy — sprawdź połączenie z internetem i spróbuj ponownie')); };
+        s.onload = function () { if (window.XLSX) ok(window.XLSX); else nie(); };
+        s.onerror = nie;
+        document.head.appendChild(s);
+      });
+    }
+    return xlsxP;
+  }
+  function xlsxWczesniej() { xlsx().catch(function () { /* tried again when the file is read */ }); }
   var drop = $('drop'), file = $('file');
-  drop.addEventListener('click', function () { file.click(); });
+  drop.addEventListener('click', function () { xlsxWczesniej(); file.click(); });
   ['dragenter', 'dragover'].forEach(function (e) { drop.addEventListener(e, function (ev) { ev.preventDefault(); drop.classList.add('drag'); }); });
+  drop.addEventListener('dragenter', xlsxWczesniej);
   ['dragleave', 'drop'].forEach(function (e) { drop.addEventListener(e, function (ev) { ev.preventDefault(); drop.classList.remove('drag'); }); });
   drop.addEventListener('drop', function (ev) { if (ev.dataTransfer.files[0]) read(ev.dataTransfer.files[0]); });
   file.addEventListener('change', function () { if (file.files[0]) read(file.files[0]); file.value = ''; });
 
   // file -> { headers, rows } (the header row is the first one with at least 3 filled cells)
   async function parse(f) {
+    var XLSX = await xlsx();
     var buf = await f.arrayBuffer(), wb;
     if (/\.csv$/i.test(f.name) || f.type === 'text/csv') {
       // A CSV is plain text. Read as UTF-8 (Excel's older exports: Windows-1250) and keep every cell as it
@@ -322,7 +343,7 @@
   // Files named  wfirma_<NIP>_<nazwa firmy>.xls(x)  carry their firm in the name, so a
   // whole set of exports can be imported in one go (columns are matched automatically).
   var bfile = $('bfile'), bres = $('bresult');
-  $('bdrop').addEventListener('click', function () { bfile.click(); });
+  $('bdrop').addEventListener('click', function () { xlsxWczesniej(); bfile.click(); });
   bfile.addEventListener('change', async function () {
     var files = Array.prototype.slice.call(bfile.files); bfile.value = '';
     if (!files.length) return;

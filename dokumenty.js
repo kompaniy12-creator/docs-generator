@@ -101,7 +101,7 @@
   async function wczytajRejestr() {
     // lista klientów (funkcja serwera) pobierana równolegle z rejestrem pracowników, nie po nim
     var klienciP = (async function () {
-      try { var res = await fetch(FN + 'klienci-list', { headers: { apikey: window.sb.supabaseKey || '', Authorization: 'Bearer ' + await token() } }); return await res.json(); }
+      try { var res = await (window.KlienciCache ? window.KlienciCache.fetch : fetch)(FN + 'klienci-list', { headers: { apikey: window.sb.supabaseKey || '', Authorization: 'Bearer ' + await token() } }); return await res.json(); }
       catch (e) { return {}; /* bez listy klientów zostają firmy z rejestru */ }
     })();
     try {

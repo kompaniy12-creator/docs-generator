@@ -7,6 +7,21 @@
 (function () {
   'use strict';
   var TABLE = 'zatrudnienie_zgloszenia';
+  // only the payload fields this page reads are loaded (not addresses, bank accounts, family members, …): each comes
+  // as its JSON value under a short alias and is put back into w.payload, so the code below is unchanged. Saving
+  // compares only the edited fields (zatrudnienie-zapis.js), all of them in this list; after a save the record holds
+  // the full payload the database sent back. A field added to the page must be added here too.
+  var POLA = ['z_nazwa', 'u_typ', 'u_umowa', 'u_od', 'u_do', 'u_bezterminowo', '_import', 'k_zus', 'k_pup',
+    'p_pesel', 'p_dowod', 'p_dataur', 'p_obywatelstwo', 'a_miejscowosc',
+    'p_karta_do', 'p_paszport_do', 'p_zezwolenie_do', 'p_badania_do',
+    'p_karta_bezterm', 'p_paszport_bezterm', 'p_zezwolenie_bezterm', 'p_badania_bezterm'];
+  var KOLUMNY = 'id,worker_name,status,created_at,' + POLA.map(function (k, i) { return 'q' + i + ':payload->' + k; }).join(',');
+  function zPayloadem(r) {
+    var p = {};
+    POLA.forEach(function (k, i) { var v = r['q' + i]; delete r['q' + i]; if (v !== null && v !== undefined) p[k] = v; });
+    r.payload = p;
+    return r;
+  }
   var $ = function (id) { return document.getElementById(id); };
   function esc(s) { return (s == null ? '' : String(s)).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function pl(iso) { var p = (iso || '').split('-'); return p.length === 3 ? p[2] + '.' + p[1] + '.' + p[0] : (iso || ''); }
@@ -333,9 +348,9 @@
     loadReminders();
     var all = [], from = 0, page = 1000;
     for (;;) { // PostgREST returns at most 1000 rows per request
-      var r = await window.sb.from(TABLE).select('id,worker_name,status,created_at,payload').order('created_at', { ascending: false }).range(from, from + page - 1);
+      var r = await window.sb.from(TABLE).select(KOLUMNY).order('created_at', { ascending: false }).range(from, from + page - 1);
       if (r.error) { $('tiles').innerHTML = '<div class="empty">Błąd: ' + esc(r.error.message) + '</div>'; return; }
-      all = all.concat(r.data || []);
+      all = all.concat((r.data || []).map(zPayloadem));
       if (!r.data || r.data.length < page) break;
       from += page;
     }

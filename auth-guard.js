@@ -1,6 +1,9 @@
 /* Auth guard for protected portal pages.
    Include AFTER supabase-config.js, as early as possible in <head>.
-   Hides the page until a valid session is confirmed; otherwise redirects to login. */
+   Hides the page until a valid session is confirmed; otherwise redirects to login.
+   SHELL_V (below) is the version of portal-theme.js, portal-shell.js and uprawnienia.js as this file loads them
+   (?v=SHELL_V): BUMP IT whenever one of those three files changes. Browsers keep a copy for GitHub Pages' cache time
+   (10 minutes) and then only revalidate it; a new number makes every page fetch the new copy at once. */
 (function () {
   // Hide content immediately to avoid a flash of the protected page.
   var rootEl = document.documentElement;
@@ -9,12 +12,21 @@
   function reveal() {
     rootEl.style.visibility = '';
   }
+  // The page's own logo (main > .brand; index.html's sidebar) is hidden by the shell anyway: hidden here from the start
+  // as well, so the browser does not download it (those <img> are loading="lazy"). Shown again only when the shell
+  // could not be loaded (show(true) below).
+  var logoCss = null;
+  try {
+    logoCss = document.createElement('style');
+    logoCss.textContent = 'main>.brand,.layout>.sidebar>.sidebar-brand{display:none}';
+    document.head.appendChild(logoCss);
+  } catch (e) { logoCss = null; }
 
   // Speed only, no effect on access: open the connection to the backend and fetch the two shell scripts while the
   // session is being checked. They are still EXECUTED only after the check below, in the same order as before.
-  var stamp = Math.floor(Date.now() / 3e5);
+  var SHELL_V = '1';
   try {
-    [['preconnect', 'https://dpfxwkxpzqqjtmgqwozw.supabase.co', ''], ['preload', 'portal-theme.js?t=' + stamp, 'script'], ['preload', 'portal-shell.js?t=' + stamp, 'script']].forEach(function (x) {
+    [['preconnect', 'https://dpfxwkxpzqqjtmgqwozw.supabase.co', ''], ['preload', 'portal-theme.js?v=' + SHELL_V, 'script'], ['preload', 'portal-shell.js?v=' + SHELL_V, 'script']].forEach(function (x) {
       var l = document.createElement('link');
       l.rel = x[0]; l.href = x[1];
       if (x[2]) l.as = x[2]; else l.crossOrigin = 'anonymous';
@@ -86,7 +98,7 @@
     if (window.Uprawnienia) { cb(window.Uprawnienia); return; }
     var done = false, fin = function () { if (done) return; done = true; cb(window.Uprawnienia || null); };
     var c = document.createElement('script');
-    c.src = 'uprawnienia.js?t=' + stamp;
+    c.src = 'uprawnienia.js?v=' + SHELL_V;
     c.onload = fin; c.onerror = fin;
     setTimeout(fin, 8000);
     document.head.appendChild(c);
@@ -150,24 +162,31 @@
     var show = function (fallback) {
       if (shown) return;
       shown = true;
-      if (fallback) injectLogoutBar(window.PortalUser.email);
+      if (fallback) {
+        injectLogoutBar(window.PortalUser.email);
+        try { if (logoCss && logoCss.parentNode) logoCss.parentNode.removeChild(logoCss); } catch (e) {}
+      }
       reveal();
     };
     var shell = document.createElement('script');
-    shell.src = 'portal-shell.js?t=' + stamp;
+    shell.src = 'portal-shell.js?v=' + SHELL_V;
     shell.onload = function () { show(false); };
     shell.onerror = function () { show(true); };
-    // the look (theme, background, accent) first, so the shell appears already themed
+    // the look (theme, background, accent) first, so the shell appears already themed. Both are fetched side by
+    // side; async = false keeps them running in this order (the theme, then the shell), and a theme that fails to
+    // load does not hold the shell back.
     var theme = document.createElement('script');
-    theme.src = 'portal-theme.js?t=' + stamp;
-    theme.onload = theme.onerror = function () { document.head.appendChild(shell); };
+    theme.src = 'portal-theme.js?v=' + SHELL_V;
+    theme.async = false;
+    shell.async = false;
     document.head.appendChild(theme);
+    document.head.appendChild(shell);
     setTimeout(function () { show(!document.getElementById('psSide')); }, 2500);
   }
 
   // Redirect to login if the user signs out in another tab.
   window.sb.auth.onAuthStateChange(function (event, session) {
-    if (!session) gotoLogin();
+    if (!session) { try { sessionStorage.removeItem('tdcg_klienci'); } catch (e) {} gotoLogin(); }
   });
 
   function injectLogoutBar(email) {
@@ -193,7 +212,7 @@
       btn.addEventListener('click', function () {
         btn.disabled = true; btn.textContent = '...';
         try { Object.keys(localStorage).forEach(function (k) { if (/^tdcg_(autosave_|zlecenie_import$)/.test(k)) localStorage.removeItem(k); }); } catch (e) {}
-        try { sessionStorage.removeItem('tdcg_liczniki'); } catch (e) {}
+        try { sessionStorage.removeItem('tdcg_liczniki'); sessionStorage.removeItem('tdcg_klienci'); } catch (e) {}
         window.sb.auth.signOut().then(function () { location.replace('login.html'); });
       });
       bar.appendChild(who);

@@ -40,6 +40,8 @@
     var res = await fetch(FN, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: window.sb.supabaseKey || '', Authorization: 'Bearer ' + await token() }, body: JSON.stringify(Object.assign({ action: action }, body || {})) });
     var j = await res.json().catch(function () { return {}; });
     if (!res.ok && !j.error) j.error = 'Błąd ' + res.status;
+    // anything but reading the list may have changed a client: the next page asks klienci-list again (klienci-cache.js)
+    if (action !== 'lista' && window.KlienciCache) window.KlienciCache.wyczysc();
     return j;
   }
   function klient(id) { return klienci.filter(function (k) { return k.id === id; })[0] || null; }

@@ -23,6 +23,8 @@
       var res = await fetch(FN, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: window.sb.supabaseKey || '', Authorization: 'Bearer ' + await token() }, body: JSON.stringify(Object.assign({ action: action }, body || {})) });
       var j = await res.json().catch(function () { return {}; });
       if (!res.ok && !j.error) j.error = res.status === 404 ? 'Funkcja tworzenia grup nie jest jeszcze wdrożona.' : 'Błąd ' + res.status;
+      // a group may have been linked to a client: the next page asks klienci-list again (klienci-cache.js)
+      if (window.KlienciCache) window.KlienciCache.wyczysc();
       return j;
     } catch (e) { return { error: 'Brak połączenia z serwerem — spróbuj ponownie.' }; }
   }

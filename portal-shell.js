@@ -200,7 +200,8 @@
     '#psSide::-webkit-scrollbar-thumb{background:rgba(127,140,160,.45);border-radius:8px;border:2px solid transparent;background-clip:padding-box}',
     '#psSide .ps-brand{display:block;text-align:center;padding:4px 8px 14px}',
     // the logo in its own colours on a transparent background (logo-kolor.png)
-    '.ps-logo{display:inline-block;width:96px;height:68px;background:url(logo-kolor.png) center/contain no-repeat}',
+    // (WebP, a quarter of the size, where the browser takes image-set with type(); the PNG everywhere else)
+    '.ps-logo{display:inline-block;width:96px;height:68px;background:url(logo-kolor.png) center/contain no-repeat;background-image:image-set(url(logo-kolor.webp) type("image/webp"),url(logo-kolor.png) type("image/png"))}',
     '#psTop .ps-logo{width:50px;height:34px;flex:0 0 auto}',
     // a module is a group: its header is a row of its own, and an open group is one framed panel
     '.ps-group{margin:0 0 6px;border-radius:14px;border:1px solid transparent;transition:background .15s,border-color .15s}',
@@ -558,7 +559,7 @@
       (t.closest('#psOut') || t.closest('#psOut2')).disabled = true;
       // drafts of forms hold PESEL and passport numbers: they do not stay in the browser after sign-out
       try { Object.keys(localStorage).forEach(function (k) { if (/^tdcg_(autosave_|zlecenie_import$)/.test(k)) localStorage.removeItem(k); }); } catch (e) {}
-      try { sessionStorage.removeItem('tdcg_liczniki'); } catch (e) {}
+      try { sessionStorage.removeItem('tdcg_liczniki'); sessionStorage.removeItem('tdcg_klienci'); } catch (e) {}
       return window.sb.auth.signOut().then(function () { location.replace('login.html'); });
     }
     var copy = t.closest('#psCopy');

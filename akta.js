@@ -1123,7 +1123,7 @@
       if (w.data.length < 1000) break;
     }
     try {
-      var res = await fetch(KL, { headers: { apikey: window.sb.supabaseKey || '', Authorization: 'Bearer ' + await token() } });
+      var res = await (window.KlienciCache ? window.KlienciCache.fetch : fetch)(KL, { headers: { apikey: window.sb.supabaseKey || '', Authorization: 'Bearer ' + await token() } });
       var k = await res.json();
       $('hintFirm').innerHTML = '<option value="">— rozpoznaj automatycznie —</option>' + (k.clients || []).filter(function (c) { return c.nip; }).sort(function (a, b) { return a.nazwa.localeCompare(b.nazwa, 'pl'); }).map(function (c) { return '<option value="' + esc(c.nip) + '">' + esc(c.nazwa) + '</option>'; }).join('');
     } catch (e) {}

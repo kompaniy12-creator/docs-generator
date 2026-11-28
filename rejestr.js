@@ -6,6 +6,17 @@
   var SUPABASE_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRwZnh3a3hwenFxanRtZ3F3b3p3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzMyNTQxODksImV4cCI6MjA4ODgzMDE4OX0.sUFX90FKNuxM7u8ftOlDKdf1iD4gsfq2T3S0FDzRdC0';
   var KLIENCI_FN = SUPABASE_URL + '/functions/v1/klienci-list';
   var TABLE = 'zatrudnienie_zgloszenia';
+  // only the payload fields this page shows or groups by are read (the whole payload is about three times as much);
+  // each comes as its JSON value under a short alias and is put back into w.payload, so the code below is unchanged.
+  // A field added to the page must be added here too.
+  var POLA = ['z_nip', 'z_nazwa', 'u_do', 'p_karta_do', 'p_paszport_do', 'p_zezwolenie_do', 'p_badania_do'];
+  var KOLUMNY = 'id,worker_name,status,created_at,' + POLA.map(function (k, i) { return 'q' + i + ':payload->' + k; }).join(',');
+  function zPayloadem(r) {
+    var p = {};
+    POLA.forEach(function (k, i) { var v = r['q' + i]; delete r['q' + i]; if (v !== null && v !== undefined) p[k] = v; });
+    r.payload = p;
+    return r;
+  }
 
   // workers = current people; archive = former staff, kept apart (status 'archiwum')
   var firms = [], workers = [], archive = [], byNip = {}, tab = 'firmy', q = '', kontaktyUkryte = false;
@@ -86,7 +97,7 @@
       // firms
       (async function () {
         try {
-          var res = await fetch(KLIENCI_FN, { headers: { apikey: SUPABASE_ANON, Authorization: 'Bearer ' + token } });
+          var res = await (window.KlienciCache ? window.KlienciCache.fetch : fetch)(KLIENCI_FN, { headers: { apikey: SUPABASE_ANON, Authorization: 'Bearer ' + token } });
           var data = await res.json();
           if (!res.ok) throw new Error(data.error || res.status);
           firms = data.clients || [];
@@ -98,8 +109,8 @@
         try {
           workers = [];
           for (var from = 0; ; from += 1000) { // PostgREST returns at most 1000 rows per request
-            var w = await window.sb.from(TABLE).select('id,worker_name,status,created_at,payload').order('created_at', { ascending: false }).range(from, from + 999);
-            workers = workers.concat(w.data || []);
+            var w = await window.sb.from(TABLE).select(KOLUMNY).order('created_at', { ascending: false }).range(from, from + 999);
+            workers = workers.concat((w.data || []).map(zPayloadem));
             if (!w.data || w.data.length < 1000) break;
           }
         } catch (e) { workers = []; }
