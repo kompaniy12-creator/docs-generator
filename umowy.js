@@ -398,9 +398,11 @@
         '<td><span class="pill ' + st[1] + '">' + st[0] + '</span>' + (d.uwagi ? '<small>' + esc(d.uwagi) + '</small>' : '') + '</td><td><div class="acts">' +
         (d.docx_path ? '<button type="button" class="mini" data-pobierz="docx" data-id="' + d.id + '">DOCX</button>' : '') +
         (d.umowa_id ? '<button type="button" class="mini" data-pobierz="pdf" data-id="' + d.id + '">PDF</button>' : (zywy && d.docx_path ? '<button type="button" class="mini" data-rpdf="' + d.id + '">Utwórz PDF</button>' : '')) +
+        // the downloads stay in view, the rest of the row's actions sit behind "⋯" (portal-shell.js)
+        '<span class="ps-more" data-ps-more="Akcje dokumentu ' + esc(d.numer_pelny) + '">' +
         (d.status === 'wygenerowana' ? '<button type="button" class="mini" data-rst="wyslana" data-id="' + d.id + '">Oznacz: wysłana</button>' : '') +
         (d.status === 'wyslana' ? '<button type="button" class="mini" data-rst="wygenerowana" data-id="' + d.id + '">Cofnij: niewysłana</button>' : '') +
-        (zywy ? '<button type="button" class="mini ok" data-rpodp="' + d.id + '">Wgraj podpisany egzemplarz</button><button type="button" class="mini del" data-ranul="' + d.id + '">Anuluj</button>' : '') + '</div></td></tr>';
+        (zywy ? '<button type="button" class="mini ok" data-rpodp="' + d.id + '">Wgraj podpisany egzemplarz</button><button type="button" class="mini del" data-ranul="' + d.id + '">Anuluj</button>' : '') + '</span></div></td></tr>';
     }).join('') : '<tr><td colspan="7" class="empty">Jeszcze nic nie wygenerowano.</td></tr>';
     // numbers issued outside the register
     $('luki').innerHTML = S.numeracja.map(function (n) {
@@ -466,8 +468,9 @@
       return '<tr><td><b>' + esc(k.nazwa) + '</b><small>' + (k.nip ? 'NIP ' + esc(k.nip) : 'bez NIP') + '</small></td><td>' + esc(k.forma || '—') + '</td><td>' + esc(k.opiekun || '—') + '</td>' +
         '<td><span class="pill ' + m[1] + '">' + m[0] + '</span>' + (k.stan_uwagi ? '<small>' + esc(k.stan_uwagi) + '</small>' : '') + '</td>' +
         '<td>' + (k.umowa ? esc(k.umowa.numer || 'numer nieodczytany') + '<small>z dnia ' + (pl(k.umowa.data) || '—') + (k.umowa.potwierdzona ? '' : ' · niepotwierdzona') + '</small>' : '—') + '</td>' +
-        '<td><div class="acts">' + (k.typ === 'inne' ? '<span class="sub">forma bez wzoru umowy</span>' : (zrob || k.stan === 'pomin' ? '<button type="button" class="mini ok" data-maneks="' + esc(k.id) + '">Przygotuj aneks</button><button type="button" class="mini" data-mnowa="' + esc(k.id) + '">Nowa umowa</button>' : '')) +
-        (k.stan === 'przedplata' || k.stan === 'pomin' ? (k.stan_uwagi != null || k.stan === 'pomin' ? '<button type="button" class="mini" data-mozn="auto" data-id="' + esc(k.id) + '">Cofnij oznaczenie</button>' : '') : '<button type="button" class="mini" data-mozn="przedplata" data-id="' + esc(k.id) + '">Już na przedpłacie</button><button type="button" class="mini" data-mozn="pomin" data-id="' + esc(k.id) + '">Pomiń</button>') + '</div></td></tr>';
+        '<td><div class="acts">' + (k.typ === 'inne' ? '<span class="sub">forma bez wzoru umowy</span>' : (zrob || k.stan === 'pomin' ? '<button type="button" class="mini ok" data-maneks="' + esc(k.id) + '">Przygotuj aneks</button>' : '')) +
+        '<span class="ps-more" data-ps-more="Więcej akcji: ' + esc(k.nazwa) + '">' + (k.typ !== 'inne' && (zrob || k.stan === 'pomin') ? '<button type="button" class="mini" data-mnowa="' + esc(k.id) + '">Nowa umowa</button>' : '') +
+        (k.stan === 'przedplata' || k.stan === 'pomin' ? (k.stan_uwagi != null || k.stan === 'pomin' ? '<button type="button" class="mini" data-mozn="auto" data-id="' + esc(k.id) + '">Cofnij oznaczenie</button>' : '') : '<button type="button" class="mini" data-mozn="przedplata" data-id="' + esc(k.id) + '">Już na przedpłacie</button><button type="button" class="mini" data-mozn="pomin" data-id="' + esc(k.id) + '">Pomiń</button>') + '</span></div></td></tr>';
     }).join('') : '<tr><td colspan="6" class="empty">Brak klientów dla tych filtrów.</td></tr>';
   }
   $('mq').addEventListener('input', function () { mf.q = this.value; rysujMigracje(); });

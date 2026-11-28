@@ -55,11 +55,12 @@
         '<div class="who"><strong>' + esc(u.email) + (u.admin ? '<span class="badge">administrator</span>' : '') +
           (self ? '<span class="badge" style="background:#dcfce7;color:#166534">to Ty</span>' : '') + '</strong>' +
           '<small>ostatnie logowanie: ' + esc(fmt(u.last_sign_in_at)) + '</small></div>' +
-        '<div class="acts">' +
-          '<button class="btn-soft" data-act="password">Zmień hasło</button>' +
-          (self ? '' : '<button class="btn-soft" data-act="admin">' + (u.admin ? 'Odbierz admina' : 'Nadaj admina') + '</button>') +
-          (self ? '' : '<button class="btn-del" data-act="revoke">Odbierz dostęp</button>') +
-          (self || u.admin ? '' : '<button class="btn-soft" data-act="upr">Uprawnienia szczegółowe</button>') +
+        // someone else's account: the detailed permissions stay in view, the other account actions sit behind "⋯"
+        '<div class="acts">' + (self ? '<button class="btn-soft" data-act="password">Zmień hasło</button>' :
+          (u.admin ? '' : '<button class="btn-soft" data-act="upr">Uprawnienia szczegółowe</button>') +
+          '<span class="ps-more" data-ps-more="Akcje konta ' + esc(u.email) + '"><button class="btn-soft" data-act="password">Zmień hasło</button>' +
+          '<button class="btn-soft" data-act="admin">' + (u.admin ? 'Odbierz admina' : 'Nadaj admina') + '</button>' +
+          '<button class="btn-del" data-act="revoke" data-ps-danger>Odbierz dostęp</button></span>') +
         '</div>' +
         // the switch-off list: how many functions are off, or that the stored list is broken (= everything closed)
         (u.admin ? '' : u.wylaczone_blad ? '<div class="secs"><span class="pill p-red">lista wyłączonych funkcji jest uszkodzona — konto ma wszystko zablokowane; otwórz „Uprawnienia szczegółowe” i zapisz</span></div>'

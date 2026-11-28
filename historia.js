@@ -85,9 +85,11 @@
         '</div>' +
         '<div class="acts">' +
           '<button type="button" class="btn view">Zobacz</button>' +
-          (EDITORS[r.doc_type] && r.payload && r.payload._autosave ? '<button type="button" class="btn edit" title="Otwiera formularz generatora z danymi tego dokumentu (w nowej karcie)">Edytuj</button>' : '') +
           '<button type="button" class="btn dl">Pobierz</button>' +
-          '<button type="button" class="btn rm" data-upr="wspolne.historia.usun">Usuń</button>' +
+          // editing and removal sit behind "⋯" (portal-shell.js); the buttons and their handlers are the same
+          '<span class="ps-more" data-ps-more="Więcej akcji dokumentu">' +
+          (EDITORS[r.doc_type] && r.payload && r.payload._autosave ? '<button type="button" class="btn edit" title="Otwiera formularz generatora z danymi tego dokumentu (w nowej karcie)" data-ps-label="Edytuj w formularzu (nowa karta)">Edytuj</button>' : '') +
+          '<button type="button" class="btn rm" data-upr="wspolne.historia.usun" data-ps-danger>Usuń</button></span>' +
         '</div>';
       var dlBtn = item.querySelector('.dl');
       var rmBtn = item.querySelector('.rm');

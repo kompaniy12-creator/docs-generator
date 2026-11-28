@@ -398,10 +398,15 @@
     (m.kto || []).forEach(function (k) { var key = who(k.kto) + '|' + k.akcja; if (!kto[key]) kto[key] = k; });
     el.innerHTML = '<div class="acts" style="margin:0 0 10px"><button type="button" class="mini" data-m="back">← Lista</button>' +
         (m.szkic ? '<button type="button" class="mini ok" data-m="edit"' + uprS('wyslij') + '>Edytuj szkic</button>' : '<button type="button" class="mini ok" data-m="reply"' + uprS('wyslij') + '>↩ Odpowiedz</button><button type="button" class="mini" data-m="replyall"' + uprS('wyslij') + '>Odpowiedz wszystkim</button><button type="button" class="mini" data-m="forward"' + uprS('wyslij') + '>Przekaż</button>') +
-        '<button type="button" class="mini" data-m="' + (m.przeczytana ? 'unread' : 'read') + '">' + (m.przeczytana ? 'Nieprzeczytana' : 'Przeczytana') + '</button>' +
+        (m.typ_folderu !== 'archive' ? '<button type="button" class="mini" data-m="archive"' + uprS('porzadki') + '>Archiwum</button>' : '') +
+        (m.typ_folderu !== 'trash' ? '<button type="button" class="mini" data-m="trash"' + uprS('porzadki') + '>🗑 Kosz</button>' : '') +
+        // the less used actions sit behind "⋯" (portal-shell.js); keyboard shortcuts stay as they were
+        '<span class="ps-more" data-ps-more="Więcej akcji wiadomości">' +
+        '<button type="button" class="mini" data-m="' + (m.przeczytana ? 'unread' : 'read') + '">' + (m.przeczytana ? 'Oznacz jako nieprzeczytaną' : 'Oznacz jako przeczytaną') + '</button>' +
         '<button type="button" class="mini" data-m="' + (m.oflagowana ? 'unflag' : 'flag') + '">' + (m.oflagowana ? '⚑ Zdejmij flagę' : '⚑ Flaga') + '</button>' +
-        (m.typ_folderu !== 'archive' ? '<button type="button" class="mini" data-m="archive"' + uprS('porzadki') + '>Archiwum</button>' : '') + (m.typ_folderu !== 'junk' ? '<button type="button" class="mini" data-m="spam"' + uprS('porzadki') + '>Spam</button>' : '') +
-        (m.typ_folderu !== 'trash' ? '<button type="button" class="mini" data-m="trash"' + uprS('porzadki') + '>🗑 Kosz</button>' : '') + '<select data-mmove style="width:auto"' + uprS('porzadki') + '>' + moveOptions() + '</select><select data-mcopy style="width:auto"' + uprS('porzadki') + '>' + moveOptions('Kopiuj do…') + '</select></div>' +
+        (m.typ_folderu !== 'junk' ? '<button type="button" class="mini" data-m="spam"' + uprS('porzadki') + '>Spam</button>' : '') +
+        '<button type="button" class="mini" data-m="print">🖨 Drukuj</button><button type="button" class="mini" data-m="eml"' + uprS('zalaczniki') + '>⬇ Pobierz .eml</button><button type="button" class="mini" data-m="src"' + uprS('zalaczniki') + '>Pokaż źródło</button></span>' +
+        '<select data-mmove style="width:auto"' + uprS('porzadki') + '>' + moveOptions() + '</select><select data-mcopy style="width:auto"' + uprS('porzadki') + '>' + moveOptions('Kopiuj do…') + '</select></div>' +
       (m.szkic && m.szkic.zaplanowana ? '<div class="warnbox">🕒 Ta wiadomość jest zaplanowana do wysłania ' + esc(when(m.szkic.zaplanowana.kiedy)) + ' (' + esc(who(m.szkic.zaplanowana.kto)) + '). <button type="button" class="mini" data-m="unplan">Anuluj wysyłkę</button></div>' : '') +
       '<div class="mhead"><h2>' + esc(m.temat || '(bez tematu)') + '</h2>' +
         '<p><b>Od:</b> ' + esc(m.od_nazwa || '') + ' &lt;' + esc(m.od_adres || 'nieznany') + '&gt;' + (m.od_adres && !m.szkic ? ' <a href="#" data-m="addc" class="sub" data-upr="poczta.slowniki">＋ do kontaktów</a>' : '') + '</p>' +
@@ -416,7 +421,7 @@
         (html ? '<button type="button" class="mini" data-m="tall">' + (mb.tall ? 'Zwiń' : 'Rozwiń') + '</button>' : '') +
         (html && m.zdalne && !mb.images ? '<button type="button" class="mini" data-m="img">Pokaż obrazy z internetu (' + m.zdalne + ')</button><button type="button" class="mini" data-m="imgalways">Zawsze od tego nadawcy</button>' : '') +
         (html && m.zdalne && always ? '<button type="button" class="mini" data-m="imgnever">Nie pokazuj automatycznie od tego nadawcy</button>' : '') +
-        '<button type="button" class="mini" data-m="print">🖨 Drukuj</button><button type="button" class="mini" data-m="eml"' + uprS('zalaczniki') + '>⬇ Pobierz .eml</button><button type="button" class="mini" data-m="src"' + uprS('zalaczniki') + '>Pokaż źródło</button></div>' +
+        '</div>' +
       '<div id="mbWatek"></div><div id="mbBody"></div>' +
       (a && a.zadanie && /^(nowe|w_toku)$/.test(a.zadanie.status) ? '<div class="cm" style="margin-top:12px;white-space:normal"><b>Zajmuje się: ' + esc(who(a.zadanie.assignee)) + '</b> <span class="sub">— notatki wewnętrzne (nie są wysyłane, widoczne w zadaniu)</span>' +
           (a.zadanie.notatki || []).map(function (n) { return '<p style="margin:6px 0 0"><small>' + esc(who(n.by)) + ' · ' + esc(when(n.at)) + '</small><br>' + esc(n.text) + '</p>'; }).join('') +
@@ -1094,7 +1099,7 @@
       if (out.error) throw new Error(out.error);
       var row = function (k, saved) {
         return '<div class="krow" data-kid="' + esc(k.id || '') + '" data-kd="' + esc(JSON.stringify(k)) + '"><span><b>' + esc(k.nazwa || k.adres) + '</b>' + (k.firma ? ' · ' + esc(k.firma) : '') + '<br><span class="sub">' + esc(k.adres) + (k.notatka ? ' · ' + esc(k.notatka) : '') + (k.zrodlo ? ' · ' + esc(k.zrodlo) : '') + '</span></span>' +
-          '<span class="acts" style="margin:0"><button type="button" class="mini" data-k="pisz">' + (cmp ? 'Dodaj do „Do”' : '✏️ Napisz') + '</button>' + (saved ? '<button type="button" class="mini" data-k="edytuj">Edytuj</button><button type="button" class="mini" data-k="usun">Usuń</button>' : '<button type="button" class="mini" data-k="dodaj">＋ Zapisz</button>') + '</span></div>';
+          '<span class="acts" style="margin:0"><button type="button" class="mini" data-k="pisz">' + (cmp ? 'Dodaj do „Do”' : '✏️ Napisz') + '</button>' + (saved ? '<span class="ps-more" data-ps-more="Akcje kontaktu"><button type="button" class="mini" data-k="edytuj">Edytuj</button><button type="button" class="mini" data-k="usun" data-ps-danger>Usuń</button></span>' : '<button type="button" class="mini" data-k="dodaj">＋ Zapisz</button>') + '</span></div>';
       };
       el.innerHTML = (out.kontakty.length ? out.kontakty.map(function (k) { return row(k, true); }).join('') : '<div class="empty">' + (kb2.q ? 'Brak zapisanych kontaktów pasujących do „' + esc(kb2.q) + '”.' : 'Nie ma jeszcze zapisanych kontaktów.') + '</div>') +
         (out.propozycje.length ? '<h3 style="margin:14px 0 4px">Podpowiedzi — z bazy klientów i korespondencji</h3>' + out.propozycje.map(function (k) { return row(k, false); }).join('') : '') +

@@ -182,7 +182,8 @@
     opcje($('fTelegram'), [['', 'wszystkie'], ['problem', 'z problemem'], ['ok', 'w porządku'], ['brak_grupy', 'brak grupy'], ['bot_usuniety', 'bot usunięty z grupy'], ['brak_bota', 'brakuje wymaganego bota'], ['nie', 'nie sprawdzono']], f.telegram);
     $('fUmowyBox').hidden = !ja.admin;
     if ($('fQ').value !== f.q && document.activeElement !== $('fQ')) $('fQ').value = f.q;
-    $('tools').innerHTML = ja.admin ? '<button type="button" class="mini ok" id="klNowy">Dodaj klienta</button><button type="button" class="mini" id="rejAll">Pobierz dane z rejestrów…</button><button type="button" class="mini" id="tgOtw">Telegram — kontrola grup…</button>' + (window.TgGrupa ? '<button type="button" class="mini" id="tgSzablon">Szablon grupy Telegram…</button>' : '') : '';
+    // "Dodaj klienta" stays in view; the occasional tools sit behind "⋯" (portal-shell.js)
+    $('tools').innerHTML = ja.admin ? '<button type="button" class="mini ok" id="klNowy">Dodaj klienta</button><span class="ps-more" data-ps-more="Więcej narzędzi bazy klientów"><button type="button" class="mini" id="rejAll">Pobierz dane z rejestrów…</button><button type="button" class="mini" id="tgOtw">Telegram — kontrola grup…</button>' + (window.TgGrupa ? '<button type="button" class="mini" id="tgSzablon">Szablon grupy Telegram…</button>' : '') + '</span>' : '';
   }
   function rysujListe() {
     var kl = samiKlienci(), l = kl.filter(pasuje).sort(function (a, b) { return kolumna(a).localeCompare(kolumna(b), 'pl') * f.dir; });
@@ -224,9 +225,11 @@
       '<small>' + esc([opisUmowy(u), 'plik: ' + u.nazwa, 'wgrano ' + pl(u.created_at)].filter(Boolean).join(' · ')) + '</small>' +
       (u.uwagi ? '<small class="warn">Uwaga: ' + esc(u.uwagi) + '</small>' : '') + '</div>' +
       '<div class="acts"><span class="pill ' + st[1] + '">' + st[0] + '</span><button type="button" class="mini" data-a="view">Zobacz</button>' +
-      '<button type="button" class="mini' + (gotowy(u) ? '' : ' ok') + '" data-a="edit">' + (gotowy(u) ? 'Zmień' : u.status === 'przypisany' ? 'Sprawdź i potwierdź' : 'Przypisz') + '</button>' +
+      // a step still to do stays in view; the rest sits behind "⋯" (portal-shell.js)
+      (gotowy(u) ? '' : '<button type="button" class="mini ok" data-a="edit">' + (u.status === 'przypisany' ? 'Sprawdź i potwierdź' : 'Przypisz') + '</button>') +
+      '<span class="ps-more" data-ps-more="Akcje pliku ' + esc(u.nazwa) + '">' + (gotowy(u) ? '<button type="button" class="mini" data-a="edit">Zmień</button>' : '') +
       (u.status !== 'analiza' ? '<button type="button" class="mini" data-a="again">Odczytaj ponownie</button>' : '') +
-      '<button type="button" class="mini del" data-a="del">Usuń</button></div></div>';
+      '<button type="button" class="mini del" data-a="del">Usuń</button></span></div></div>';
   }
   function rysujUmowy() {
     var spr = umowy.filter(function (u) { return !gotowy(u); });

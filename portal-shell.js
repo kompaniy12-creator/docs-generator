@@ -262,6 +262,34 @@
       'body.ps main table.rtab td:first-child{font-weight:600}' +
       'body.ps main table.rtab td:first-child::before{display:none}' +
     '}',
+    // actions menu ("⋯"): the button looks like the pages' small .mini buttons, the menu is matte glass
+    '.ps-more{display:inline-flex;align-items:center;vertical-align:middle}',
+    '.ps-more.ps-more-on>:not(.ps-more-btn){display:none!important}',
+    '.ps-more>button.ps-more-btn{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;box-sizing:border-box;width:34px;height:30px;min-width:0;min-height:0;padding:0;margin:0;box-shadow:none;border-radius:8px;border:1px solid #d4dbe6;background:#fff;color:var(--brand-navy,var(--ps-navy));cursor:pointer;line-height:1;transition:background .12s,border-color .12s}',
+    '.ps-more>button.ps-more-btn[hidden]{display:none}',
+    '.ps-more>button.ps-more-btn:hover,.ps-more>button.ps-more-btn[aria-expanded="true"]{border-color:var(--ps-navy);background:var(--ps-tint)}',
+    '.ps-more>button.ps-more-btn:focus-visible{outline:2px solid var(--ps-navy);outline-offset:2px}',
+    '.ps-more>button.ps-more-btn svg{display:block}',
+    '.ps-mnu{position:fixed;left:0;top:0;z-index:1150;min-width:210px;max-width:min(340px,calc(100vw - 16px));overflow-y:auto;overscroll-behavior:contain;padding:6px;border-radius:12px;background:rgba(255,255,255,.94);backdrop-filter:blur(18px) saturate(1.1);-webkit-backdrop-filter:blur(18px) saturate(1.1);border:1px solid rgba(15,23,42,.10);box-shadow:0 16px 40px rgba(15,23,42,.20);font:500 13.5px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;text-shadow:none;text-align:left}',
+    '.ps-mnu>button.ps-mi{display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;min-height:36px;margin:0;padding:8px 12px;box-shadow:none;text-transform:none;letter-spacing:normal;border:none;border-radius:8px;background:none;font:inherit;color:#2b3648;text-align:left;cursor:pointer;white-space:normal}',
+    '.ps-mnu>button.ps-mi:hover,.ps-mnu>button.ps-mi:focus{background:var(--ps-tint);color:var(--ps-navy);outline:none}',
+    '.ps-mnu>button.ps-mi:focus-visible{box-shadow:inset 0 0 0 2px var(--ps-navy)}',
+    '.ps-mnu>button.ps-mi[aria-disabled="true"]{opacity:.45;cursor:default}',
+    '.ps-mnu>button.ps-mi[aria-disabled="true"]:hover{background:none;color:#2b3648}',
+    '.ps-mnu>button.ps-mi-del{color:#b91c1c}',
+    '.ps-mnu>button.ps-mi-del:hover,.ps-mnu>button.ps-mi-del:focus{background:#fdecec;color:#991b1b}',
+    '.ps-msep{height:1px;margin:5px 8px;background:rgba(15,23,42,.10)}',
+    '.ps-mnone{padding:10px 12px;color:#7a8699}',
+    'html.pt-dark .ps-mnu{background:rgba(22,27,38,.86);border-color:rgba(255,255,255,.16);box-shadow:0 18px 44px rgba(0,0,0,.45)}',
+    'html.pt-dark .ps-mnu>button.ps-mi{color:rgba(255,255,255,.92)}',
+    'html.pt-dark .ps-mnu>button.ps-mi:hover,html.pt-dark .ps-mnu>button.ps-mi:focus{background:rgba(255,255,255,.13);color:#fff}',
+    'html.pt-dark .ps-mnu>button.ps-mi:focus-visible{box-shadow:inset 0 0 0 2px rgba(255,255,255,.7)}',
+    'html.pt-dark .ps-mnu>button.ps-mi-del{color:#fca5a5}',
+    'html.pt-dark .ps-mnu>button.ps-mi-del:hover,html.pt-dark .ps-mnu>button.ps-mi-del:focus{background:rgba(239,68,68,.22);color:#fecaca}',
+    'html.pt-dark .ps-mnu>button.ps-mi[aria-disabled="true"]:hover{background:none;color:rgba(255,255,255,.92)}',
+    'html.pt-dark .ps-msep{background:rgba(255,255,255,.16)}',
+    'html.pt-dark .ps-mnone{color:rgba(255,255,255,.65)}',
+    '@media (max-width:900px),(pointer:coarse){.ps-more>button.ps-more-btn{width:42px;height:38px;border-radius:10px}.ps-mnu>button.ps-mi{min-height:46px;font-size:15px;padding:10px 14px}.ps-mnu{min-width:230px}}',
     '#psTop,#psTabs,#psDim{display:none}',
     'body.ps{padding-top:56px}',
     '#psBar{position:fixed;left:var(--ps-w);right:0;top:0;height:56px;z-index:890;display:flex;align-items:center;gap:16px;padding:0 28px 0 36px;background:#fff;border-bottom:1px solid #e1e7f0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}',
@@ -427,6 +455,7 @@
     document.body.appendChild(tabs);
     refresh();
     uprZastosuj(document);
+    moreScan(document.body);
     loadBadge(true);
     loadTasks(true);
     firstMail();
@@ -603,7 +632,151 @@
     else window.addEventListener('load', idle, { once: true });
   }
   if (mailOn) setInterval(loadMail, 180000);
-  window.PortalShell = { refreshBadge: function () { loadBadge(); }, refreshTasks: function () { loadTasks(); }, refreshMail: function () { loadMail(); } };
+  // ---------------- actions menu ("⋯") ----------------
+  // A row with several secondary actions shows one "⋯" button instead of a pile of them.
+  // Declarative (works whenever the page renders the row): put the buttons/links in
+  //   <span class="ps-more" data-ps-more>…buttons…</span>   (data-ps-more="Akcje dokumentu" = the button's label)
+  // The shell puts the "⋯" button in front of them and hides them; a menu item clicks the original, so the page's
+  // own handlers, data-upr, `disabled` and `hidden` keep working as before. Destructive items (class del/danger or
+  // data-ps-danger) go to the bottom, red, after a line; data-ps-label gives an item a text of its own.
+  // Without the shell (or before it loads) the buttons simply stay as they were.
+  // Imperative: PortalShell.menu(buttonEl, [{ label, onSelect, danger, disabled, title }]) opens a menu at a button
+  // the page draws itself (aria-haspopup / aria-expanded are set on it).
+  var MORE_ICO = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>';
+  var mnu = null, mnuSeq = 0;
+  function mnuClose(back) {
+    if (!mnu) return;
+    var m = mnu; mnu = null;
+    if (m.el.parentNode) m.el.parentNode.removeChild(m.el);
+    m.btn.setAttribute('aria-expanded', 'false');
+    if (back && m.btn.isConnected) m.btn.focus();
+  }
+  function mnuItems(m) { return Array.prototype.slice.call(m.el.querySelectorAll('.ps-mi')); }
+  function mnuFocus(i) {
+    var l = mnuItems(mnu); if (!l.length) return;
+    l[(i + l.length) % l.length].focus({ preventScroll: true });
+  }
+  function mnuPlace() {
+    var el = mnu.el, r = mnu.btn.getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    var bottom = vh - (vw <= 900 ? 64 : 8), topMin = 8; // the phone's bottom bar covers the last 60px
+    el.style.maxHeight = ''; el.style.left = '0px'; el.style.top = '0px';
+    var w = el.offsetWidth, h = el.offsetHeight, below = bottom - r.bottom - 4, above = r.top - 4 - topMin;
+    var up = h > below && above > below;
+    if (h > (up ? above : below)) { el.style.maxHeight = Math.max(120, up ? above : below) + 'px'; h = el.offsetHeight; }
+    var left = r.right - w;                     // right edges together: the button sits at the end of a row
+    if (left < 8) left = r.left;                // no room on the left: open to the right
+    if (left + w > vw - 8) left = vw - 8 - w;
+    el.style.left = Math.max(8, left) + 'px';
+    el.style.top = Math.max(topMin, up ? r.top - 4 - h : r.bottom + 4) + 'px';
+  }
+  function mnuOpen(btn, list, last) {
+    mnuClose(false);
+    list = (list || []).filter(function (x) { return x && x.label; });
+    var norm = list.filter(function (x) { return !x.danger; }), dang = list.filter(function (x) { return x.danger; });
+    var el = document.createElement('div');
+    el.className = 'ps-mnu'; el.id = 'psMnu' + (++mnuSeq);
+    el.setAttribute('role', 'menu');
+    el.setAttribute('aria-label', btn.getAttribute('aria-label') || 'Więcej akcji');
+    norm.concat(dang).forEach(function (x, i) {
+      if (i === norm.length && norm.length) { var s = document.createElement('div'); s.className = 'ps-msep'; s.setAttribute('role', 'separator'); el.appendChild(s); }
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'ps-mi' + (x.danger ? ' ps-mi-del' : ''); b.tabIndex = -1;
+      b.setAttribute('role', 'menuitem');
+      b.textContent = x.label;
+      if (x.disabled) b.setAttribute('aria-disabled', 'true');
+      if (x.title) b.title = x.title;
+      b._psItem = x;
+      el.appendChild(b);
+    });
+    if (!list.length) { var e0 = document.createElement('div'); e0.className = 'ps-mnone'; e0.textContent = 'Brak dostępnych akcji'; el.appendChild(e0); }
+    document.body.appendChild(el);
+    btn.setAttribute('aria-haspopup', 'menu');
+    btn.setAttribute('aria-expanded', 'true');
+    btn.setAttribute('aria-controls', el.id);
+    mnu = { el: el, btn: btn };
+    mnuPlace();
+    mnuFocus(last ? -1 : 0);
+    if (!list.length) el.tabIndex = -1, el.focus();
+    el.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var b = e.target.closest('.ps-mi'); if (!b || b.getAttribute('aria-disabled') === 'true') return;
+      mnuClose(true);
+      if (b._psItem.onSelect) b._psItem.onSelect();
+    });
+    el.addEventListener('keydown', function (e) {
+      // keys pressed in the menu are the menu's: a page's own shortcuts (poczta: e, u, arrows…) never see them
+      if (e.key !== 'Tab') e.stopPropagation();
+      var l = mnuItems(mnu || { el: el }), i = l.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); mnuFocus(i + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); mnuFocus(i < 0 ? -1 : i - 1); }
+      else if (e.key === 'Home' || e.key === 'PageUp') { e.preventDefault(); mnuFocus(0); }
+      else if (e.key === 'End' || e.key === 'PageDown') { e.preventDefault(); mnuFocus(-1); }
+      else if (e.key === 'Escape') { e.preventDefault(); mnuClose(true); }
+      else if (e.key === 'Tab') { mnuClose(true); } // focus goes back to "⋯" and Tab moves on from there
+      else if (e.key.length === 1 && /\S/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        // type-ahead: the next item starting with that letter
+        var k = e.key.toLowerCase();
+        for (var j = 1; j <= l.length; j++) { var c = l[(i + j) % l.length]; if (c.textContent.replace(/^[^\p{L}\p{N}]+/u, '').toLowerCase().indexOf(k) === 0) { c.focus({ preventScroll: true }); break; } }
+      }
+    });
+  }
+  // what a declarative group offers: its own buttons and links that the page and the permissions left visible
+  function moreItems(box) {
+    return Array.prototype.filter.call(box.children, function (o) {
+      return !o.classList.contains('ps-more-btn') && o.matches('button,a,[role="button"]') && !o.hidden && !o.classList.contains('ps-upr-off') && o.style.display !== 'none';
+    }).map(function (o) {
+      return {
+        label: (o.getAttribute('data-ps-label') || o.textContent || o.getAttribute('aria-label') || o.title || '').replace(/\s+/g, ' ').trim(),
+        danger: o.hasAttribute('data-ps-danger') || o.classList.contains('del') || o.classList.contains('danger'),
+        disabled: !!o.disabled || o.getAttribute('aria-disabled') === 'true',
+        title: o.title && o.title !== o.textContent.trim() ? o.title : '',
+        onSelect: function () { o.click(); }
+      };
+    });
+  }
+  function moreSync(box) { var b = box.querySelector(':scope>.ps-more-btn'); if (b) b.hidden = !moreItems(box).length; }
+  function moreMake(box) {
+    if (box._psMore) return;
+    box._psMore = true;
+    var label = box.getAttribute('data-ps-more') || 'Więcej akcji';
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'ps-more-btn';
+    b.setAttribute('aria-haspopup', 'menu'); b.setAttribute('aria-expanded', 'false');
+    b.setAttribute('aria-label', label); b.title = 'Więcej akcji';
+    b.innerHTML = MORE_ICO;
+    // the row under the button never gets this click (rows that open on a click stay closed)
+    b.addEventListener('click', function (e) {
+      e.preventDefault(); e.stopPropagation();
+      if (mnu && mnu.btn === b) return mnuClose(true);
+      mnuOpen(b, moreItems(box));
+    });
+    b.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); mnuOpen(b, moreItems(box), e.key === 'ArrowUp'); }
+    });
+    box.insertBefore(b, box.firstChild);
+    box.classList.add('ps-more-on');
+    moreSync(box);
+    setTimeout(function () { moreSync(box); }, 0); // after the permissions observer has hidden what it hides
+  }
+  function moreScan(root) {
+    if (!root || root.nodeType !== 1) return;
+    if (root.matches('[data-ps-more]')) moreMake(root);
+    var l = root.querySelectorAll('[data-ps-more]');
+    for (var i = 0; i < l.length; i++) moreMake(l[i]);
+  }
+  try {
+    new MutationObserver(function (zmiany) {
+      for (var i = 0; i < zmiany.length; i++) for (var j = 0; j < zmiany[i].addedNodes.length; j++) moreScan(zmiany[i].addedNodes[j]);
+      if (mnu && !mnu.btn.isConnected) mnuClose(false); // the page drew the row again: its menu goes too
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  } catch (e) { /* no observer: the groups found at mount still work */ }
+  document.addEventListener('pointerdown', function (e) { if (mnu && !mnu.el.contains(e.target) && !mnu.btn.contains(e.target)) mnuClose(false); }, true);
+  document.addEventListener('scroll', function (e) { if (mnu && !(e.target.nodeType === 1 && mnu.el.contains(e.target))) mnuClose(false); }, true);
+  window.addEventListener('resize', function () { mnuClose(false); });
+  window.addEventListener('hashchange', function () { mnuClose(false); });
+
+  window.PortalShell = { refreshBadge: function () { loadBadge(); }, refreshTasks: function () { loadTasks(); }, refreshMail: function () { loadMail(); },
+    menu: function (btn, items) { if (mnu && mnu.btn === btn) return mnuClose(true); mnuOpen(btn, items); }, menuClose: function () { mnuClose(true); } };
 
   if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);
 })();

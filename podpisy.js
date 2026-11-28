@@ -81,13 +81,14 @@
   }
   function docRow(d, p) {
     var live = ['u_pracodawcy', 'u_pracownika', 'weryfikacja', 'gotowy'].indexOf(p.status) !== -1 && d.status !== 'w_aktach';
-    var acts = ['<button type="button" class="mini" data-a="plik" data-k="wydany">Wydany plik</button>'];
+    // what waits for a decision stays in view (the file to check, Zweryfikowano / Odrzuć); the rest sits behind "⋯"
+    var vis = [], acts = ['<button type="button" class="mini" data-a="plik" data-k="wydany">Wydany plik</button>'];
     [['pracodawca', 'pracodawcy'], ['pracownik', 'pracownika']].forEach(function (s) {
       var k = d[s[0]];
-      if (k.sha256) acts.push('<button type="button" class="mini" data-a="plik" data-k="' + s[0] + '">Plik ' + s[1] + '</button>');
+      if (k.sha256) (live && k.status === 'wgrany' ? vis : acts).push('<button type="button" class="mini" data-a="plik" data-k="' + s[0] + '">Plik ' + s[1] + '</button>');
       if (live && k.status === 'wgrany') {
-        acts.push('<button type="button" class="mini ok" data-a="ok" data-s="' + s[0] + '" data-upr="kadry.podpisy.weryfikacja">Zweryfikowano</button>');
-        acts.push('<button type="button" class="mini del" data-a="odrzuc" data-s="' + s[0] + '" data-upr="kadry.podpisy.weryfikacja">Odrzuć</button>');
+        vis.push('<button type="button" class="mini ok" data-a="ok" data-s="' + s[0] + '" data-upr="kadry.podpisy.weryfikacja">Zweryfikowano</button>');
+        vis.push('<button type="button" class="mini del" data-a="odrzuc" data-s="' + s[0] + '" data-upr="kadry.podpisy.weryfikacja">Odrzuć</button>');
       } else if (live && k.status === 'zweryfikowany' && !(s[0] === 'pracodawca' && ['wgrany', 'zweryfikowany'].indexOf(d.pracownik.status) !== -1)) {
         acts.push('<button type="button" class="mini del" data-a="odrzuc" data-s="' + s[0] + '" data-upr="kadry.podpisy.weryfikacja">Cofnij weryfikację ' + s[1] + '</button>');
       }
@@ -101,16 +102,17 @@
       '<small>' + esc(d.rodzaj_nazwa) + ' · podpisuje: ' + esc(d.podpisuje_nazwa) + (d.czesc ? ' · akta część ' + esc(d.czesc) : '') + '</small>' +
       steps(d, p) + stepInfo('Pracodawca', 'pd', d.pracodawca) + stepInfo('Pracownik', 'pr', d.pracownik) + '</div>' +
       '<div class="acts">' + pill(d.status_nazwa, need ? 'p-amber' : d.status === 'gotowy' || d.status === 'w_aktach' ? 'p-ok' : 'p-grey') +
-      (elektr ? '<a class="mini" href="https://podpis.gov.pl" target="_blank" rel="noopener noreferrer">podpis.gov.pl ↗</a>' : '') + acts.join('') + '</div></div>';
+      (elektr ? '<a class="mini" href="https://podpis.gov.pl" target="_blank" rel="noopener noreferrer">podpis.gov.pl ↗</a>' : '') + vis.join('') +
+      '<span class="ps-more" data-ps-more="Akcje dokumentu ' + esc(d.tytul) + '">' + acts.join('') + '</span></div></div>';
   }
   function pakRow(p) {
-    var a = [];
+    var a = [], more = [];
     if (p.status === 'szkic') a.push('<button type="button" class="mini" data-p="dodaj" data-upr="kadry.podpisy.wyslij">＋ Dodaj dokument</button>', '<button type="button" class="mini ok" data-p="wydaj" data-upr="kadry.podpisy.wyslij">Wydaj pracodawcy</button>');
     if (['u_pracodawcy', 'u_pracownika', 'weryfikacja', 'gotowy', 'zakonczony'].indexOf(p.status) !== -1) a.push('<button type="button" class="mini" data-p="link" data-upr="kadry.podpisy.link">' + (p.link ? 'Nowy link dla pracownika' : 'Kopiuj link dla pracownika') + '</button>');
-    if (p.link) a.push('<button type="button" class="mini" data-p="unlink" data-upr="kadry.podpisy.link">Unieważnij link</button>');
+    if (p.link) more.push('<button type="button" class="mini" data-p="unlink" data-upr="kadry.podpisy.link">Unieważnij link</button>');
     if (p.status === 'gotowy') a.push('<button type="button" class="mini ok" data-p="zakoncz" data-upr="kadry.podpisy.weryfikacja">Zamknij i przenieś do akt</button>');
-    a.push('<button type="button" class="mini" data-p="log">Dziennik</button>');
-    if (['zakonczony', 'anulowany'].indexOf(p.status) === -1) a.push('<button type="button" class="mini del" data-p="anuluj" data-upr="kadry.podpisy.anuluj">Anuluj pakiet</button>');
+    more.push('<button type="button" class="mini" data-p="log">Dziennik</button>');
+    if (['zakonczony', 'anulowany'].indexOf(p.status) === -1) more.push('<button type="button" class="mini del" data-p="anuluj" data-upr="kadry.podpisy.anuluj">Anuluj pakiet</button>');
     var link = p.link ? (p.link.aktywny ? 'link pracownika ważny do ' + pl(p.link.wazny_do) : 'link pracownika wygasł ' + pl(p.link.wazny_do)) : 'bez linku dla pracownika';
     return '<div class="firm' + (open[p.id] ? ' open' : '') + '" data-pak="' + esc(p.id) + '"><div class="fhead"><div><strong>' + esc(p.worker_name) + '</strong> <small>' + esc(p.firma || '—') + ' · NIP ' + esc(p.nip) +
       ' · ' + (p.typ === 'praca' ? 'umowa o pracę' : 'umowa zlecenia') + ' · ' + p.dokumenty.length + ' dok. · ' + pl(p.created_at) + '</small></div>' +
@@ -118,7 +120,7 @@
       pill(p.status_nazwa, PST[p.status] || 'p-grey') + '<span>›</span></div></div><div class="fbody">' +
       '<div class="hint" style="margin:0 0 6px">' + esc(link) + (p.zgloszenie_id ? '' : ' · bez zgłoszenia — w aktach trafi do „do sprawdzenia”') + (p.anulowano_powod ? ' · anulowano: ' + esc(p.anulowano_powod) : '') + (p.uwagi ? ' · ' + esc(p.uwagi) : '') + '</div>' +
       (p.dokumenty.length ? p.dokumenty.map(function (d) { return docRow(d, p); }).join('') : '<div class="empty" style="padding:12px">Pakiet nie ma jeszcze dokumentów.</div>') +
-      '<div class="pact">' + a.join('') + '</div></div></div>';
+      '<div class="pact">' + a.join('') + '<span class="ps-more" data-ps-more="Więcej akcji pakietu">' + more.join('') + '</span></div></div></div>';
   }
   function render() {
     $('tabs').innerHTML = TABS.map(function (t) {
