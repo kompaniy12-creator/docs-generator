@@ -12,6 +12,8 @@ import type { Examined, Fetched, Folder, Meta, Szukaj } from "./imap.ts";
 import { AKCJE, przegladarka, typFolderu } from "./skrzynka.ts";
 import { AKCJE_W, pisanie } from "./wysylka.ts";
 import { AKCJE_N, narzedzia, wyslijZaplanowane } from "./narzedzia.ts";
+import { type Licznik, nieprzeczytane, odswiezWszystkie } from "./liczniki.ts";
+import { zaladujSanitize } from "./sanitize.ts";
 import type { Flaga } from "./imapw.ts";
 import { mozna, odmowa, type Wyl } from "../_shared/uprawnienia.ts";
 
@@ -84,6 +86,9 @@ export interface Store {
   dziennikLicz(kto: string, od: string): Promise<number>;
   dziennikLista(limit: number): Promise<Any[]>;
   dziennikSprzataj(starsze: string): Promise<void>;   // drops only the "lista"/"foldery" counter rows, never openings or downloads
+  // the badge's unread counters (table poczta_liczniki, liczniki.ts): read for some mailboxes; upsert of the given columns only
+  liczniki(s: Skrzynka[]): Promise<Licznik[]>;
+  licznikZapisz(row: Partial<Licznik> & { skrzynka: Skrzynka }): Promise<void>;
 }
 export interface ImapLike {
   examine(box?: string): Promise<Examined>;
@@ -464,13 +469,17 @@ const widok = (r: Row) => { const { uidvalidity: _a, uid: _b, odwolania: _c, wat
 
 export async function handle(d: Deps, req: Request): Promise<{ status: number; body: Any; raw?: { bytes: Uint8Array; headers: Record<string, string> } }> {
   const url = new URL(req.url);
-  if (url.searchParams.get("action") === "odbierz") return await odbierz(d, req, url);
+  if (url.searchParams.get("action") === "odbierz") { await zaladujSanitize(); return await odbierz(d, req, url); }
   let body: Any;
   try { body = await req.json(); } catch { return { status: 400, body: { error: "Nieprawidłowy JSON." } }; }
+  // the HTML sanitiser is loaded for everything but the badge's counters (see sanitize.ts)
+  if (body?.action !== "nieprzeczytane" && body?.action !== "liczniki_odswiez") await zaladujSanitize();
   const cron = sameKey(req.headers.get("x-cron-key") ?? "", d.cronKey);
 
-  if (body.action === "run" || body.action === "diag" || body.action === "wyslij_zaplanowane") {
+  if (body.action === "run" || body.action === "diag" || body.action === "wyslij_zaplanowane" || body.action === "liczniki_odswiez") {
     if (!cron) return { status: 403, body: { error: "Brak dostępu." } };
+    // the badge's counters (every minute): STATUS INBOX of each mailbox at once, nothing else is read
+    if (body.action === "liczniki_odswiez") return { status: 200, body: { ok: true, liczniki: await odswiezWszystkie(d) } };
     // the queue of "Wyślij później": each due message goes through the ordinary send (same caps, same log)
     if (body.action === "wyslij_zaplanowane") return { status: 200, body: { ok: true, kolejka: await wyslijZaplanowane(d, await kontekst(d)) } };
     if (body.action === "diag") return { status: 200, body: { ok: true, diag: await diag(d) } };
@@ -500,6 +509,8 @@ export async function handle(d: Deps, req: Request): Promise<{ status: number; b
   // … then the function inside the mailbox or the page (sending, tidying, attachments, tasks, dictionaries)
   const funkcja = kluczFunkcji(body);
   if (funkcja && !mozeKlucz(me, funkcja)) return { status: 403, body: odmowa(funkcja) };
+  // the menu's counter: from the table, before (and without) the settings, the clients and the team are loaded
+  if (body.action === "nieprzeczytane") return { status: 200, body: await nieprzeczytane(d, moje) };
   const ctx = await kontekst(d);
   const teraz = () => new Date(d.now()).toISOString();
 

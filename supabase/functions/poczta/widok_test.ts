@@ -2,6 +2,8 @@
 // Mailbox browser, pure parts: folder names, message structure, decoding, and — above all — hostile HTML mail.
 import { assert, assertEquals, assertThrows } from "jsr:@std/assert@1";
 import { astring, guard, imapData, mutf7, quote, tok } from "./imap.ts";
+import { zaladujSanitize } from "./sanitize.ts";
+await zaladujSanitize();
 import { base64Bytes, cidWHtml, czesci, dekodujSlowa, maZalaczniki, naTekst, nazwaPliku, oczyscHtml, odkoduj, parametr, pokazObrazy, qpBytes, ramka, rozmiarPo, tekstCzesc, zalaczniki } from "./widok.ts";
 
 const te = new TextEncoder(), td = new TextDecoder();

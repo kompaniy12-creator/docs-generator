@@ -2,7 +2,6 @@
 // recognising automatic mail, matching the sender to a client, choosing the person responsible,
 // threads, UID bookkeeping and validation of what the model answered. Tested in logic_test.ts.
 
-import PostalMime from "npm:postal-mime@2.4.4";
 import type { KlientRow } from "../_shared/klienci.ts";
 
 // ---------------------------------------------------------------- mailboxes and settings
@@ -155,6 +154,7 @@ export async function sha256hex(s: string): Promise<string> {
 // deno-lint-ignore no-explicit-any
 type Any = any;
 export async function parseMail(raw: Uint8Array, wlasneDomeny: string[] = ["td-group.pl"]): Promise<Mail> {
+  const { default: PostalMime } = await import("npm:postal-mime@2.4.4"); // loaded on first need, not at boot
   const m: Any = await PostalMime.parse(raw);
   const h: Record<string, string> = {};
   for (const x of m.headers ?? []) { const k = String(x.key).toLowerCase(); if (!(k in h)) h[k] = String(x.value ?? ""); }

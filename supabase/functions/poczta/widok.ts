@@ -10,7 +10,7 @@
 //   3. the page shows that document in <iframe sandbox> WITHOUT allow-scripts and WITHOUT allow-same-origin,
 //      through the srcdoc property — the mail never becomes part of the portal's own DOM.
 
-import sanitizeHtml from "npm:sanitize-html@2.17.0";
+import { sanitizeHtml } from "./sanitize.ts";
 import { type Node, str } from "./imap.ts";
 
 // ---------------------------------------------------------------- header words and parameters

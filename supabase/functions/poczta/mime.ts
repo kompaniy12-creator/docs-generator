@@ -2,7 +2,7 @@
 // Addresses, header values and file names are validated / encoded here, so nothing typed by a person can add a
 // header or a MIME part: CR, LF and other control characters never reach a header.
 
-import sanitizeHtml from "npm:sanitize-html@2.17.0";
+import { sanitizeHtml } from "./sanitize.ts";
 import { htmlToText } from "./logic.ts";
 
 const te = new TextEncoder();

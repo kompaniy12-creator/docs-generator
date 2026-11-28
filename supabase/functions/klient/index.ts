@@ -26,7 +26,6 @@
 // biuro_*) lives in portal.ts — the contract is described there. Files come only with
 // zgloszenie_nowe, as multipart/form-data (fields + up to 3 x `plik`).
 
-import nodemailer from "npm:nodemailer@6.9.14";
 import { BIURO_AKCJE, biuroAkcja, klientAkcja, MAX_BODY, MAX_PLIKOW, okSciezka, type Plik, type Staff } from "./portal.ts";
 import { store } from "./store.ts";
 import { wylaczone } from "../_shared/uprawnienia.ts";
@@ -132,6 +131,8 @@ async function makeLink(k: Konto): Promise<string> {
 }
 async function sendLink(k: Konto, link: string, invitation: boolean) {
   if (!SMTP_PASS) throw new Error("Poczta nie jest skonfigurowana.");
+  // loaded only for a login e-mail: the rest of the client cabinet never needs it
+  const { default: nodemailer } = await import("npm:nodemailer@6.9.14");
   const tr = nodemailer.createTransport({ host: SMTP_HOST, port: SMTP_PORT, secure: true, auth: { user: SMTP_USER, pass: SMTP_PASS } });
   const text = `Dzień dobry,
 

@@ -38,7 +38,6 @@
 
 import { loadKlienciRows } from "../_shared/klienci.ts";
 import { jestWewnetrzny, wczytajWewnetrzne } from "../klienci-baza/wewnetrzne.ts";
-import nodemailer from "npm:nodemailer@6.9.14";
 import { Imap } from "./imap.ts";
 import { ImapZapis } from "./imapw.ts";
 import { type Deps, handle, type Me, type Row, type Store } from "./core.ts";
@@ -189,6 +188,9 @@ const store: Store = {
   async dziennik(row) { await rows("poczta_dostep", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(row) }); },
   async dziennikLicz(kto, od) { return await count(`poczta_dostep?select=id&kto=eq.${e(kto)}&at=gte.${e(od)}`); },
   async dziennikLista(limit) { return await rows(`poczta_dostep?select=at,kto,akcja,skrzynka,folder,uid,msg_hash,czesc,rozmiar,szczegoly&akcja=in.(otwarcie,zalacznik,analiza,zmiana,wstepne)&order=at.desc&limit=${limit}`); },
+  // the badge's counters: mailbox names come from the code (SKRZYNKI), never from the request
+  async liczniki(sk) { return await rows(`poczta_liczniki?select=skrzynka,nieprzeczytane,wiadomosci,uidnext,updated_at,proba_at,blad&skrzynka=in.(${sk.filter((x) => x in SKRZYNKI).join(",")})`); },
+  async licznikZapisz(row) { await rows("poczta_liczniki?on_conflict=skrzynka", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(row) }); },
   async dziennikSprzataj(starsze) { await rows(`poczta_dostep?akcja=in.(lista,foldery)&at=lt.${e(starsze)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); },
   async ktoCo(s, hash) {
     if (!/^[0-9a-f]{32}$/.test(hash)) return [];
@@ -288,6 +290,9 @@ async function ask(req: unknown): Promise<unknown> {
   return JSON.parse(text);
 }
 
+// nodemailer is loaded when a message is really sent (or the login tested), not when the function boots
+const smtpModul = async () => (await import("npm:nodemailer@6.9.14")).default;
+
 const deps: Deps = {
   cronKey: Deno.env.get("CRON_KEY") ?? "", webhookKey: Deno.env.get("POCZTA_WEBHOOK_KEY") ?? "", model: MODEL, modelReady: !!ANTHROPIC_KEY,
   konta: { kadry: !!KONTA.kadry.pass, ksiegowosc: !!KONTA.ksiegowosc.pass },
@@ -307,11 +312,13 @@ const deps: Deps = {
   },
   // the mailbox's own SMTP: the envelope sender is the mailbox, the message is the bytes built in mime.ts
   async smtp(s, koperta, raw) {
+    const nodemailer = await smtpModul();
     const tr = nodemailer.createTransport({ host: SMTP_HOST, port: SMTP_PORT, secure: true, auth: { user: KONTA[s].user, pass: KONTA[s].pass }, connectionTimeout: 20000, socketTimeout: 60000 });
     try { await tr.sendMail({ envelope: { from: koperta.from, to: koperta.to }, raw: raw as Any }); } finally { tr.close(); }
   },
   async smtpSprawdz(s) {
     if (!KONTA[s].pass) return false;
+    const nodemailer = await smtpModul();
     const tr = nodemailer.createTransport({ host: SMTP_HOST, port: SMTP_PORT, secure: true, auth: { user: KONTA[s].user, pass: KONTA[s].pass }, connectionTimeout: 15000 });
     try { await tr.verify(); return true; } finally { tr.close(); }
   },

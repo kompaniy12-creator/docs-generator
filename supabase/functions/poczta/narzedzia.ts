@@ -4,7 +4,7 @@
 //             { action: "odswiez_imap", skrzynka, folder, uidvalidity, po_uid, uids[] }   what changed since the page's cached list
 //             { action: "otwarto_imap", skrzynka, folder, uid }     the real opening of a message that was fetched ahead
 //             { action: "eml_imap" | "zrodlo_imap", skrzynka, folder, uid }   the message as a file / its source as text (capped)
-//             { action: "nieprzeczytane" }                          unread counters of the caller's mailboxes (for the badge)
+//             { action: "nieprzeczytane" }                          unread counters of the caller's mailboxes (for the badge) — liczniki.ts
 //   folders   { action: "folder_utworz", skrzynka, nazwa, rodzic? } { action: "folder_zmien", skrzynka, folder, nazwa }
 //             { action: "folder_usun", skrzynka, folder, potwierdzenie? }   USER folders only; messages go to Trash first
 //             { action: "oproznij", skrzynka, typ: "trash" | "junk", potwierdzenie? }   administrators; the portal's chosen folder only
@@ -17,7 +17,6 @@
 //
 // Every answer of a confirmation kind ({ potwierdz: n }) changes nothing: the page asks the person and calls again.
 
-import PostalMime from "npm:postal-mime@2.4.4";
 import { type Ctx, type Deps, type ImapLike, type ImapZapisLike, type Me, mozeKlucz } from "./core.ts";
 import { type Folder, folderUzytkownika, type Meta, naMutf7, nieWybieralny, typFolderu, withTimeout } from "./imap.ts";
 import { folderPortalu, NAZWY } from "./foldery.ts";
@@ -61,8 +60,8 @@ export function nazwaFolderu(v: unknown, delim: string): string | null {
   return n && n.length <= 60 && !n.includes(delim) && !/[\\/%*"]/.test(n) && n.toUpperCase() !== "INBOX" ? n : null;
 }
 
-const liczniki = new Map<string, { do: number; v: Any }>(); // per running instance, one minute: many open portals, one login to the mail server
-export const zapomnijLiczniki = () => liczniki.clear();
+// the badge's counters live in liczniki.ts (table poczta_liczniki); { action: "nieprzeczytane" } is answered in core.ts
+export { zapomnijLiczniki } from "./liczniki.ts";
 
 // ---------------------------------------------------------------- "Wyślij później": the queue, run by cron
 export async function wyslijZaplanowane(d: Deps, ctx: Ctx): Promise<Any> {
@@ -86,6 +85,7 @@ export async function wyslijZaplanowane(d: Deps, ctx: Ctx): Promise<Any> {
       const full = uid ? await im.fetch(uid, "") : null;
       await im.logout().catch(() => {}); im = null;
       if (!uid || !full) throw new Error("szkic tej wiadomości został usunięty z folderu Robocze");
+      const { default: PostalMime } = await import("npm:postal-mime@2.4.4");
       const m: Any = await PostalMime.parse(full.body);
       const lista = (l: Any) => (Array.isArray(l) ? l : []).map((a: Any) => String(a?.address ?? "")).filter(Boolean);
       const o = r.opcje ?? {};
@@ -112,26 +112,6 @@ export async function wyslijZaplanowane(d: Deps, ctx: Ctx): Promise<Any> {
 export async function narzedzia(d: Deps, me: Me, ctx: Ctx, body: Any): Promise<Out> {
   const teraz = () => new Date(d.now()).toISOString();
   const limit = async () => (await d.store.dziennikLicz(me.email, new Date(d.now() - 60000).toISOString())) >= NA_MINUTE;
-
-  // ------------------------------------------------------------ unread counters for the badge
-  if (body.action === "nieprzeczytane") {
-    const moje = (Object.keys(SKRZYNKI) as Skrzynka[]).filter((s) => moze(me, s) && d.konta[s]);
-    const out: Any = {};
-    let razem = 0;
-    for (const s of moje) {
-      let c = liczniki.get(s);
-      if (!c || c.do <= d.now()) {
-        if (await limit()) return { status: 429, body: { error: "Za dużo zapytań do skrzynki — odczekaj minutę." } };
-        await d.store.dziennik({ kto: me.email, akcja: "foldery", skrzynka: s, folder: null });
-        let im: ImapLike | null = null;
-        try { im = await d.imap(s); const st = await withTimeout(im.status("INBOX"), 20000, "przekroczono czas"); c = { do: d.now() + 60000, v: { nieprzeczytane: st.unseen, wiadomosci: st.messages, uidnext: st.uidnext } }; liczniki.set(s, c); }
-        catch (e) { console.error("poczta liczniki", blad(e)); c = undefined; }
-        finally { if (im) await im.logout().catch(() => {}); }
-      }
-      if (c) { out[s] = { adres: SKRZYNKI[s].adres, ...c.v }; razem += Number(c.v.nieprzeczytane) || 0; }
-    }
-    return { status: 200, body: { skrzynki: out, razem } };
-  }
 
   const s = body.skrzynka;
   if (!isSkrzynka(s) || !moze(me, s)) return { status: 403, body: { error: "Brak dostępu do tej skrzynki." } };

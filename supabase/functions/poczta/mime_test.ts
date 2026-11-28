@@ -2,6 +2,8 @@
 // Outgoing mail: the message built here is parsed back with the same parser that reads incoming mail.
 import { assert, assertEquals, assertThrows } from "jsr:@std/assert@1";
 import PostalMime from "npm:postal-mime@2.4.4";
+import { zaladujSanitize } from "./sanitize.ts";
+await zaladujSanitize();
 import { adres, adresy, adresyZNaglowka, budujMime, cytat, nazwaAdres, nazwaPlikuWych, oczyscWychodzacy, slowo, sprawdzZalacznik, tekstZHtml, tematOdp, type Wiadomosc } from "./mime.ts";
 
 const te = new TextEncoder(), td = new TextDecoder();

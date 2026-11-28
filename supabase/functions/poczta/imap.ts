@@ -359,7 +359,7 @@ export class Imap {
 }
 
 export function withTimeout<T>(p: Promise<T>, ms: number, msg: string): Promise<T> {
-  let t: number | undefined;
+  let t: ReturnType<typeof setTimeout> | undefined;
   const timer = new Promise<never>((_, rej) => { t = setTimeout(() => rej(new Error(msg)), ms); });
   return Promise.race([p, timer]).finally(() => clearTimeout(t)) as Promise<T>;
 }

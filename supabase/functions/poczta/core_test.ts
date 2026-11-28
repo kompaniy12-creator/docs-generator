@@ -27,7 +27,7 @@ export function swiat(o: { ust?: Any; box?: FakeMsg[]; uidvalidity?: number; odp
   let ust: Any = o.ust ?? {}, seq = 0, locked = false;
   const tab: Record<string, Any[]> = {};
   const pasuje = (r: Any, f: Record<string, string>) => Object.entries(f).every(([k, v]) => String(r[k]) === String(v));
-  const w = { tab, rows, tasks, stan, asks: [] as Any[], log: [] as Any[], sent: [] as Any[], podpisy: {} as Record<string, string>, smtp: [] as { s: string; koperta: Any; raw: Uint8Array }[], bg: [] as Promise<unknown>[], now: o.now ?? Date.parse("2026-10-09T09:30:00Z"), servers: [] as FakeServer[], box: o.box ?? [], uidvalidity: o.uidvalidity ?? 7, me: o.me === undefined ? { email: "szef@td.example", admin: true, sekcje: null, wyl: [] } as Me : o.me, get ust() { return ust; } };
+  const w = { tab, rows, tasks, stan, asks: [] as Any[], log: [] as Any[], sent: [] as Any[], podpisy: {} as Record<string, string>, smtp: [] as { s: string; koperta: Any; raw: Uint8Array }[], bg: [] as Promise<unknown>[], now: o.now ?? Date.parse("2026-10-09T09:30:00Z"), servers: [] as FakeServer[], liczniki: {} as Record<string, Any>, licznikiBlad: false, box: o.box ?? [], uidvalidity: o.uidvalidity ?? 7, me: o.me === undefined ? { email: "szef@td.example", admin: true, sekcje: null, wyl: [] } as Me : o.me, get ust() { return ust; } };
   const id = () => `00000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`;
   const store: Store = {
     ustawienia: () => Promise.resolve(ust),
@@ -62,6 +62,8 @@ export function swiat(o: { ust?: Any; box?: FakeMsg[]; uidvalidity?: number; odp
     dziennikLicz: (kto, od) => Promise.resolve(w.log.filter((r) => r.kto === kto && r.at >= od).length),
     dziennikLista: (n) => Promise.resolve(w.log.filter((r) => ["otwarcie", "zalacznik", "analiza"].includes(r.akcja)).slice(-n).reverse()),
     dziennikSprzataj: () => Promise.resolve(),
+    liczniki: (sk) => { if (w.licznikiBlad) return Promise.reject(new Error("relation does not exist")); return Promise.resolve(sk.filter((x) => w.liczniki[x]).map((x) => ({ ...w.liczniki[x] }))); },
+    licznikZapisz: (r) => { if (w.licznikiBlad) return Promise.reject(new Error("relation does not exist")); w.liczniki[r.skrzynka] = { nieprzeczytane: null, wiadomosci: null, uidnext: null, updated_at: null, proba_at: null, blad: null, ...(w.liczniki[r.skrzynka] ?? {}), ...r }; return Promise.resolve(); },
     ktoCo: (s, hash) => Promise.resolve([...w.log.filter((r) => r.skrzynka === s && r.msg_hash === hash && ["otwarcie", "zalacznik"].includes(r.akcja)).map((r) => ({ kto: r.kto, akcja: r.akcja, at: r.at })), ...w.sent.filter((r) => r.skrzynka === s && r.odp_hash === hash && r.wynik === "wyslano").map((r) => ({ kto: r.kto, akcja: r.odp_tryb === "forward" ? "przekazanie" : "odpowiedz", at: r.at }))]),
     wyslaneClaim: (r) => { if (w.sent.some((x) => x.klucz === r.klucz)) return Promise.resolve(null); w.sent.push({ id: w.sent.length + 1, at: new Date(w.now).toISOString(), ...r }); return Promise.resolve(w.sent.length); },
     wyslanePatch: (i, p) => { Object.assign(w.sent[i - 1], p); return Promise.resolve(); },
@@ -917,6 +919,7 @@ Deno.test("conversation, 'zajmuję się tym' and internal notes: one task per me
 
 // ================================================================ the mail client proper (narzedzia.ts)
 import { chwilaWarszawa, nazwaFolderu, zapomnijLiczniki } from "./narzedzia.ts";
+import { type Licznik, PONOW_MS, stan, SWIEZY_MS, WAZNY_MS, wazny } from "./liczniki.ts";
 import { odpZNaglowka } from "./mime.ts";
 import { mutf7, naMutf7 } from "./imap.ts";
 const SZEF: Me = { email: "szef@td.example", admin: true, sekcje: null, wyl: [] };
@@ -1131,18 +1134,107 @@ Deno.test("message tools: a message fetched ahead is logged as such and its real
   assertEquals([typeof zr.body.zrodlo, zr.body.zrodlo.startsWith("From: Nadawca 1"), w.log.slice(-1)[0].akcja], ["string", true, "otwarcie"]);
   for (const a of ["otwarto_imap", "eml_imap", "zrodlo_imap"]) { assertEquals((await f(a, { uid: 99 })).status, 404, a); assertEquals((await f(a, { uid: "1:*" })).status, 400, a); assertEquals((await f(a, { uid: 1, folder: "Nie-ma" })).status, 400, a); assertEquals((await post({ action: a, skrzynka: "ksiegowosc", folder: "INBOX", uid: 1 })).status, 403, a); }
   assertEquals(im.zmiany.length, 0);
-  // the badge: only the caller's mailboxes, one login per minute however many portals are open
+  // the badge: only the caller's mailboxes; counted once and kept in the table however many portals are open
   zapomnijLiczniki();
+  const logPrzed = w.log.length;
   const n1 = await post({ action: "nieprzeczytane" });
   assertEquals([n1.body, im.calls.filter((c) => c === "STATUS INBOX").length], [{ skrzynki: { kadry: { adres: "kadry@td-group.pl", nieprzeczytane: 1, wiadomosci: 2, uidnext: 1 } }, razem: 1 }, 1]);
+  assertEquals([w.liczniki.kadry.nieprzeczytane, w.liczniki.kadry.updated_at], [1, new Date(w.now).toISOString()]);
   await post({ action: "nieprzeczytane" });
   assertEquals(im.calls.filter((c) => c === "STATUS INBOX").length, 1);
   w.now += 61000;
   w.me = SZEF;
-  assertEquals([Object.keys((await post({ action: "nieprzeczytane" })).body.skrzynki), im.calls.filter((c) => c === "STATUS INBOX").length], [["kadry", "ksiegowosc"], 3]);
+  // kadry is still fresh (under 5 minutes), ksiegowosc has no row yet: only that one is counted
+  assertEquals([Object.keys((await post({ action: "nieprzeczytane" })).body.skrzynki), im.calls.filter((c) => c === "STATUS INBOX").length], [["kadry", "ksiegowosc"], 2]);
+  // a counter poll is not reading mail: nothing goes into the access log
+  assertEquals(w.log.length, logPrzed);
   w.me = null;
   assertEquals((await post({ action: "nieprzeczytane" })).status, 403);
   zapomnijLiczniki();
+});
+
+Deno.test("badge counters: the table first; a stale row is counted again (behind the answer, or live), failures are not retried at once; marking a message updates it; the cron counts all", async () => {
+  const { post, w, im, d } = pisz({}, { ...FOLDERY, INBOX: [bmsg(1), bmsg(2), bmsg(3, { flagi: ["\\Seen"] })] });
+  const statusy = () => im.calls.filter((c) => c === "STATUS INBOX").length;
+  const iso = (ms: number) => new Date(w.now - ms).toISOString();
+  const wiersz = (o: Any = {}) => ({ skrzynka: "kadry", nieprzeczytane: 7, wiadomosci: 9, uidnext: 50, updated_at: iso(60000), proba_at: iso(60000), blad: null, ...o });
+  const badge = async () => (await post({ action: "nieprzeczytane" })).body;
+  const logPrzed = w.log.length;
+  zapomnijLiczniki();
+
+  // fresh row (written by the cron a minute ago): served as it is, the mailbox is not asked
+  w.liczniki.kadry = wiersz();
+  assertEquals([await badge(), statusy()], [{ skrzynki: { kadry: { adres: "kadry@td-group.pl", nieprzeczytane: 7, wiadomosci: 9, uidnext: 50 } }, razem: 7 }, 0]);
+
+  // 6 minutes old: the old number at once, the mailbox counted behind the answer
+  w.liczniki.kadry = wiersz({ updated_at: iso(6 * 60000), proba_at: iso(6 * 60000) });
+  assertEquals([(await badge()).razem, w.bg.length], [7, 1]);
+  await Promise.all(w.bg.splice(0));
+  assertEquals([statusy(), w.liczniki.kadry.nieprzeczytane, w.liczniki.kadry.updated_at], [1, 2, iso(0)]);
+  assertEquals((await badge()).razem, 2);
+  assertEquals(statusy(), 1);
+
+  // 20 minutes old (the night, no scheduler): counted live before the answer
+  zapomnijLiczniki();
+  w.liczniki.kadry = wiersz({ updated_at: iso(20 * 60000), proba_at: iso(20 * 60000) });
+  assertEquals([(await badge()).razem, statusy(), w.bg.length], [2, 2, 0]);
+
+  // the mailbox cannot be asked: the last number (under an hour) stays, the failure is noted, no new login for a minute
+  zapomnijLiczniki();
+  const imap = d.imap;
+  let logowania = 0;
+  d.imap = () => { logowania++; return Promise.reject(new Error("imap: connection refused")); };
+  w.liczniki.kadry = wiersz({ updated_at: iso(20 * 60000), proba_at: iso(20 * 60000) });
+  assertEquals([(await badge()).razem, logowania, w.liczniki.kadry.blad, w.liczniki.kadry.proba_at, w.liczniki.kadry.nieprzeczytane], [7, 1, "imap: connection refused", iso(0), 7]);
+  assertEquals([(await badge()).razem, logowania], [7, 1]);
+  zapomnijLiczniki(); // another instance of the function: the table says an attempt was made a moment ago
+  assertEquals([(await badge()).razem, logowania], [7, 1]);
+  w.now += 61000;
+  assertEquals([(await badge()).razem, logowania], [7, 2]);
+  // too old to be shown: the mailbox is left out, as before when it could not be counted
+  zapomnijLiczniki();
+  w.liczniki.kadry = wiersz({ updated_at: iso(2 * 3600000), proba_at: iso(2 * 3600000) });
+  assertEquals([await badge(), logowania], [{ skrzynki: {}, razem: 0 }, 3]);
+  d.imap = imap;
+
+  // the table does not exist yet (function deployed before the migration): counted live, kept in memory for 5 minutes
+  zapomnijLiczniki();
+  w.licznikiBlad = true;
+  const przed = statusy();
+  assertEquals([(await badge()).razem, (await badge()).razem, statusy() - przed], [2, 2, 1]);
+  w.licznikiBlad = false;
+
+  // a person marks a message read: counted again on the same connection before the answer
+  w.liczniki.kadry = wiersz();
+  const flagi = im.flagi;
+  im.flagi = (uids: number[], dodaj: boolean, fl: string[]) => { for (const m of im.folders.INBOX) if (uids.includes(m.uid)) m.flagi = dodaj ? [...m.flagi, ...fl] : m.flagi.filter((x) => !fl.includes(x)); return flagi(uids, dodaj, fl); };
+  const r = await post({ action: "akcja_imap", skrzynka: "kadry", folder: "INBOX", uids: [1], co: "przeczytane" });
+  assertEquals([r.body.ok, w.liczniki.kadry.nieprzeczytane, w.liczniki.kadry.updated_at], [true, 1, iso(0)]);
+  assertEquals((await badge()).razem, 1);
+  // the change itself is logged (accountability), the counting is not
+  assertEquals(w.log.slice(logPrzed).map((x) => x.akcja), ["zmiana"]);
+
+  // the scheduler: its key only; every configured mailbox, numbers only, nothing in the access log
+  assertEquals((await post({ action: "liczniki_odswiez" })).status, 403);
+  w.me = null;
+  assertEquals((await post({ action: "liczniki_odswiez" }, { "x-cron-key": "zly" })).status, 403);
+  delete w.liczniki.ksiegowosc;
+  const c = await post({ action: "liczniki_odswiez" }, { "x-cron-key": CRONKEY });
+  assertEquals([c.status, c.body], [200, { ok: true, liczniki: { kadry: { nieprzeczytane: 1 }, ksiegowosc: { nieprzeczytane: 1 } } }]);
+  assertEquals([w.liczniki.ksiegowosc.updated_at, w.log.slice(logPrzed).length], [iso(0), 1]);
+  d.konta.ksiegowosc = false;
+  assertEquals(Object.keys((await post({ action: "liczniki_odswiez" }, { "x-cron-key": CRONKEY })).body.liczniki), ["kadry"]);
+  zapomnijLiczniki();
+});
+
+Deno.test("badge counters: what to do with a stored row", () => {
+  const now = Date.parse("2026-10-09T09:30:00Z"), iso = (ms: number) => new Date(now - ms).toISOString();
+  const r = (u: number | null, p: number | null, n: number | null = 3): Licznik => ({ skrzynka: "kadry", nieprzeczytane: n, wiadomosci: 5, uidnext: 9, updated_at: u == null ? null : iso(u), proba_at: p == null ? null : iso(p), blad: null });
+  assertEquals([stan(undefined, now), stan(r(null, null), now), stan(r(60000, 60000), now), stan(r(SWIEZY_MS + 1, SWIEZY_MS + 1), now), stan(r(SWIEZY_MS + 1, 1000), now), stan(r(1000, 1000, null), now), stan(r(1000, PONOW_MS + 1, null), now)],
+    ["odswiez", "odswiez", "swiezy", "odswiez", "czekaj", "czekaj", "odswiez"]);
+  // a time far in the future (a broken clock) is not "fresh"
+  assertEquals(stan(r(-10 * 60000, -10 * 60000), now), "odswiez");
+  assertEquals([wazny(r(WAZNY_MS - 1, 0), now), wazny(r(WAZNY_MS + 1, 0), now), wazny(r(1000, 0, null), now), wazny(undefined, now)], [true, false, false, false]);
 });
 
 // =============================================================== Uprawnienia szczegółowe (portal_wylaczone)

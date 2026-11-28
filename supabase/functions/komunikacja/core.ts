@@ -6,7 +6,6 @@
 // a member of those groups. A token is read here and goes nowhere but the request address: never to a
 // log, an answer or the database; a network error is never printed (its text may quote the address).
 
-import nodemailer from "npm:nodemailer@6.9.14";
 import { firstMail, loadKlienciRows } from "../_shared/klienci.ts";
 import { jestWewnetrzny, zbior } from "../klienci-baza/wewnetrzne.ts";
 import { pierwszyNumer, wGodzinach } from "../sms/logic.ts";
@@ -61,6 +60,8 @@ export const zal = {
   spij: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
   teraz: () => new Date(),
   poczta: async (m: { to: string; subject: string; text: string }): Promise<string> => {
+    // loaded when a message is really sent: this module is also imported by klient (the client cabinet)
+    const { default: nodemailer } = await import("npm:nodemailer@6.9.14");
     const tr = nodemailer.createTransport({ host: SMTP_HOST, port: SMTP_PORT, secure: true, auth: { user: SMTP_USER, pass: SMTP_PASS } });
     const w = await tr.sendMail({ from: `TD Consulting Group <${SMTP_USER}>`, ...m });
     return String(w?.messageId ?? "");

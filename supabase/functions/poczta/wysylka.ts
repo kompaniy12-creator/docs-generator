@@ -21,6 +21,7 @@ import { DARMOWE, isSkrzynka, parseMail, plData, poczatekDnia, sha256hex, SKRZYN
 import { type Folder, type Meta, nieWybieralny, withTimeout } from "./imap.ts";
 import { folderPortalu, type Typ } from "./foldery.ts";
 import { type Flaga } from "./imapw.ts";
+import { poZmianie } from "./liczniki.ts";
 import { type Czesc, czesci, naTekst, nazwaPliku, odkoduj, oczyscHtml, rozmiarPo, tekstCzesc, zalaczniki as zalCzesci, base64Bytes } from "./widok.ts";
 import { adresy, adresyZNaglowka, bezCtl, budujMime, cytat, idOk, MAX_INLINE, MAX_INLINE_N, MAX_ZAL_RAZEM, nazwaPlikuWych, nowyId, oczyscWychodzacy, odpNaglowek, sprawdzZalacznik, tekstNaHtml, tekstZHtml, tematOdp, type Zal } from "./mime.ts";
 
@@ -111,6 +112,8 @@ export async function pisanie(d: Deps, me: Me, ctx: Ctx, body: Any): Promise<Out
       await im.wybierz(src);
       if (flagi[co]) await im.flagi(uids, flagi[co][0], [flagi[co][1]]); else if (co === "kopiuj") await im.kopiuj(uids, cel!); else await im.przenies(uids, cel!);
       for (const uid of uids) await d.store.dziennik({ kto: me.email, akcja: "zmiana", skrzynka: s, folder: src.raw.slice(0, 300), uid, szczegoly: (co + (cel ? " -> " + cel.raw : "")).slice(0, 300) });
+      // the menu's badge: counted again on this connection before the answer (the page refreshes the badge right after)
+      await poZmianie(d, s, im);
       return { status: 200, body: { ok: true, ile: uids.length, cel: cel?.raw ?? null } };
     }
 
