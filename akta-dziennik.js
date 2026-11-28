@@ -9,8 +9,9 @@
   var SKANY = 'https://dpfxwkxpzqqjtmgqwozw.supabase.co/functions/v1/skany';
   var AKCJE = [['otwarto', 'podgląd'], ['pobrano', 'pobranie'], ['pobrano_teczke', 'pobranie teczki'], ['dodano', 'dodanie'], ['przyjeto', 'przyjęcie ze skanu'],
     ['przeniesiono', 'przeniesienie'], ['usunieto', 'usunięcie'], ['rozdzielono', 'podział skanu na dokumenty'], ['podczesc_utworzona', 'nowa podczęść'],
-    ['podczesc_zmieniona', 'zmiana podczęści'], ['podczesc_usunieta', 'usunięcie podczęści']];
-  var KOLOR = { otwarto: 'p-grey', pobrano: 'p-navy', pobrano_teczke: 'p-navy', usunieto: 'p-red', podczesc_usunieta: 'p-red', przeniesiono: 'p-amber' };
+    ['podczesc_zmieniona', 'zmiana podczęści'], ['podczesc_usunieta', 'usunięcie podczęści'],
+    ['okres_zmieniony', 'okres przechowywania'], ['teczka_zniszczona', 'zniszczenie teczki'], ['teczka_wydana', 'wydanie teczki'], ['teczka_niepelna', 'niszczenie teczki — przerwane']];
+  var KOLOR = { otwarto: 'p-grey', pobrano: 'p-navy', pobrano_teczke: 'p-navy', usunieto: 'p-red', podczesc_usunieta: 'p-red', teczka_zniszczona: 'p-red', teczka_wydana: 'p-amber', teczka_niepelna: 'p-red', przeniesiono: 'p-amber' };
   function esc(s) { return (s == null ? '' : String(s)).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   var CZAS = new Intl.DateTimeFormat('pl-PL', { timeZone: 'Europe/Warsaw', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
   function czas(at) { var t = Date.parse(at); return isNaN(t) ? '' : CZAS.format(new Date(t)); }

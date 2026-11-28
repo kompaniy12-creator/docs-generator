@@ -542,8 +542,13 @@ export const DZIENNIK: Record<string, string> = {
   otwarto: "podgląd", pobrano: "pobranie", pobrano_teczke: "pobranie teczki", dodano: "dodanie", przyjeto: "przyjęcie ze skanu",
   przeniesiono: "przeniesienie", usunieto: "usunięcie", rozdzielono: "podział skanu na dokumenty",
   podczesc_utworzona: "nowa podczęść", podczesc_zmieniona: "zmiana podczęści", podczesc_usunieta: "usunięcie podczęści",
+  okres_zmieniony: "okres przechowywania", teczka_zniszczona: "zniszczenie teczki", teczka_wydana: "wydanie teczki", teczka_niepelna: "niszczenie teczki — przerwane",
 };
 export const DOSTEP = ["otwarto", "pobrano", "pobrano_teczke"], DOSTEP_LAT = 3;
+/** A destruction / handing over of a whole file holds its row (akta_przechowanie.niszczenie_at) this long. */
+export const BLOKADA_MS = 15 * 60000;
+export const zablokowana = (at: unknown, teraz = Date.now()) => typeof at === "string" && Date.parse(at) > teraz - BLOKADA_MS;
+const OKRES_POLA: Record<string, string> = { koniec: "data ustania", okres: "okres", ria_rok: "rok RIA", wstrzymanie: "wstrzymanie", wstrzymanie_powod: "powód wstrzymania", wstrzymanie_od: "wstrzymano od", postepowanie_koniec: "koniec postępowania", zawiadomiono: "doręczenie zawiadomienia", wniosek_wydania: "wniosek o wydanie" };
 export type WierszDziennika = { at: string; kto: string; akcja: string; opis: string; osoby: { id: string; nazwa: string }[]; dokumenty: { id: string; nazwa: string; usuniety: boolean }[]; szczegoly: string };
 /** One entry of the trail as a row of the log: whose files, which documents (their present names; a removed document
  *  by the name the deletion noted, or as "dokument usunięty"). `docs`: id -> { nazwa, worker_id }, `osoby`: id -> name. */
@@ -566,6 +571,9 @@ export function wierszDziennika(w: Any, docs: Map<string, Any>, osoby: Map<strin
     const zP = i.na && "podczesc" in i.na ? (i.na.podczesc ? `do podczęści ${i.na.podczesc}` : "poza podczęść") : "";
     szczegoly = [zO, zC, zP, i.droga === "zrodlo" ? "oryginał skanu za dokumentami" : ""].filter(Boolean).join(" · ");
   } else if (w.akcja.startsWith("podczesc_")) szczegoly = `część ${cz(i.czesc)}${i.nr ?? ""}` + (w.akcja === "podczesc_usunieta" ? ` · usunięto plików: ${i.dokumentow ?? 0}${i.przed_terminem ? " · przed terminem" : ""}` : "");
+  else if (w.akcja === "teczka_zniszczona" || w.akcja === "teczka_wydana") szczegoly = `protokół ${i.protokol ?? "—"} · dokumentów: ${i.dokumentow ?? 0}`;
+  else if (w.akcja === "teczka_niepelna") szczegoly = `usunięto: ${i.usunieto ?? 0} · zostało: ${i.nieusuniete ?? 0}`;
+  else if (w.akcja === "okres_zmieniony") szczegoly = (Array.isArray(i.pola) ? i.pola.map((k: string) => OKRES_POLA[k] ?? k).join(", ") : "") + (i.wstrzymanie !== undefined ? ` · wstrzymanie: ${i.wstrzymanie === "strona" ? "strona postępowania" : i.wstrzymanie === "wiadomosc" ? "wiadomość o sprawie" : "zdjęte"}` : "");
   else if (w.akcja === "pobrano_teczke" || (w.akcja !== "usunieto" && ids.length > 1)) szczegoly = `dokumentów: ${i.dokumentow ?? ids.length}`;
   else if (i.czesc) szczegoly = `część ${cz(i.czesc)}`;
   return { at: w.at, kto: String(w.kto ?? ""), akcja: w.akcja, opis: DZIENNIK[w.akcja], osoby: [...osobyId].map((id) => ({ id, nazwa: nazwa(id) || "—" })), dokumenty, szczegoly };

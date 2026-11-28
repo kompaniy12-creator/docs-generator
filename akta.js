@@ -47,7 +47,7 @@
   var KOL = 'id,path,nazwa,mime,rozmiar,status,nip,firma,worker_id,worker_name,czesc,rodzaj,data_dok,strony,uwagi,created_at,rodzic,zakres,sprawdzil,podczesc,typ:spis->0->>typ,wazny_do:spis->0->>wazny_do,podzial:ai->podzial->czesci';
 
   var rows = [], pcs = [], workers = [], kompl = null, tab = 'teczki', me = '', editing = null, picked = null, zHasha = false, wanted = null;
-  var ex = { q: '', braki: false, terminy: false, open: {}, sel: null, lista: [], otwarty: null, zazn: {}, dq: '', rok: '', mies: '', sort: 'chron', msg: '', glowa: '' };
+  var ex = { q: '', braki: false, terminy: false, zniszcz: false, open: {}, sel: null, lista: [], otwarty: null, zazn: {}, dq: '', rok: '', mies: '', sort: 'chron', msg: '', glowa: '' };
 
   // Uprawnienia szczegółowe (portal-shell.js: PortalUpr): buttons of a switched-off function carry data-upr and are
   // hidden by the shell; the page asks before what it does on its own
@@ -103,6 +103,8 @@
   }
   async function wczytajKompl() {
     try { var k = await wolaj(SKANY, { action: 'kompletnosc', pelna: true }); kompl = k && k.firmy ? k : kompl; } catch (e) { /* the tree works without the marks */ }
+    // how long each file is kept and whether its time has come (akta-przechowanie.js)
+    if (window.AktaPrzechowanie) await window.AktaPrzechowanie.wczytaj();
   }
   /** Short-lived addresses of documents: { id: url }. From `skany` (logged); before that function is redeployed,
    *  signed here as before. */
@@ -241,9 +243,11 @@
       '<small>' + [r.data_dok && 'z dnia ' + pl(r.data_dok), r.strony && r.strony + ' str.', 'plik: ' + esc(r.nazwa), 'wgrano ' + pl(r.created_at)].filter(Boolean).join(' · ') + '</small>' +
       (inside ? '<small>W środku: ' + inside + '</small>' : '') + (r.uwagi ? '<small style="color:#92400e">Uwaga: ' + esc(r.uwagi) + '</small>' : '') + '</div>' +
       '<div class="acts"><span class="pill ' + st[1] + '">' + st[0] + '</span><button type="button" class="mini" data-a="view">Zobacz</button>' +
-      '<button type="button" class="mini' + (r.status === 'do_sprawdzenia' || r.status === 'blad' ? ' ok' : '') + '" data-a="edit" data-upr="kadry.akta.edycja">Przypisz</button>' +
+      (r.status === 'do_sprawdzenia' || r.status === 'blad' ? '<button type="button" class="mini ok" data-a="edit" data-upr="kadry.akta.edycja">Przypisz</button>' : '') +
+      '<span class="ps-more" data-ps-more="Akcje skanu">' +
+      (r.status === 'do_sprawdzenia' || r.status === 'blad' ? '' : '<button type="button" class="mini" data-a="edit" data-upr="kadry.akta.edycja">Przypisz</button>') +
       (r.status === 'blad' || r.status === 'nowy' ? '<button type="button" class="mini" data-a="again" data-upr="kadry.akta.ai">Odczytaj ponownie</button>' : '') +
-      '<button type="button" class="mini del" data-a="del" data-upr="kadry.akta.usun">Usuń</button></div></div>';
+      '<button type="button" class="mini del" data-a="del" data-upr="kadry.akta.usun">Usuń</button></span></div></div>';
   }
   function rysujSprawdzenie() {
     var l = doSprawdzenia();
@@ -368,6 +372,7 @@
   function pasuje(w) {
     if (ex.braki && !w.braki) return false;
     if (ex.terminy && !w.terminy) return false;
+    if (ex.zniszcz && !(PZ() && PZ().doZniszczenia(w.id))) return false;
     return !ex.q || ex.q.split(/\s+/).every(function (s) { return w.tekst.indexOf(s) !== -1; });
   }
   function trafiaDok(d) { if (!ex.q) return false; var t = tekstDok(d); return ex.q.split(/\s+/).some(function (s) { return t.indexOf(s) !== -1; }); }
@@ -395,7 +400,7 @@
   function lisc(k) { return /^[ps]\|/.test(k); } // a part or a sub-part: nothing to open below it
   function rysujTeczki() {
     M = model();
-    var filtr = !!(ex.q || ex.braki || ex.terminy);
+    var filtr = !!(ex.q || ex.braki || ex.terminy || ex.zniszcz);
     // the first time: firms open when there are few; a person asked for in the address is shown
     if (ex.open._init !== true) { ex.open._init = true; if (M.length <= 4) M.forEach(function (f) { ex.open['f|' + f.key] = true; }); }
     if (ex.sel && ex.sel.w && !ex.sel.f) { M.forEach(function (f) { if (f.w[ex.sel.w]) { ex.sel.f = f.key; ex.open['f|' + f.key] = true; ex.open['w|' + ex.sel.w] = true; } }); }
@@ -408,7 +413,7 @@
       if (!fo) return;
       os.forEach(function (w) {
         var wk = 'w|' + w.id, wo = !!ex.open[wk];
-        h.push('<div class="ti l2' + (sk === wk ? ' on' : '') + '" role="treeitem" aria-level="2" aria-expanded="' + wo + '" aria-selected="' + (sk === wk) + '" tabindex="-1" data-tk="' + esc(wk) + '" data-f="' + esc(f.key) + '"><span class="tw">' + (w.czesci.length ? (wo ? '▾' : '▸') : '') + '</span>' + mk(w.stan) + '<span class="tn">' + esc(w.nazwa) + (w.k && w.k.status === 'archiwum' ? ' <small>(archiwum)</small>' : '') + '</span><span class="tc">' + w.docs.length + '</span></div>');
+        h.push('<div class="ti l2' + (sk === wk ? ' on' : '') + '" role="treeitem" aria-level="2" aria-expanded="' + wo + '" aria-selected="' + (sk === wk) + '" tabindex="-1" data-tk="' + esc(wk) + '" data-f="' + esc(f.key) + '"><span class="tw">' + (w.czesci.length ? (wo ? '▾' : '▸') : '') + '</span>' + mk(w.stan) + '<span class="tn">' + esc(w.nazwa) + (w.k && w.k.status === 'archiwum' ? ' <small>(archiwum)</small>' : '') + (PZ() ? PZ().znaczek(w.id) : '') + '</span><span class="tc">' + w.docs.length + '</span></div>');
         if (!wo) return;
         w.czesci.forEach(function (c) {
           var pk = 'p|' + w.id + '|' + c.cz;
@@ -481,6 +486,7 @@
   $('exQ').addEventListener('input', function () { ex.qRaw = this.value.trim(); ex.q = norm(ex.qRaw); rysujTeczki(); });
   $('fBraki').addEventListener('change', function () { ex.braki = this.checked; rysujTeczki(); });
   $('fTerminy').addEventListener('change', function () { ex.terminy = this.checked; rysujTeczki(); });
+  $('fZniszcz').addEventListener('change', function () { ex.zniszcz = this.checked; ex.glowa = ''; rysujTeczki(); });
 
   // ---------------- Teczki: the right pane ----------------
   var moznaEdytowac = function () { return uprMoze('kadry.akta.edycja'); }, moznaDodac = function () { return uprMoze('kadry.akta.dodaj'); };
@@ -492,7 +498,7 @@
     return '<div class="dr' + (ex.otwarty === d.id ? ' on' : '') + (z ? ' zaz' : '') + (trafiaDok(d) ? ' hit' : '') + '" data-id="' + d.id + '" tabindex="0" draggable="true" aria-label="' + esc(d._nr + '. ' + nazwa) + '">' +
       '<input type="checkbox" class="cb" data-cb="' + d.id + '"' + (z ? ' checked' : '') + ' aria-label="Zaznacz: ' + esc(nazwa) + '" tabindex="-1" />' +
       '<span class="nr" title="Numer w części (§ 4 ust. 1)">' + (d._nr || '') + '.</span><div class="n"><b>' + esc(nazwa) + '</b><small>' + [opis, d.data_dok ? 'z dnia ' + pl(d.data_dok) : 'bez daty', d.strony && d.strony + ' str.', d.uwagi && esc(d.uwagi)].filter(Boolean).join(' · ') + '</small></div>' +
-      termin + '<span class="acts"><button type="button" class="mini" data-d="pobierz">Pobierz</button><button type="button" class="mini" data-d="przenies" data-upr="kadry.akta.edycja">Przenieś</button><button type="button" class="mini" data-d="edit" data-upr="kadry.akta.edycja">Zmień</button><button type="button" class="mini del" data-d="del" data-upr="kadry.akta.usun">Usuń</button></span></div>';
+      termin + '<span class="acts"><span class="ps-more" data-ps-more="Akcje dokumentu ' + esc(nazwa) + '"><button type="button" class="mini" data-d="pobierz">Pobierz</button><button type="button" class="mini" data-d="przenies" data-upr="kadry.akta.edycja">Przenieś</button><button type="button" class="mini" data-d="edit" data-upr="kadry.akta.edycja">Zmień</button><button type="button" class="mini del" data-d="del" data-upr="kadry.akta.usun">Usuń</button></span></span></div>';
   }
   function braki(pz) {
     var l = pz.filter(function (x) { return x.stan !== 'jest' && (x.poziom === 'wymagany' || x.stan !== 'brak'); });
@@ -546,6 +552,8 @@
     if (!z.f) {
       var docs = rows.filter(function (r) { return r.status === 'przypisany'; }), osob = M.reduce(function (s, f) { return s + f.osoby.length; }, 0);
       if (ex.q) return okruszki(z) + '<div class="ex-h"><h2>Wyniki wyszukiwania</h2></div>' + filtryHtml(docs) + bulkHtml() + msg;
+      if (ex.zniszcz && PZ()) return okruszki(z) + '<div class="ex-h"><h2>Teczki do zniszczenia</h2><span class="hint">' + PZ().ileDoZniszczenia() + ' teczek</span></div>' +
+        '<p class="hint">Teczki, których okres przechowywania i termin na odbiór minęły (art. 94 pkt 9b, art. 94⁶–94⁷ KP), oraz te, przy których trzeba zawiadomić byłego pracownika o odbiorze (art. 94⁴ pkt 2 KP). Portal niczego nie niszczy sam — każdą teczkę niszczy się albo wydaje osobno, po sprawdzeniu dat.</p>' + msg;
       return okruszki(z) + '<div class="ex-h"><h2>Teczki pracowników</h2>' + (docs.length ? '<span class="hint">' + M.length + ' firm · ' + osob + ' os. · ' + docs.length + ' dok.</span>' : '') + '</div>' +
         '<p class="hint">' + (docs.length ? 'Wybierz firmę, pracownika albo część akt po lewej (↑ ↓ ← → też działają) albo wpisz w wyszukiwarkę rodzaj dokumentu — znajdzie go we wszystkich teczkach. W liście: Spacja zaznacza, Enter otwiera podgląd; ← → w podglądzie przechodzą między dokumentami. Pliki przeciągnięte na pracownika lub część w drzewie trafiają prosto tam.' : 'Nie ma jeszcze dokumentów w teczkach. Wgraj skany — portal sam je odczyta i ułoży — albo dodaj pliki prosto do teczki wybranej osoby.') + '</p>' +
         (docs.length ? '' : '<div class="acts"><button type="button" class="mini ok" data-go-tab="sprawdzenie">Wgraj skany do odczytu</button>' + (moznaDodac() ? '<button type="button" class="mini" data-t="dodaj" data-upr="kadry.akta.dodaj">Dodaj pliki do teczki osoby</button>' : '') + '</div>') + msg;
@@ -571,7 +579,7 @@
       return '<li>' + terminPill(y) + '<a data-go="s|' + esc(w.id) + '|' + esc(y.pc.id) + '">' + esc(y.oz + (y.pc.nazwa ? ' — ' + y.pc.nazwa : '')) + '</a></li>';
     }).join('');
     return okruszki(z) + '<div class="ex-h"><h2>' + esc(c ? TYTUL[c.cz] : w.nazwa) + '</h2><span>' + (stan ? '<span class="pill ' + ({ ok: 'p-ok', brak: 'p-red', niewazny: 'p-red', konczy: 'p-amber', pusta: 'p-grey' }[stan]) + '">' + ((c ? c.podcz.some(function (y) { return y.stan === stan && stan !== 'ok'; }) : w.stanUsun) ? (stan === 'konczy' ? 'część do usunięcia wkrótce' : 'część do usunięcia') : STAN[stan]) + '</span>' : '') + '</span></div>' +
-      '<p class="hint" style="margin:0">' + (c ? esc(w.nazwa) + ' · ' : '') + esc(info) + '</p>' + braki(c ? c.pozycje : (w.k ? w.k.pozycje : [])) + (alerty ? '<ul class="gaps">' + alerty + '</ul>' : '') +
+      '<p class="hint" style="margin:0">' + (c ? esc(w.nazwa) + ' · ' : '') + esc(info) + '</p>' + (!c && PZ() && mozeW ? PZ().blok(w) : '') + braki(c ? c.pozycje : (w.k ? w.k.pozycje : [])) + (alerty ? '<ul class="gaps">' + alerty + '</ul>' : '') +
       tb(moznaDodac() && mozeW, nowaPc) + (wszystkie.length > 1 ? filtryHtml(wszystkie) : '') + (wszystkie.length ? bulkHtml() : '') + msg + hist;
   }
   function terminPill(x) {
@@ -585,6 +593,7 @@
   function listaHtml(z) {
     ex.lista = [];
     if (!z.f) {
+      if (!ex.q && ex.zniszcz && PZ()) return PZ().listaHtml(M, mk);
       if (!ex.q) return '';
       // search across every file: documents whose kind, file name or remark matches
       var traf = sortuj(porzadekWszystkich().filter(function (d) { return trafiaDokWszystkie(d) && filtrDok(d); }));
@@ -620,7 +629,7 @@
     if (filtrAktywny() && !ile) h = '<div class="empty">Nic nie pasuje do filtrów. <button type="button" class="lnk" data-t="czysc">Wyczyść filtry</button></div>';
     if (!z.c && w.zrodla.length) {
       h += '<details class="src"><summary>Pliki źródłowe — całe skany przed podziałem (' + w.zrodla.length + ')</summary>' + w.zrodla.map(function (d) {
-        return '<div class="dr" data-id="' + d.id + '" tabindex="0"><span class="nr"></span><div class="n"><b>' + esc(d.nazwa) + '</b><small>' + [d.strony && d.strony + ' str.', 'wgrano ' + pl(d.created_at), d.podzial && d.podzial.length ? 'podzielono na ' + d.podzial.length + ' dok.' : ''].filter(Boolean).join(' · ') + '</small></div><span class="acts"><button type="button" class="mini" data-d="pobierz">Pobierz</button><button type="button" class="mini del" data-d="del" data-upr="kadry.akta.usun">Usuń</button></span></div>';
+        return '<div class="dr" data-id="' + d.id + '" tabindex="0"><span class="nr"></span><div class="n"><b>' + esc(d.nazwa) + '</b><small>' + [d.strony && d.strony + ' str.', 'wgrano ' + pl(d.created_at), d.podzial && d.podzial.length ? 'podzielono na ' + d.podzial.length + ' dok.' : ''].filter(Boolean).join(' · ') + '</small></div><span class="acts"><span class="ps-more" data-ps-more="Akcje pliku"><button type="button" class="mini" data-d="pobierz">Pobierz</button><button type="button" class="mini del" data-d="del" data-upr="kadry.akta.usun">Usuń</button></span></span></div>';
       }).join('') + '</details>';
     }
     return h;
@@ -700,6 +709,7 @@
   function biezacy() { return ex.sel ? znajdz(ex.sel) : { f: null, w: null, c: null }; }
   function narzedzie(t, el) {
     var z = biezacy();
+    if (/^okres/.test(t)) return PZ() ? PZ().akcja(t, z.w, el) : undefined;
     if (t === 'czysc') { ex.dq = ''; ex.dqRaw = ''; ex.rok = ''; ex.mies = ''; ex.glowa = ''; return rysujPrawy(); }
     if (t === 'odznacz') { ex.zazn = {}; return rysujPrawy(); }
     if (t === 'przenies') return otworzPrzenies(zaznaczone());
@@ -859,6 +869,10 @@
   var otwieracz = null;
   function pokaz(id, fokus) { otwieracz = document.activeElement; $(id).hidden = false; setTimeout(function () { var f = $(fokus); if (f) f.focus(); }, 0); }
   function schowaj(id) { $(id).hidden = true; if (otwieracz && document.contains(otwieracz)) otwieracz.focus(); otwieracz = null; }
+  // retention of the whole file: its dialogs and the printed record live in akta-przechowanie.js
+  function PZ() { return window.AktaPrzechowanie || null; }
+  if (PZ()) PZ().init({ wolaj: function (b) { return wolaj(SKANY, b); }, pokaz: pokaz, schowaj: schowaj, komunikat: komunikat,
+    odswiez: async function (t) { ex.glowa = ''; await przeladuj(); komunikat(t); } });
   function opcjeCzesci(wybrana, bezZmian) { return (bezZmian ? '<option value="">— bez zmian —</option>' : '') + ORDER.map(function (p) { return '<option value="' + p + '"' + (wybrana === p ? ' selected' : '') + '>' + WYBOR[p] + '</option>'; }).join(''); }
 
   // ---------------- moving documents ----------------

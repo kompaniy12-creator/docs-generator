@@ -13,6 +13,7 @@
 //        the validity dates of a filed scan go into the worker's Rejestr record (daty_auto, also when HR files it)
 //   POST { action: "dzien", dry? } daily: stalled uploads, retention of rejected files, digest tasks about new gaps
 //   POST { action: "zdrowie" }     for the watchdog (terminy): scans waiting too long
+//   POST { action: "okresy", dry? } daily (portal-akta-okresy): files whose retention is over -> one HR task each
 // Portal (JWT, Kadry; key kadry.akta.skany, reading the completeness: kadry.akta):
 //   podglad {id} · przyjmij {id, worker_id, czesc, rodzaj, data_dok} · odrzuc {id, powod} · przywroc {id} · ponow {id}
 //   podziel {id, zakresy} · kompletnosc {nip?, pelna?} · stan
@@ -26,6 +27,14 @@
 //        removal takes the files, the rows and their pages in the original scan and numbers the rest again (logged
 //        without content); the daily run gives HR a task when a D / E sub-part is due (art. 113, art. 22¹c KP)
 //   dziennik {od?, do?, worker_id?, kto?, akcja?, csv?} (key kadry.akta.dziennik) the access log of the files
+//   przechowanie {worker_id?} (key kadry.akta) how long each file is kept and its state (przechowanie.ts: art. 94 pkt 9b,
+//        94⁴–94⁷ KP) · protokoly {id? | worker_id?} the kept records of destroyed / handed-over files
+//   przechowanie_zmien {worker_id, koniec?, okres?, ria_rok?, wstrzymanie?, wstrzymanie_powod?, postepowanie_koniec?,
+//        zawiadomiono?, wniosek_wydania?} (key kadry.akta.edycja; what shortens the period or lifts a hold: also
+//        kadry.akta.niszczenie)
+//   teczka_zniszcz {worker_id, nazwisko, potwierdz: true, papier?, uwagi?} · teczka_wydaj {…, komu} (key
+//        kadry.akta.niszczenie) only once the period and the time to collect have passed; every file and row of the person's
+//        documents goes, the protokół stays (akta_protokoly), the access log keeps its own entries
 //   zdarzenie {typ: "karta_pracownika" | "data_do_rejestru", id?}  the page notes what HR did in the Rejestr from a scan
 //   klienci_nowi   clients added automatically from scans, and which of them still wait for their caretakers
 // Administrator only: linki · link_nowy {nazwa, dni, zastap?} · link_uniewaznij {id} · ustawienia {zapisz?} · zadania_podglad
@@ -48,6 +57,8 @@ import { digits, isDate, MAX_BYTES, MAX_OBRAZ, odczytaj, wierszKosztu } from "..
 import * as K from "./klient_auto.ts";
 import * as L from "./logic.ts";
 import * as R from "./raport.ts";
+import * as P from "./przechowanie.ts";
+import { osobaZKadr } from "../zadania/osoba.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -56,9 +67,11 @@ const ANTHROPIC_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
 const CRON_KEY = Deno.env.get("CRON_KEY") ?? "";
 const KWARANTANNA = "akta-skany", AKTA = "akta-osobowe";
 const BAZA = "kadry.akta.skany";
+const NISZCZENIE = "kadry.akta.niszczenie";
 const AKCJE: Record<string, string> = {
   kompletnosc: "kadry.akta", rozdziel: "kadry.akta.edycja", przenies: "kadry.akta.edycja", pliki: "kadry.akta",
   podczesc_nowa: "kadry.akta.edycja", podczesc_zmien: "kadry.akta.edycja", podczesc_usun: "kadry.akta.edycja", dziennik: "kadry.akta.dziennik",
+  przechowanie: "kadry.akta", protokoly: "kadry.akta", przechowanie_zmien: "kadry.akta.edycja", teczka_zniszcz: "kadry.akta.niszczenie", teczka_wydaj: "kadry.akta.niszczenie",
 };
 const ZDARZENIA = new Set(["karta_pracownika", "data_do_rejestru"]);
 const ADMIN = new Set(["linki", "link_nowy", "link_uniewaznij", "ustawienia", "zadania_podglad", "raport", "klient_ustalony", "klient_sprawdz", "daty_zalegle", "rozdziel_zalegle"]);
@@ -722,6 +735,113 @@ async function dziennik(body: Any): Promise<{ wiersze: L.WierszDziennika[]; osob
   if (UUID.test(body.worker_id ?? "")) wiersze = wiersze.filter((r) => r.osoby.some((o) => o.id === body.worker_id));
   return { wiersze: wiersze.slice(0, 1000), osoby_kto: [...new Set(log.map((w) => String(w.kto)))].sort(), wiecej: log.length >= MAX || wiersze.length > 1000 };
 }
+// ---------------------------------------------------------------- retention of whole files (przechowanie.ts)
+const OSOBY_OKRES = "zatrudnienie_zgloszenia?select=id,worker_name,status,payload->>z_nip,payload->>z_nazwa,payload->>p_pesel,payload->>p_nazwisko,payload->>u_typ,payload->>u_od,payload->>u_do,payload->>u_bezterminowo&order=id";
+type Teczka = { o: Any; p: P.Przech | null; r: P.Wynik; dokumentow: number };
+/** Every person with documents here or with a retention row, and the computed state of their file. The PESEL only
+ *  pairs the records of one person with one employer (art. 94⁵ KP); it never leaves the function. */
+async function okresy(dzis: string): Promise<Teczka[]> {
+  const [osoby, pr, dk] = await Promise.all([
+    wszystkie(OSOBY_OKRES), wszystkie<P.Przech>("akta_przechowanie?select=*&order=worker_id"), wszystkie("akta_dokumenty?worker_id=not.is.null&select=worker_id&order=id"),
+  ]);
+  const przech = new Map(pr.map((p) => [p.worker_id!, p])), ile = new Map<string, number>();
+  for (const d of dk) ile.set(d.worker_id, (ile.get(d.worker_id) ?? 0) + 1);
+  const wszyscy = osoby.map((o) => ({ ...o, koniec: przech.get(o.id)?.koniec ?? null }));
+  const grupy = new Map<string, Any[]>();
+  for (const o of wszyscy) { const k = digits(o.p_pesel) + "|" + digits(o.z_nip); grupy.set(k, [...(grupy.get(k) ?? []), o]); }
+  return wszyscy.filter((o) => ile.has(o.id) || przech.has(o.id)).map((o) => ({
+    o, p: przech.get(o.id) ?? null, dokumentow: ile.get(o.id) ?? 0,
+    r: P.okresPrzechowania(o, przech.get(o.id), grupy.get(digits(o.p_pesel) + "|" + digits(o.z_nip)) ?? [], dzis),
+  }));
+}
+/** A file for the page: the computed state and what HR set (no PESEL, no payload). */
+const teczkaStrony = (t: Teczka) => {
+  const p = t.p ?? {};
+  return { worker_id: t.o.id, dokumentow: t.dokumentow, nazwisko: P.nazwiskoOsoby(t.o), ...t.r, ustawione: {
+    koniec: p.koniec ?? null, okres: p.okres ?? null, ria_rok: p.ria_rok ?? null, okres_kto: (p as Any).okres_kto ?? null, okres_at: (p as Any).okres_at ?? null,
+    wstrzymanie: p.wstrzymanie ?? null, wstrzymanie_powod: p.wstrzymanie_powod ?? null, wstrzymanie_od: p.wstrzymanie_od ?? null, wstrzymanie_kto: (p as Any).wstrzymanie_kto ?? null,
+    postepowanie_koniec: p.postepowanie_koniec ?? null, zawiadomiono: p.zawiadomiono ?? null, wniosek_wydania: p.wniosek_wydania ?? null, protokol_id: p.protokol_id ?? null } };
+};
+/** The daily run: a file whose time has come (destruction, or the notice of art. 94⁴ pkt 2) -> one task for its HR
+ *  person (the key carries the day: a changed date gives a new task). Nothing is destroyed here. */
+async function zadaniaOkresow(dry: boolean, dzis: string) {
+  const info: Any = { teczek: 0, do_zniszczenia: 0, zawiadomienie: 0, wstrzymane: 0, do_potwierdzenia: 0, zadania: 0, bez_osoby: 0 };
+  for (const t of await okresy(dzis)) {
+    if (!t.dokumentow) continue;
+    info.teczek++;
+    if (t.r.stan === "wstrzymane") info.wstrzymane++;
+    if (t.r.potwierdz) info.do_potwierdzenia++;
+    if (t.r.etap !== "do_zniszczenia" && t.r.etap !== "zawiadomienie") continue;
+    info[t.r.etap]++;
+    if (dry) continue;
+    const z = P.zadanieOkresu(t.o.id, t.o.worker_name ?? "pracownik", t.o.z_nazwa ?? "", t.r, dzis);
+    const assignee = await osobaZKadr(db, digits(t.o.z_nip));
+    if (!assignee) { info.bez_osoby++; continue; }
+    const r = await db("portal_zadania?on_conflict=klucz", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=representation" }, body: JSON.stringify({ ...z, assignee, created_by: "system", zrodlo: "reczne", pilne: true }) });
+    if (!r.ok) { console.error("zadanie okresu", r.status); await r.body?.cancel(); continue; }
+    if ((await r.json()).length) {
+      info.zadania++;
+      await (await db("akta_przechowanie?on_conflict=worker_id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify({ worker_id: t.o.id, zadanie_at: new Date().toISOString() }) })).body?.cancel();
+    }
+  }
+  return info;
+}
+/** Names of every object in a folder of a bucket ("<id>/"): a document's file and anything left beside it. */
+async function folder(bucket: string, prefix: string): Promise<string[]> {
+  const r = await st(`object/list/${bucket}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prefix, limit: 1000, offset: 0 }) });
+  if (!r.ok) { await r.body?.cancel(); return []; }
+  return ((await r.json()) as Any[]).filter((x) => x && x.id && typeof x.name === "string").map((x) => prefix + x.name);
+}
+/** Destroys (or, handed over, removes the copies of) one person's whole file: every file in akta-osobowe of each of its
+ *  documents, the rows, the sub-parts and what the intake read from those scans; then the kept record (protokół). A file
+ *  that cannot be removed stops the record: the rest is gone, the person repeats. */
+async function zniszczTeczke(t: Teczka, kto: string, rodzaj: "zniszczenie" | "wydanie", body: Any): Promise<{ ok: true; protokol: Any } | { ok: false; error: string; nieusuniete: number }> {
+  const id = t.o.id;
+  const docs = await wszystkie(`akta_dokumenty?worker_id=eq.${id}&select=id,path,czesc,status,podczesc&order=id`);
+  const podczesci = (await rows(`akta_podczesci?worker_id=eq.${id}&select=id`)).length;
+  const gotowe: string[] = [];
+  let nieusuniete = 0;
+  for (const d of docs) {
+    const sciezki = [...new Set([d.path, ...(await folder(AKTA, d.id + "/"))].filter((s) => typeof s === "string" && s))];
+    let ok = true;
+    for (const s of sciezki) if (!(await usunPlik(AKTA, s)) && (await rozmiarPliku(AKTA, s)) !== null) ok = false;
+    if (ok) gotowe.push(d.id); else nieusuniete++;
+  }
+  const przerwij = async (ile: number, error = `Nie udało się usunąć ${ile} z ${docs.length} dokumentów — spróbuj ponownie. Protokół powstanie, gdy znikną wszystkie.`) => {
+    await wpis("teczka_niepelna", kto, null, { worker_id: id, rodzaj, usunieto: docs.length - ile, nieusuniete: ile });
+    return { ok: false as const, error, nieusuniete: ile };
+  };
+  // the rows go only once every file is gone: a repeated run still sees (and the protokół counts) the whole file
+  if (nieusuniete) return await przerwij(nieusuniete);
+  for (let k = 0; k < gotowe.length; k += 100) {
+    const czesc = gotowe.slice(k, k + 100).join(",");
+    const del = await db(`akta_dokumenty?id=in.(${czesc})`, { method: "DELETE" });
+    await del.body?.cancel();
+    if (!del.ok) { console.error("teczka: wiersze", del.status); nieusuniete += gotowe.slice(k, k + 100).length; continue; }
+    // the intake's reading of those scans (names, numbers read by the model) goes with them; the row stays for the trail
+    await (await patch(`akta_skany?akta_id=in.(${czesc})`, { odczyt: null, propozycja: null, notatka: null, nazwa: "(teczka zniszczona)" })).body?.cancel();
+  }
+  if (nieusuniete) return await przerwij(nieusuniete);
+  const delPc = await db(`akta_podczesci?worker_id=eq.${id}`, { method: "DELETE" });
+  await delPc.body?.cancel();
+  if (!delPc.ok) { console.error("teczka: podczesci", delPc.status); return await przerwij(0, "Nie udało się usunąć podczęści teczki — spróbuj ponownie."); }
+  const dane = P.protokol({ rodzaj, kto, w: t.o, r: t.r, docs, podczesci, komu: body.komu, papier: body.papier, uwagi: body.uwagi });
+  // the number: the year and the next one of that year (a duplicate number from a parallel run is retried)
+  const rok = today().slice(0, 4);
+  let prot: Any = null;
+  for (let proba = 0; proba < 5 && !prot; proba++) {
+    const ost = (await rows(`akta_protokoly?nr=like.${enc(rok + "/*")}&select=nr`)).map((x) => Number(String(x.nr).split("/")[1]) || 0);
+    const r = await db("akta_protokoly", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ ...dane, nr: `${rok}/${Math.max(0, ...ost) + 1 + proba}` }) });
+    if (r.ok) prot = (await r.json())[0];
+    else { const s = r.status; await r.body?.cancel(); if (s !== 409) break; }
+  }
+  if (!prot) { await wpis("teczka_bez_protokolu", kto, null, { worker_id: id, rodzaj, dokumentow: dane.dokumentow }); throw new Error("akta_protokoly: zapis"); }
+  await (await db("akta_przechowanie?on_conflict=worker_id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify({ worker_id: id, stan: rodzaj === "zniszczenie" ? "zniszczono" : "wydano", protokol_id: prot.id, niszczenie_at: null, updated_at: new Date().toISOString(), updated_by: kto }) })).body?.cancel();
+  await (await patch(`portal_zadania?klucz=like.${enc("akta_okres:" + id + ":*")}&status=in.(nowe,w_toku)`, { status: "zrobione", done_at: new Date().toISOString(), done_by: kto })).body?.cancel();
+  await wpis(rodzaj === "zniszczenie" ? "teczka_zniszczona" : "teczka_wydana", kto, null, { worker_id: id, worker_name: t.o.worker_name ?? null, protokol: prot.nr, dokumentow: dane.dokumentow, plikow: dane.plikow });
+  return { ok: true, protokol: prot };
+}
+
 async function zdrowie(): Promise<string[]> {
   const problems: string[] = [];
   const trzy = new Date(Date.now() - 3 * 86400000).toISOString(), szesc = new Date(Date.now() - 6 * 3600000).toISOString();
@@ -858,8 +978,21 @@ Deno.serve(async (req) => {
   const akcja: string = body.action;
   try {
     if (akcja === "sesja" || akcja === "start" || akcja === "gotowe") return await zLinku(req, body, origin);
-    if (akcja === "przetworz" || akcja === "dzien" || akcja === "zdrowie") {
+    if (akcja === "przetworz" || akcja === "dzien" || akcja === "zdrowie" || akcja === "okresy") {
       if (!isCron(req)) return json({ error: "Brak dostępu." }, 403, origin);
+      if (akcja === "okresy") {
+        // numbers only; the tasks themselves are in the portal's task list
+        const dry = body.dry === true, lg = dry ? null : await db("portal_zadania_log", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ zadanie: "akta_okresy" }) });
+        const lid = lg?.ok ? (await lg.json())[0]?.id : null;
+        try {
+          const info = await zadaniaOkresow(dry, today());
+          if (lid != null) await (await patch(`portal_zadania_log?id=eq.${lid}`, { ok: true, finished_at: new Date().toISOString(), info })).body?.cancel();
+          return json({ ok: true, dry, info }, 200, origin);
+        } catch (e) {
+          if (lid != null) await (await patch(`portal_zadania_log?id=eq.${lid}`, { ok: false, finished_at: new Date().toISOString(), info: { blad: String((e as Error)?.message ?? e).slice(0, 200) } })).body?.cancel();
+          throw e;
+        }
+      }
       if (akcja === "zdrowie") return json({ ok: true, problems: await zdrowie() }, 200, origin);
       if (akcja === "przetworz") return json({ ok: true, info: await przetworz() }, 200, origin);
       const dry = body.dry === true;
@@ -1119,6 +1252,75 @@ Deno.serve(async (req) => {
       const d = await dziennik(body);
       if (body.csv === true) return json({ ok: true, csv: L.dziennikCsv(d.wiersze), wiecej: d.wiecej }, 200, origin);
       return json({ ok: true, ...d }, 200, origin);
+    }
+
+    // ---- HR: retention of whole files, their destruction or handing over (przechowanie.ts)
+    if (akcja === "przechowanie") {
+      const dzis = today(), l = await okresy(dzis);
+      const jeden = UUID.test(body.worker_id ?? "") ? l.filter((t) => t.o.id === body.worker_id) : l;
+      return json({ ok: true, dzis, mozna_niszczyc: mozna(ja, NISZCZENIE), teczki: jeden.map(teczkaStrony) }, 200, origin);
+    }
+    if (akcja === "protokoly") {
+      const q = UUID.test(body.id ?? "") ? `id=eq.${body.id}` : UUID.test(body.worker_id ?? "") ? `worker_id=eq.${body.worker_id}` : "";
+      return json({ ok: true, protokoly: await rows(`akta_protokoly?${q ? q + "&" : ""}select=*&order=created_at.desc&limit=500`) }, 200, origin);
+    }
+    if (akcja === "przechowanie_zmien") {
+      if (!UUID.test(body.worker_id ?? "")) return json({ error: "Nieprawidłowe żądanie." }, 400, origin);
+      const v = P.polaPrzechowania(body);
+      if (!v.ok) return json({ error: v.error }, 400, origin);
+      // a shorter period, a lifted hold or a dropped request bring the destruction closer: that needs the destruction key
+      if (v.wazne.length && !mozna(ja, NISZCZENIE)) return json(odmowa(NISZCZENIE), 403, origin);
+      if (!(await rows(`zatrudnienie_zgloszenia?id=eq.${body.worker_id}&select=id`)).length) return json({ error: "Nie ma tej osoby w Rejestrze." }, 404, origin);
+      const stary: Any = (await rows(`akta_przechowanie?worker_id=eq.${body.worker_id}&select=*`))[0] ?? null;
+      if (stary?.stan) return json({ error: stary.stan === "zniszczono" ? "Ta teczka została już zniszczona." : "Ta teczka została już wydana." }, 409, origin);
+      if (L.zablokowana(stary?.niszczenie_at)) return json({ error: "Teczka jest właśnie niszczona albo wydawana — spróbuj za chwilę." }, 409, origin);
+      // 'strona' (kept until the final end) -> 'wiadomosc' (12 months, then the notice) also lifts a hold
+      if (stary?.wstrzymanie === "strona" && v.pola.wstrzymanie === "wiadomosc" && !mozna(ja, NISZCZENIE)) return json(odmowa(NISZCZENIE), 403, origin);
+      const pola: Any = { ...v.pola, worker_id: body.worker_id, updated_at: new Date().toISOString(), updated_by: me, zadanie_at: null };
+      if ("okres" in v.pola || "ria_rok" in v.pola) { pola.okres_kto = me; pola.okres_at = pola.updated_at; }
+      if ("wstrzymanie" in v.pola) {
+        if (v.pola.wstrzymanie) { pola.wstrzymanie_kto = me; if (!pola.wstrzymanie_od) pola.wstrzymanie_od = stary?.wstrzymanie === v.pola.wstrzymanie ? stary.wstrzymanie_od : today(); }
+        else Object.assign(pola, { wstrzymanie_powod: null, wstrzymanie_od: null, wstrzymanie_kto: null, postepowanie_koniec: null, zawiadomiono: null });
+      }
+      const r = await db("akta_przechowanie?on_conflict=worker_id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(pola) });
+      if (!r.ok) { console.error("przechowanie", r.status); await r.body?.cancel(); return json({ error: "Nie udało się zapisać." }, 502, origin); }
+      await r.body?.cancel();
+      // the trail names the fields and the kind of hold, never the reason (a case number) or the dates' meaning
+      await wpis("okres_zmieniony", me, null, { worker_id: body.worker_id, pola: Object.keys(v.pola).sort(), ...("wstrzymanie" in v.pola ? { wstrzymanie: v.pola.wstrzymanie ?? null } : {}) });
+      const t = (await okresy(today())).find((x) => x.o.id === body.worker_id);
+      return json({ ok: true, teczka: t ? teczkaStrony(t) : null }, 200, origin);
+    }
+    if (akcja === "teczka_zniszcz" || akcja === "teczka_wydaj") {
+      if (!UUID.test(body.worker_id ?? "")) return json({ error: "Nieprawidłowe żądanie." }, 400, origin);
+      if (body.potwierdz !== true) return json({ error: "Potwierdź, że chcesz " + (akcja === "teczka_zniszcz" ? "zniszczyć" : "wydać") + " teczkę." }, 400, origin);
+      const sprawdz = (t: Teczka | undefined): Response | null => {
+        if (!t) return json({ error: "Nie ma teczki tej osoby." }, 404, origin);
+        if (!P.zgodneNazwisko(body.nazwisko, t.o)) return json({ error: "Wpisz nazwisko pracownika dokładnie tak, jak w teczce.", kod: "nazwisko" }, 400, origin);
+        if (akcja === "teczka_zniszcz" && !t.r.mozna_zniszczyc) return json({ error: t.r.blokada || "Tej teczki nie można jeszcze zniszczyć.", kod: "termin" }, 409, origin);
+        if (akcja === "teczka_wydaj") {
+          if (!t.r.mozna_wydac) return json({ error: t.r.blokada || "Tej teczki nie można jeszcze wydać.", kod: "termin" }, 409, origin);
+          if (String(body.komu ?? "").trim().length < 3) return json({ error: "Wpisz, komu wydano dokumentację (np. były pracownik osobiście, pełnomocnik)." }, 400, origin);
+        }
+        return null;
+      };
+      const znajdz = async () => (await okresy(today())).find((x) => x.o.id === body.worker_id);
+      const przed = sprawdz(await znajdz());
+      if (przed) return przed;
+      // one run at a time for one file (a double click, two people): the row is taken for 15 minutes; while it is,
+      // no document can be added to or moved into this file (trigger akta_teczka_zamknieta)
+      await (await db("akta_przechowanie?on_conflict=worker_id", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=minimal" }, body: JSON.stringify({ worker_id: body.worker_id }) })).body?.cancel();
+      const lock = await patch(`akta_przechowanie?worker_id=eq.${body.worker_id}&stan=is.null&or=(niszczenie_at.is.null,niszczenie_at.lt.${enc(new Date(Date.now() - L.BLOKADA_MS).toISOString())})`, { niszczenie_at: new Date().toISOString() }, true);
+      const wziete = lock.ok ? (await lock.json()).length > 0 : (await lock.body?.cancel(), false);
+      if (!wziete) return json({ error: "Ta teczka jest właśnie niszczona albo wydawana, albo już jej nie ma — odśwież stronę." }, 409, origin);
+      const zwolnij = async () => { await (await patch(`akta_przechowanie?worker_id=eq.${body.worker_id}&stan=is.null`, { niszczenie_at: null })).body?.cancel(); };
+      try {
+        // the state again, now that nothing else can change it (a hold or a request set a moment ago counts)
+        const t = await znajdz(), po = sprawdz(t);
+        if (po) { await zwolnij(); return po; }
+        const out = await zniszczTeczke(t!, me, akcja === "teczka_zniszcz" ? "zniszczenie" : "wydanie", body);
+        if (!out.ok) { await zwolnij(); return json({ error: out.error, nieusuniete: out.nieusuniete }, 502, origin); }
+        return json({ ok: true, protokol: out.protokol }, 200, origin);
+      } catch (e) { await zwolnij(); throw e; }
     }
 
     if (!UUID.test(body.id ?? "")) return json({ error: "Nieprawidłowe żądanie." }, 400, origin);

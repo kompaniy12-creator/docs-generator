@@ -213,6 +213,13 @@
   html.pt-clear body.ps main section.cz.pc{border-left-color:rgba(255,255,255,.3)}
   html.pt-clear body.ps main .hint.uw{color:#fde68a!important}
   html.pt-clear body.ps main .hl li{border-color:rgba(255,255,255,.14)}
+  /* ---- retention of the whole file (akta-przechowanie.js) ---- */
+  .okr{margin:10px 0 4px;padding:10px 12px;border:1px solid #d4dbe6;border-radius:12px;font-size:13px}
+  .okr-h{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.okr .tb{margin-top:8px}.okr .gaps{margin-bottom:0}
+  .okr-z{color:#b91c1c;font-weight:600}
+  #okz .row .go{background:#b91c1c;border-color:#b91c1c}#okz .row .go[disabled]{opacity:.4;cursor:default}
+  #okd .grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}@media(max-width:520px){#okd .grid2{grid-template-columns:1fr}}
+  html.pt-clear body.ps main .okr{border-color:rgba(255,255,255,.22)}html.pt-clear body.ps main .okr-z{color:#fecaca}
   html.pt-clear body.ps main .box .ph .pill.p-red{color:#991b1b!important}html.pt-clear body.ps main .box .ph .pill.p-amber{color:#92400e!important}html.pt-clear body.ps main .box .ph .pill.p-grey{color:#3a4759!important}
 </style>
 </head>
@@ -229,7 +236,7 @@
     <div class="ex">
       <div class="box ex-l">
         <input type="search" id="exQ" placeholder="Szukaj: pracownik, firma, rodzaj dokumentu… ( / )" aria-label="Szukaj w teczkach i dokumentach" />
-        <div class="flt"><label><input type="checkbox" id="fBraki" /> tylko z brakami</label><label><input type="checkbox" id="fTerminy" /> terminy ≤ 30 dni</label></div>
+        <div class="flt"><label><input type="checkbox" id="fBraki" /> tylko z brakami</label><label><input type="checkbox" id="fTerminy" /> terminy ≤ 30 dni</label><label><input type="checkbox" id="fZniszcz" /> do zniszczenia</label></div>
         <div class="legend" aria-hidden="true"><span><i class="mk ok"></i>komplet</span><span><i class="mk brak"></i>braki</span><span><i class="mk konczy"></i>kończy się</span><span><i class="mk niewazny"></i>nieważny</span><span><i class="mk pusta"></i>bez skanów</span></div>
         <div class="tree" id="tree" role="tree" aria-label="Firmy, pracownicy i części akt"><div class="empty">Ładowanie…</div></div>
       </div>
@@ -358,13 +365,48 @@
     <div class="row"><button type="button" id="pcdCancel">Anuluj</button><button type="button" class="go" id="pcdSave" data-upr="kadry.akta.edycja" data-upr-tryb="wylacz">Zapisz</button></div>
   </div>
 </div>
+<div class="modal" id="okd" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="okdT">
+    <h3 id="okdT">Okres przechowywania</h3>
+    <p class="hint" style="margin:0">Dokumentację przechowuje się przez okres zatrudnienia i 10 lat od końca roku, w którym stosunek pracy ustał (art. 94 pkt 9b KP). Portal liczy okres sam; tu poprawiasz to, czego Rejestr nie wie.</p>
+    <label for="okdKoniec">Data ustania zatrudnienia</label><input type="date" id="okdKoniec" />
+    <p class="hint" id="okdKoniecH" style="margin:4px 0 0"></p>
+    <div id="okdPrzed" hidden><p class="hint uw" style="margin:8px 0 0">Zatrudnienie sprzed 2019 r. (albo bez daty rozpoczęcia): okres według przepisów dotychczasowych — 50 lat, albo 10 lat od końca roku, w którym pracodawca złożył raport informacyjny ZUS RIA (art. 7 ust. 2–3 ustawy z 10.01.2018, Dz.U. 2018 poz. 357). Sprawdź i potwierdź.</p></div>
+    <label for="okdOkres">Okres</label>
+    <select id="okdOkres"><option value="">— liczy portal (10 lat od 2019 r., wcześniej do potwierdzenia) —</option><option value="10">10 lat od końca roku ustania (zatrudnienie od 2019 r.)</option><option value="10_ria">10 lat od końca roku złożenia raportu ZUS RIA</option><option value="50">50 lat od ustania (zatrudnienie sprzed 2019 r., bez RIA)</option></select>
+    <div id="okdRiaW" hidden><label for="okdRia">Rok złożenia raportu informacyjnego (RIA)</label><input type="number" id="okdRia" min="2019" max="2100" step="1" inputmode="numeric" /></div>
+    <label for="okdWst">Wstrzymanie (dokumentacja jako dowód w postępowaniu, art. 94⁴ KP)</label>
+    <select id="okdWst"><option value="">— brak —</option><option value="strona">pracodawca jest stroną postępowania — do jego prawomocnego zakończenia</option><option value="wiadomosc">pracodawca wie o powództwie / postępowaniu — okres +12 miesięcy, potem zawiadomienie</option></select>
+    <div id="okdPowodW" hidden><label for="okdPowod">Powód (np. sąd i sygnatura sprawy)</label><input type="text" id="okdPowod" maxlength="300" autocomplete="off" /></div>
+    <div id="okdPostW" hidden><label for="okdPost">Postępowanie zakończone prawomocnie (zdejmuje wstrzymanie)</label><input type="date" id="okdPost" /></div>
+    <div id="okdZawW" hidden><label for="okdZaw">Zawiadomienie o możliwości odbioru doręczone byłemu pracownikowi</label><input type="date" id="okdZaw" /><p class="hint" style="margin:4px 0 0">Zniszczyć można po 30 dniach od doręczenia, jeżeli nie odebrał.</p></div>
+    <label for="okdWniosek">Były pracownik prosił o wydanie dokumentacji</label><input type="date" id="okdWniosek" />
+    <p class="hint" style="margin:4px 0 0">Do czasu zniszczenia dokumentację można wydać byłemu pracownikowi (art. 94⁷ § 2 KP); z wnioskiem teczki nie można zniszczyć.</p>
+    <p class="hint" style="margin:8px 0 0">Skrócenie okresu, zdjęcie wstrzymania i usunięcie wniosku wymagają uprawnienia „Niszczenie akt”.</p>
+    <div class="hint" id="okdMsg" style="color:#b91c1c;margin-top:8px" role="alert"></div>
+    <div class="row"><button type="button" id="okdCancel">Anuluj</button><button type="button" class="go" id="okdSave" data-upr="kadry.akta.edycja" data-upr-tryb="wylacz">Zapisz</button></div>
+  </div>
+</div>
+<div class="modal" id="okz" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="okzT">
+    <h3 id="okzT">Zniszczenie teczki</h3>
+    <p class="hint" id="okzOpis" style="margin:0"></p>
+    <div id="okzKomuW" hidden><label for="okzKomu">Komu wydano</label><input type="text" id="okzKomu" maxlength="200" placeholder="np. były pracownik osobiście, pełnomocnik" autocomplete="off" /></div>
+    <label for="okzPapier">Akta papierowe</label><select id="okzPapier"></select>
+    <label for="okzUwagi">Uwagi do protokołu (opcjonalnie)</label><input type="text" id="okzUwagi" maxlength="500" autocomplete="off" />
+    <label for="okzNazw" id="okzNazwL">Aby potwierdzić, wpisz nazwisko pracownika</label><input type="text" id="okzNazw" autocomplete="off" spellcheck="false" />
+    <div class="hint" id="okzMsg" style="color:#b91c1c;margin-top:8px" role="alert"></div>
+    <div class="row"><button type="button" id="okzCancel">Anuluj</button><button type="button" class="go" id="okzGo" data-upr="kadry.akta.niszczenie" data-upr-tryb="wylacz" disabled>Zniszcz teczkę</button></div>
+  </div>
+</div>
 <script src="akta-raport.js?v=2"></script>
 <script src="zatrudnienie-zapis.js?v=1"></script>
 <script src="akta-skany.js?v=5"></script>
 <script src="akta-podglad.js?v=1"></script>
 <script src="akta-teczka.js?v=2"></script>
-<script src="akta-dziennik.js?v=1"></script>
-<script src="akta.js?v=8"></script>
+<script src="akta-dziennik.js?v=3"></script>
+<script src="akta-przechowanie.js?v=1"></script>
+<script src="akta.js?v=10"></script>
 <div id="druk"></div>
 </body>
 </html>
