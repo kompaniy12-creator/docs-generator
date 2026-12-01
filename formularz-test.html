@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="robots" content="noindex" />
+<title>TEST — Zgłoszenie pracownika krok po kroku</title>
+<style>
+  :root{
+    --brand-navy:#1B3F7F;
+    --brand-navy-dark:#15315F;
+    --brand-green:#1FA84B;
+    --brand-green-dark:#198D3F;
+    --brand-tint:#EEF3F9;
+  }
+  *,*::before,*::after{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#f6f8fb;color:#111;line-height:1.5;-webkit-font-smoothing:antialiased}
+  main{max-width:780px;margin:0 auto;padding:40px 22px 96px}
+  .brand{text-align:center;margin:0 0 20px}
+  .brand img{height:72px;width:auto;object-fit:contain}
+  h1{font-size:24px;font-weight:700;margin:0 0 8px;letter-spacing:-0.01em;color:var(--brand-navy);text-align:center}
+  .lead{color:#555;margin:0 auto 28px;font-size:14.5px;text-align:center;max-width:560px}
+
+  fieldset{border:1px solid #e5e9ef;border-radius:10px;padding:22px;margin:0 0 18px;background:#fff}
+  legend{padding:0 8px;font-weight:600;font-size:14px;color:var(--brand-navy)}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .row.three{grid-template-columns:1fr 1fr 1fr}
+  .row.uneven{grid-template-columns:2fr 1fr 1fr}
+  @media (max-width:560px){.row,.row.three,.row.uneven{grid-template-columns:1fr}}
+  label{display:block;font-size:13px;font-weight:500;margin-bottom:6px;color:#333}
+  input[type="text"],input[type="tel"],input[type="email"],input[type="date"],select{
+    width:100%;padding:10px 12px;border:1px solid #d4d4d4;border-radius:6px;
+    font:inherit;font-size:14px;background:#fff;transition:border-color .15s,box-shadow .15s;
+  }
+  input:focus,select:focus{outline:none;border-color:var(--brand-navy);box-shadow:0 0 0 3px rgba(27,63,127,.12)}
+  input.invalid{border-color:#dc2626;box-shadow:0 0 0 3px rgba(220,38,38,.12)}
+  .field{margin-bottom:14px}
+  .field:last-child{margin-bottom:0}
+  .hint{display:block;color:#888;font-size:11.5px;margin-top:4px;font-weight:400}
+  .err{display:none;color:#b91c1c;font-size:11.5px;margin-top:4px;font-weight:500}
+  .err.show{display:block}
+  [data-typ][hidden]{display:none !important}
+  .rodzina-next{margin-top:14px;padding-top:14px;border-top:1px dashed #d4dbe6}
+  .rodzina-next-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:13px;font-weight:600;color:var(--brand-navy)}
+  .rodzina-next-head button{background:none;border:none;color:#b91c1c;font:inherit;font-size:12.5px;cursor:pointer}
+  .check-row{display:flex;align-items:flex-start;gap:8px;margin-top:4px;font-size:13.5px;font-weight:400;color:#444;cursor:pointer}
+  .check-row input{width:18px;height:18px;margin:1px 0 0;accent-color:var(--brand-navy);flex:0 0 18px}
+
+  /* AI upload box */
+  .ai-box{border:1.5px solid var(--brand-navy);border-radius:12px;padding:20px;background:linear-gradient(135deg,var(--brand-tint) 0%,#fff 100%);margin:0 0 20px}
+  .ai-box h2{margin:0 0 6px;font-size:16px;color:var(--brand-navy);display:flex;align-items:center;gap:8px}
+  .ai-box p{margin:0 0 14px;font-size:13px;color:#555}
+  .doc-cat{border:1px solid #e2e8f2;border-radius:10px;padding:12px 14px;margin:0 0 10px;background:#fff;transition:border-color .15s,background .15s}
+  .doc-cat.drag{border-color:var(--brand-navy);background:var(--brand-tint)}
+  .doc-cat.filled{border-color:#bbf7d0;background:#f6fef9}
+  .doc-cat.missing{border-color:#fca5a5;background:#fff7f7}
+  .doc-zamow{margin-top:10px;padding-top:10px;border-top:1px dashed #e2e8f2;font-size:13.5px;color:#1b2434}
+  .doc-zamow label{display:flex;gap:8px;align-items:flex-start;cursor:pointer;padding:4px 0}
+  .doc-zamow input{margin-top:3px;flex:none}
+  .doc-zamow-main{font-weight:600}
+  .doc-zamow-opts{margin:4px 0 0 24px}
+  .doc-zamow-opts span{flex:1}
+  .doc-zamow-opts b{white-space:nowrap}
+  .doc-zamow-opts small{display:block;color:#8a97ab;font-size:12px;margin-top:1px}
+  .doc-zamow-note{margin:8px 0 0;color:#5b6779;font-size:12.5px}
+  .doc-cat-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+  .doc-cat-label{font-size:14px;font-weight:600;color:#1b2434}
+  .doc-check{display:none;color:var(--brand-green-dark);font-weight:700;font-size:12.5px;margin-left:6px}
+  .doc-cat.filled .doc-check{display:inline}
+  .doc-cat-head small{color:#8a97ab;font-size:12px}
+  .doc-add{margin-top:8px;border:1px dashed var(--brand-navy);background:#fff;color:var(--brand-navy);border-radius:8px;padding:8px 14px;font:inherit;font-size:13px;font-weight:500;cursor:pointer}
+  .doc-add:hover{background:var(--brand-tint)}
+  .files{list-style:none;padding:0;margin:10px 0 0;display:flex;flex-direction:column;gap:8px}
+  .files li{display:flex;align-items:center;gap:10px;padding:8px 12px;background:#fff;border:1px solid #e5e9ef;border-radius:8px;font-size:13px}
+  .files li .thumb{width:40px;height:40px;border-radius:6px;object-fit:cover;flex:0 0 40px;background:#eee}
+  .files li .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .files li button{border:none;background:none;color:#b91c1c;cursor:pointer;font-size:18px;line-height:1;padding:0}
+  .ai-btn{margin-top:14px;background:var(--brand-navy);color:#fff;border:none;padding:13px 20px;border-radius:8px;font:inherit;font-size:14.5px;font-weight:600;cursor:pointer;width:100%;transition:background .15s}
+  .ai-btn:hover{background:var(--brand-navy-dark)}
+  .ai-btn:disabled{background:#9aa7bd;cursor:wait}
+  .gus-btn{background:var(--brand-navy);color:#fff;border:none;padding:11px 16px;border-radius:8px;font:inherit;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background .15s}
+  .gus-btn:hover{background:var(--brand-navy-dark)}
+  .gus-btn:disabled{background:#9aa7bd;cursor:wait}
+  .ai-status{margin-top:12px;font-size:13px;display:none;padding:10px 14px;border-radius:8px}
+  .ai-status.loading{display:block;background:#eef2f8;color:#445}
+  .ai-status.success{display:block;background:#f0fdf4;color:#166534;border:1px solid #bbf7d0}
+  .ai-status.error{display:block;background:#fef2f2;color:#991b1b;border:1px solid #fecaca}
+  .filled-flag{display:inline-block;margin-left:6px;font-size:11px;color:var(--brand-green-dark);font-weight:600}
+
+  button[type="submit"]{
+    background:var(--brand-green);color:#fff;border:none;
+    padding:15px 28px;border-radius:10px;font:inherit;font-size:15.5px;font-weight:700;
+    cursor:pointer;width:100%;transition:background .15s;
+  }
+  button[type="submit"]:hover{background:var(--brand-green-dark)}
+  button[type="submit"]:disabled{background:#9aa7bd;cursor:wait}
+  .status{margin-top:16px;padding:12px 14px;border-radius:8px;font-size:14px;display:none}
+  .status.error{display:block;background:#fef2f2;color:#991b1b;border:1px solid #fecaca}
+  .status.success{display:block;background:#f0fdf4;color:#166534;border:1px solid #bbf7d0}
+
+  .done{display:none;text-align:center;padding:40px 20px;background:#fff;border:1px solid #e5e9ef;border-radius:12px}
+  .done.show{display:block}
+  .done .ic{font-size:54px}
+  .done h2{color:var(--brand-navy);margin:10px 0 6px}
+  .done p{color:#555;margin:0}
+
+  .site-footer{margin-top:40px;padding-top:18px;border-top:1px solid #e5e9ef;text-align:center;font-size:12.5px;color:#888}
+  .site-footer a{color:#777;text-decoration:none}
+  .site-footer a:hover{color:var(--brand-navy);text-decoration:underline}
+  .req{color:#dc2626}
+
+  /* ---- steps ---- */
+  ::selection{background:#cfe0f7}
+  body{accent-color:var(--brand-navy);caret-color:var(--brand-navy)}
+  main{max-width:620px;padding:20px 18px 64px}
+  .brand{margin:0 0 10px}.brand img{height:52px}
+  h1{font-size:19px;margin:0 0 16px;text-wrap:balance}
+  .test-info{background:#fff7e0;border:1px solid #ecd48a;color:#5f4300;border-radius:10px;padding:12px 14px;font-size:14px;margin:0 0 18px}
+  .test-info button{display:block;background:none;border:0;padding:8px 0 0;font:inherit;font-weight:600;color:#5f4300;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+  .postep{margin:0 0 14px}
+  .postep-txt{display:flex;justify-content:space-between;gap:12px;font-size:14px;color:#4b5a70;margin:0 0 8px;font-variant-numeric:tabular-nums}
+  .postep-txt b{color:var(--brand-navy)}
+  .postep-tor{height:6px;border-radius:3px;background:#dbe3ee;overflow:hidden}
+  .postep-tor i{display:block;height:100%;width:100%;border-radius:3px;background:var(--brand-green);transform-origin:left;transform:scaleX(.14);transition:transform .35s cubic-bezier(.16,1,.3,1)}
+  .krok{display:none;background:#fff;border:1px solid #e0e6ef;border-radius:14px;padding:22px}
+  .krok.on{display:block}
+  .krok.on .krok-ruch{animation:wejscie .28s cubic-bezier(.16,1,.3,1)}
+  .krok h2{font-size:21px;line-height:1.25;margin:0 0 6px;color:var(--brand-navy);text-wrap:balance}
+  .krok h2:focus{outline:none}
+  .krok h3{font-size:15.5px;margin:26px 0 12px;color:#1b2434}
+  .krok h2 + div,.krok h2 + .field{margin-top:18px}
+  a{color:var(--brand-navy);text-underline-offset:3px}
+  .w-toku .brand,.w-toku h1,.w-toku .test-info span,.w-toku .test-info button{display:none}
+  .w-toku .test-info{padding:8px 14px;font-size:13.5px;margin-bottom:14px}
+  .krok .opis{margin:0 0 20px;color:#4b5a70;font-size:15px}
+  .krok label{font-size:14px}
+  .krok .row{gap:0 16px}.krok .row .field:last-child{margin-bottom:14px}
+  .krok .field{margin-bottom:16px}
+  .hint,.doc-cat-head small,.doc-zamow-opts small{color:#5b6779;font-size:13px}
+  .err{font-size:13px}
+  input[type="text"],input[type="tel"],input[type="email"],input[type="date"],select{font-size:16px;min-height:48px;border-color:#b9c4d3}
+  input::placeholder{color:#66758a}
+  input:disabled,select:disabled{background:#f1f4f8;color:#5b6779}
+  .check-row{font-size:14.5px;padding:8px 0;margin-top:2px}
+  .check-row input{width:22px;height:22px;flex-basis:22px;margin:0}
+  button:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #7fa6dd;outline-offset:2px}
+  .ukryte-pole{display:none}
+  .wybor{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:0 0 4px}
+  .wybor button{min-height:72px;border:1.5px solid #b9c4d3;border-radius:12px;background:#fff;color:#1b2434;font:inherit;font-size:16px;font-weight:600;cursor:pointer;padding:12px;transition:background .15s,border-color .15s}
+  .wybor.male{grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;margin-bottom:12px}
+  .wybor.male button{min-height:48px;font-size:15px;font-weight:500;border-radius:10px;padding:8px}
+  .wybor button:hover{border-color:var(--brand-navy)}
+  .wybor button[aria-pressed=true]{border-color:var(--brand-navy);background:var(--brand-navy);color:#fff}
+  .odslon[hidden]{display:none}
+  .odslon:not([hidden]){animation:wejscie .28s cubic-bezier(.16,1,.3,1)}
+  .zwin{display:none}
+  .firma-karta{border:1px solid #a9dcb9;background:#f1fbf4;border-radius:12px;padding:14px 16px;margin:14px 0 18px;color:#14532d}
+  .firma-karta b{display:block;font-size:16px;overflow-wrap:anywhere}
+  .lacze{background:none;border:0;padding:10px 0;font:inherit;font-size:14.5px;color:var(--brand-navy);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+  .wiecej{border-top:1px solid #e0e6ef;margin:8px 0 0}
+  .wiecej summary{padding:15px 28px 15px 0;font-size:15px;font-weight:600;color:var(--brand-navy);cursor:pointer;list-style:none;position:relative}
+  .wiecej summary::-webkit-details-marker{display:none}
+  .wiecej summary::after{content:"";position:absolute;right:6px;top:20px;width:8px;height:8px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform .2s}
+  .wiecej[open] summary::after{transform:rotate(-135deg);top:24px}
+  .wiecej summary small{display:block;font-weight:400;font-size:13px;color:#5b6779;margin-top:2px}
+  .wiecej-in{padding:2px 0 8px}
+  .doc-cat-label{font-size:15.5px}
+  .doc-add{width:100%;min-height:48px;font-size:15px;margin-top:10px}
+  .files li button{width:44px;height:44px;font-size:22px;flex:none}
+  .doc-zamow-main,.doc-zamow-opts label{font-size:14.5px}
+  .krok-blad{display:none;margin:16px 0 0;padding:12px 14px;border-radius:10px;background:#fef2f2;border:1px solid #f3b4b4;color:#991b1b;font-size:14.5px}
+  .krok-blad.show{display:block}
+  .nawig{display:flex;gap:10px;margin-top:22px}
+  .nawig .dalej,.nawig button[type=submit]{flex:1;min-height:54px;border:0;border-radius:12px;background:#15803d;color:#fff;font:inherit;font-size:16.5px;font-weight:700;cursor:pointer;padding:10px 16px;transition:background .15s}
+  .nawig .dalej:hover,.nawig button[type=submit]:hover{background:#116530}
+  .nawig .dalej:disabled{background:#5b6b82;cursor:wait}
+  .nawig .wstecz{min-height:54px;border:1.5px solid #b9c4d3;border-radius:12px;background:#fff;color:#1b2434;font:inherit;font-size:15.5px;font-weight:500;cursor:pointer;padding:10px 18px}
+  .nawig .wstecz:hover{border-color:var(--brand-navy)}
+  .gus-btn{min-height:48px;width:100%}
+  .podsum{border-top:1px solid #e0e6ef;padding:14px 0}
+  .podsum-g{display:flex;justify-content:space-between;align-items:center;gap:12px}
+  .podsum-g h3{margin:0}
+  .podsum dl{margin:4px 0 0;display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 14px;font-size:14.5px}
+  .podsum dt{color:#5b6779}.podsum dd{margin:0;overflow-wrap:anywhere}
+  .podsum dd.brak{color:#7a5200}
+  .ai-btn{display:none}
+  @keyframes wejscie{from{opacity:.35;transform:translateY(8px)}to{opacity:1;transform:none}}
+  @media (max-width:420px){.krok{padding:18px 16px}.files li{padding:4px 4px 4px 10px}}
+  @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none !important;transition:none !important}}
+</style>
+</head>
+<body>
+<main>
+  <div class="brand"><img src="logo.png" alt="TD Consulting Group" width="52" height="52" /></div>
+  <h1>Zgłoszenie pracownika do zatrudnienia</h1>
+  <div class="test-info"><strong>Wersja testowa.</strong> Zgłoszenie nie zostanie wysłane. <span>Nic nie zapisze się w biurze. Wyszukiwanie firmy po NIP i odczyt dokumentów działają naprawdę.</span>
+    <button type="button" id="przyklad">Wypełnij przykładowymi danymi</button></div>
+
+  <div class="postep" id="postep">
+    <div class="postep-txt" aria-live="polite"><b id="postepNazwa">Firma</b><span id="postepNr">Krok 1 z 7</span></div>
+    <div class="postep-tor" aria-hidden="true"><i id="postepTor"></i></div>
+  </div>
+
+  <form id="form" novalidate class="no-typ">
+
+    <section class="krok" data-krok="1" data-nazwa="Firma" aria-labelledby="kt1">
+      <h2 id="kt1" tabindex="-1">Jaka firma zatrudnia?</h2>
+      <p class="opis">Wpisz NIP. Dane firmy znajdziemy za Ciebie.</p>
+      
+      <div class="field">
+        <label for="z_nip">NIP firmy</label>
+        <input id="z_nip" name="z_nip" type="text" inputmode="numeric" maxlength="13" autocomplete="off" placeholder="10 cyfr" />
+        <span class="err" data-for="z_nip"></span>
+      </div>
+      <button type="button" id="gusBtn" class="gus-btn">Znajdź firmę</button>
+      <div id="gusStatus" class="ai-status" role="status"></div>
+      <div id="firmaKarta" class="firma-karta" hidden><b id="fkNazwa"></b><span id="fkAdres"></span></div>
+      <button type="button" class="lacze" id="firmaRecznie">Wpisz dane firmy ręcznie</button>
+      <div id="firmaPola" class="zwin">
+      <div class="field">
+        <label for="z_nazwa">Nazwa firmy <span class="req">*</span></label>
+        <input id="z_nazwa" name="z_nazwa" type="text" required placeholder="np. Przykładowa Sp. z o.o." />
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="z_miasto">Miejscowość <span class="req">*</span></label>
+          <input id="z_miasto" name="z_miasto" type="text" required />
+          <span class="err" data-for="z_miasto"></span>
+        </div>
+        <div class="field">
+          <label for="z_ulica">Ulica i nr <span class="req">*</span></label>
+          <input id="z_ulica" name="z_ulica" type="text" required placeholder="np. ul. Przykładowa 1/2" />
+          <span class="err" data-for="z_ulica"></span>
+        </div>
+      </div>
+      </div>
+      <div id="firmaMail" class="zwin">
+      <div class="field">
+        <div id="z_email_pole">
+          <label for="z_email">E-mail firmy — tu wyślemy dokumenty do podpisu <span class="req">*</span></label>
+          <input id="z_email" name="z_email" type="email" placeholder="np. biuro@przyklad.pl" />
+          <span class="err" data-for="z_email"></span>
+        </div>
+        <div id="z_email_znany" hidden style="font-size:13.5px;line-height:1.5">
+          E-mail firmy jest już zapisany w biurze — tam wyślemy dokumenty do podpisu.
+          <button type="button" id="z_email_inny" style="background:none;border:0;padding:8px 0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer">Podaj inny adres</button>
+        </div>
+      </div>
+      <input type="hidden" id="z_regon" name="z_regon" />
+      <input type="hidden" id="z_kod" name="z_kod" /></div>
+      <p class="krok-blad" role="alert"></p>
+      <div class="nawig"><button type="button" class="dalej" data-dalej>Dalej</button></div>
+    </section>
+
+    <section class="krok" data-krok="2" data-nazwa="Umowa" aria-labelledby="kt2">
+      <h2 id="kt2" tabindex="-1">Jaka to będzie umowa?</h2>
+      
+      
+      <div class="wybor" id="wyborTyp" role="group" aria-labelledby="kt2">
+        <button type="button" data-v="zlecenie" aria-pressed="false">Umowa zlecenie</button>
+        <button type="button" data-v="praca" aria-pressed="false">Umowa o pracę</button>
+      </div>
+      <select id="u_typ" name="u_typ" required class="ukryte-pole" tabindex="-1" aria-hidden="true"><option value=""></option><option value="zlecenie">Umowa zlecenie</option><option value="praca">Umowa o pracę</option></select>
+      <span class="err" data-for="u_typ"></span><span id="typHint"></span>
+      <div class="odslon" id="odObyw" hidden>
+        <h3 id="obywT">Jakie obywatelstwo ma pracownik?</h3>
+        <div class="wybor male" id="wyborObyw" role="group" aria-labelledby="obywT">
+          <button type="button" data-v="polskie" aria-pressed="false">polskie</button><button type="button" data-v="ukraińskie" aria-pressed="false">ukraińskie</button><button type="button" data-v="białoruskie" aria-pressed="false">białoruskie</button><button type="button" data-v="" aria-pressed="false">inne</button>
+        </div>
+        <div id="obywPole" class="zwin"><div class="field">
+          <label for="p_obywatelstwo">Obywatelstwo <span class="req">*</span></label>
+          <input id="p_obywatelstwo" name="p_obywatelstwo" type="text" required placeholder="np. polskie / ukraińskie" />
+          <span class="err" data-for="p_obywatelstwo"></span>
+        </div>
+        </div>
+        <p class="hint">Od obywatelstwa zależy, o jakie dokumenty poprosimy.</p>
+      </div>
+      <div class="odslon" id="odWarunki" hidden>
+        <h3 data-zlecenie="Warunki umowy zlecenia" data-praca="Warunki umowy o pracę">Warunki umowy</h3>
+      <div class="row">
+        <div class="field">
+          <label for="u_stanowisko" data-zlecenie="Zakres czynności (przedmiot zlecenia)" data-praca="Stanowisko / rodzaj pracy">Stanowisko / zakres czynności</label>
+          <input id="u_stanowisko" name="u_stanowisko" type="text" placeholder="np. pracownik produkcji" />
+        </div>
+        <div class="field">
+          <label for="u_miejsce" data-zlecenie="Miejsce wykonywania zlecenia" data-praca="Miejsce wykonywania pracy">Miejsce wykonywania pracy</label>
+          <input id="u_miejsce" name="u_miejsce" type="text" placeholder="np. Poznań, ul. ..." />
+        </div>
+      </div>
+      <div class="row three">
+        <div class="field">
+          <label for="u_od" data-zlecenie="Data rozpoczęcia zlecenia" data-praca="Dzień rozpoczęcia pracy">Data rozpoczęcia</label>
+          <input id="u_od" name="u_od" type="date" />
+          <span class="err" data-for="u_od"></span>
+        </div>
+        <div class="field">
+          <label for="u_do">Data zakończenia umowy <span class="req">*</span></label>
+          <input id="u_do" name="u_do" type="date" />
+          <span class="err" data-for="u_do"></span>
+        </div>
+        <div class="field" style="display:flex;align-items:flex-end">
+          <label class="check-row"><input type="checkbox" id="u_bezterminowo" name="u_bezterminowo" /> Bezterminowo (na czas nieokreślony)</label>
+        </div>
+      </div>
+      <div class="field" data-typ="praca" id="u_rodzaj_box">
+        <label for="u_rodzaj">Rodzaj umowy o pracę</label>
+        <select id="u_rodzaj" name="u_rodzaj">
+          <option value="probny">na okres próbny (do 3 miesięcy)</option>
+          <option value="okreslony" selected>na czas określony (do 33 miesięcy)</option>
+        </select>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="u_stawka" id="u_stawka_label">Wynagrodzenie (zł brutto)</label>
+          <input id="u_stawka" name="u_stawka" type="text" inputmode="decimal" placeholder="np. 31,40" />
+          <span class="err" data-for="u_stawka"></span>
+          <span class="hint" id="u_stawka_hint"></span>
+          <label class="check-row" style="margin-top:8px"><input type="checkbox" id="u_minimalna" name="u_minimalna" /> <span data-zlecenie="Minimalna stawka godzinowa (ustawowa)" data-praca="Minimalne wynagrodzenie za pracę (ustawowe)">Minimalna stawka ustawowa</span></label>
+        </div>
+        <div class="field" data-typ="zlecenie">
+          <label for="u_jedn">Stawka</label>
+          <select id="u_jedn" name="u_jedn">
+            <option value="godz">za godzinę</option>
+            <option value="mies">miesięcznie</option>
+          </select>
+        </div>
+        <div class="field" data-typ="praca">
+          <label for="u_wymiar">Wymiar czasu pracy</label>
+          <select id="u_wymiar" name="u_wymiar">
+            <option value="pełny etat">pełny etat</option>
+            <option value="3/4 etatu">3/4 etatu</option>
+            <option value="1/2 etatu">1/2 etatu</option>
+            <option value="1/4 etatu">1/4 etatu</option>
+          </select>
+        </div>
+      </div>
+      <div class="row" data-typ="zlecenie">
+        <div class="field">
+          <label for="u_godziny">Liczba godzin pracy w miesiącu <span class="req">*</span></label>
+          <input id="u_godziny" name="u_godziny" type="text" inputmode="numeric" maxlength="3" placeholder="np. 160" />
+          <span class="err" data-for="u_godziny"></span>
+        </div>
+        <div class="field" style="display:flex;align-items:flex-end">
+          <label class="check-row"><input type="checkbox" id="u_godziny_zmienne" name="u_godziny_zmienne" /> Liczba godzin jest zmienna — będę przesyłać liczbę przepracowanych godzin co miesiąc</label>
+        </div>
+      </div>
+      <div id="u_800" style="margin:10px 0 0;padding:10px 14px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;font-size:13px;color:#78350f">
+        <strong>Świadczenie 800+ (cudzoziemcy):</strong> aby zachować prawo do 800+, pracownik musi być aktywny zawodowo, a podstawa jego składek (wynagrodzenie) musi wynosić co najmniej połowę minimalnego wynagrodzenia za pracę — <span data-st="od">w 2026 r.</span> to <strong><span data-st="half">2403</span> zł brutto miesięcznie</strong> (50% z <span data-st="wage">4806</span> zł).
+        <span id="u_800_calc"></span>
+        <div style="margin-top:8px"><strong>Karta pobytu (zezwolenie na pobyt czasowy i pracę):</strong> jeśli pracownik będzie ubiegał się o kartę pobytu na podstawie tej pracy, jego wynagrodzenie nie może być niższe niż minimalne wynagrodzenie za pracę — <span data-st="od">w 2026 r.</span> to <strong><span data-st="wage">4806</span> zł brutto miesięcznie</strong>, niezależnie od wymiaru czasu pracy i rodzaju umowy.
+        <span id="u_karta_calc"></span></div>
+      </div>
+      <p class="hint" style="margin:8px 0 0">Te dane trafią do umowy. Jeśli ich jeszcze nie znasz — zostaw puste, uzupełni je dział kadr.</p></div>
+      <p class="krok-blad" role="alert"></p>
+      <div class="nawig"><button type="button" class="wstecz" data-wstecz>Wstecz</button><button type="button" class="dalej" data-dalej>Dalej</button></div>
+    </section>
+
+    <section class="krok" data-krok="3" data-nazwa="Dokumenty" aria-labelledby="kt3">
+      <h2 id="kt3" tabindex="-1">Dodaj dokumenty pracownika</h2>
+      <p class="opis">Wystarczy wyraźne zdjęcie z telefonu albo plik PDF. Dane odczytamy z dokumentów, więc mniej wpiszesz ręcznie.</p>
+      
+      <div id="docCats"></div>
+      <details class="wiecej" id="docWiecej"><summary>Dodatkowe dokumenty<small>nieobowiązkowe: badania, BHP, zaświadczenie studenta i inne</small></summary><div class="wiecej-in"><div id="docCats2"></div></div></details>
+      <button type="button" id="aiBtn" class="ai-btn" disabled tabindex="-1">Odczytaj</button>
+      <div id="aiStatus" class="ai-status" role="status"></div>
+      <div id="aiInfo" hidden><p class="hint" style="margin:14px 0 0">Odczyt wykonuje zewnętrzny dostawca (Anthropic, USA). Po kliknięciu „Odczytaj dane i przejdź dalej” przekażemy mu skany dokumentu tożsamości oraz dokumentów pobytowych i dotyczących pracy. Odczytane dane sprawdzisz w następnym kroku. Możesz też wpisać je ręcznie. <a href="rodo.html" target="_blank" rel="noopener">Informacja o przetwarzaniu danych, klauzula 3</a>.</p></div>
+      <p class="krok-blad" role="alert"></p>
+      <div class="nawig"><button type="button" class="wstecz" data-wstecz>Wstecz</button><button type="button" class="dalej" data-dalej id="dalejDok">Dalej</button></div>
+      <div style="text-align:center"><button type="button" class="lacze" id="bezOdczytu" hidden>Nie odczytuj, wpiszę dane ręcznie</button></div>
+    </section>
+
+    <section class="krok" data-krok="4" data-nazwa="Pracownik" aria-labelledby="kt4">
+      <h2 id="kt4" tabindex="-1">Kogo zatrudniasz?</h2>
+      <p class="opis"><span id="opisPrac">Wpisz dane tak, jak w dokumencie tożsamości.</span></p>
+      <div class="row">
+        <div class="field">
+          <label for="p_imiona">Imię / imiona <span class="req">*</span></label>
+          <input id="p_imiona" name="p_imiona" type="text" required />
+          <span class="err" data-for="p_imiona"></span>
+        </div>
+        <div class="field">
+          <label for="p_nazwisko">Nazwisko <span class="req">*</span></label>
+          <input id="p_nazwisko" name="p_nazwisko" type="text" required />
+          <span class="err" data-for="p_nazwisko"></span>
+        </div>
+      </div>
+      <div class="row three">
+        <div class="field">
+          <label for="p_pesel">PESEL <span class="req">*</span></label>
+          <input id="p_pesel" name="p_pesel" type="text" inputmode="numeric" maxlength="11" required />
+          <span class="err" data-for="p_pesel"></span>
+          <label class="check-row"><input type="checkbox" id="p_nopesel" name="p_nopesel" /> Brak numeru PESEL (cudzoziemiec)</label>
+        </div>
+        <div class="field">
+          <label for="p_dataur">Data urodzenia <span class="req">*</span></label>
+          <input id="p_dataur" name="p_dataur" type="date" required />
+          <span class="err" data-for="p_dataur"></span>
+        </div>
+        <div class="field">
+          <label for="p_miejsceur">Miejsce urodzenia <span class="req">*</span></label>
+          <input id="p_miejsceur" name="p_miejsceur" type="text" required />
+        </div>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="p_doc_typ">Rodzaj dokumentu</label>
+          <select id="p_doc_typ" name="p_doc_typ">
+            <option value="dowód osobisty">Dowód osobisty</option>
+            <option value="paszport">Paszport</option>
+            <option value="karta pobytu">Karta pobytu</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="p_dowod">Seria i numer dokumentu <span class="req">*</span></label>
+          <input id="p_dowod" name="p_dowod" type="text" required placeholder="np. ABC 123456" />
+        </div>
+      </div>
+      <details class="wiecej" id="terminy"><summary>Terminy ważności dokumentów<small>przypomnimy, zanim się skończą</small></summary><div class="wiecej-in"><p class="hint" style="margin:0 0 12px">Daty odczytają się automatycznie z dokumentów — sprawdź i popraw w razie potrzeby. Dział kadr przypomni przed końcem terminu.</p>
+      <div class="row">
+        <div class="field">
+          <label for="p_karta_do">Karta pobytu — ważna do</label>
+          <input id="p_karta_do" name="p_karta_do" type="date" />
+        </div>
+        <div class="field">
+          <label for="p_paszport_do">Paszport — ważny do</label>
+          <input id="p_paszport_do" name="p_paszport_do" type="date" />
+        </div>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="p_zezwolenie_do">Zezwolenie / wiza — ważne do</label>
+          <input id="p_zezwolenie_do" name="p_zezwolenie_do" type="date" />
+        </div>
+        <div class="field">
+          <label for="p_badania_do">Badania lekarskie (medkomisja) — ważne do</label>
+          <input id="p_badania_do" name="p_badania_do" type="date" />
+        </div>
+      </div></div></details>
+      <p class="krok-blad" role="alert"></p>
+      <div class="nawig"><button type="button" class="wstecz" data-wstecz>Wstecz</button><button type="button" class="dalej" data-dalej>Dalej</button></div>
+    </section>
+
+    <section class="krok" data-krok="5" data-nazwa="Adres" aria-labelledby="kt5">
+      <h2 id="kt5" tabindex="-1">Gdzie mieszka pracownik?</h2>
+      <p class="opis">Zacznij od kodu pocztowego.</p>
+      <div class="row">
+        <div class="field">
+          <label for="a_kod">Kod pocztowy <span class="req">*</span></label>
+          <input id="a_kod" name="a_kod" type="text" maxlength="6" placeholder="00-000" required />
+          <span class="err" data-for="a_kod"></span>
+        </div>
+        <div class="field">
+          <label for="a_miejscowosc">Miejscowość <span class="req">*</span></label>
+          <input id="a_miejscowosc" name="a_miejscowosc" type="text" required />
+        </div>
+        </div>
+      
+<div class="row uneven">
+        <div class="field">
+          <label for="a_ulica">Ulica <span class="req">*</span></label>
+          <input id="a_ulica" name="a_ulica" type="text" required />
+        </div>
+        <div class="field">
+          <label for="a_nrdom">Nr domu <span class="req">*</span></label>
+          <input id="a_nrdom" name="a_nrdom" type="text" required />
+        </div>
+        <div class="field">
+          <label for="a_nrmiesz">Nr mieszkania</label>
+          <input id="a_nrmiesz" name="a_nrmiesz" type="text" />
+        </div>
+      </div>
+      
+      <label class="check-row" style="margin-bottom:12px"><input type="checkbox" id="m_same" name="m_same" checked /> Taki sam jak adres zamieszkania</label>
+      <div id="meldBlock" hidden>
+        <div class="row uneven">
+          <div class="field"><label for="m_ulica">Ulica</label><input id="m_ulica" name="m_ulica" type="text" /></div>
+          <div class="field"><label for="m_nrdom">Nr domu</label><input id="m_nrdom" name="m_nrdom" type="text" /></div>
+          <div class="field"><label for="m_nrmiesz">Nr mieszkania</label><input id="m_nrmiesz" name="m_nrmiesz" type="text" /></div>
+        </div>
+        <div class="row three">
+          <div class="field"><label for="m_kod">Kod pocztowy</label><input id="m_kod" name="m_kod" type="text" maxlength="6" placeholder="00-000" /></div>
+          <div class="field"><label for="m_miejscowosc">Miejscowość</label><input id="m_miejscowosc" name="m_miejscowosc" type="text" /></div>
+          <div class="field"><label for="m_gmina">Gmina</label><input id="m_gmina" name="m_gmina" type="text" /></div>
+        </div>
+        <div class="row">
+          <div class="field"><label for="m_powiat">Powiat</label><input id="m_powiat" name="m_powiat" type="text" /></div>
+          <div class="field"><label for="m_wojewodztwo">Województwo</label><input id="m_wojewodztwo" name="m_wojewodztwo" type="text" /></div>
+        </div>
+      </div>
+      <details class="wiecej" id="gmina"><summary>Gmina, powiat i województwo<small>uzupełniamy na podstawie kodu pocztowego</small></summary><div class="wiecej-in"><div class="row"><div class="field">
+          <label for="a_gmina">Gmina</label>
+          <input id="a_gmina" name="a_gmina" type="text" />
+        </div>
+      </div><div class="row">
+        <div class="field">
+          <label for="a_powiat">Powiat</label>
+          <input id="a_powiat" name="a_powiat" type="text" />
+        </div>
+        <div class="field">
+          <label for="a_wojewodztwo">Województwo</label>
+          <input id="a_wojewodztwo" name="a_wojewodztwo" type="text" />
+        </div>
+      </div></div></details>
+      <p class="krok-blad" role="alert"></p>
+      <div class="nawig"><button type="button" class="wstecz" data-wstecz>Wstecz</button><button type="button" class="dalej" data-dalej>Dalej</button></div>
+    </section>
+
+    <section class="krok" data-krok="6" data-nazwa="Kontakt i wypłata" aria-labelledby="kt6">
+      <h2 id="kt6" tabindex="-1">Kontakt i wypłata</h2>
+      
+      <div class="row">
+        <div class="field">
+          <label for="p_telefon">Telefon pracownika</label>
+          <input id="p_telefon" name="p_telefon" type="tel" placeholder="+48 000 000 000 albo zagraniczny, np. +380…" maxlength="24" />
+          <span class="err" data-for="p_telefon"></span>
+          <span class="hint">Opcjonalnie.</span>
+        </div>
+        <div class="field">
+          <label for="p_email">E-mail pracownika <span class="req">*</span></label>
+          <input id="p_email" name="p_email" type="email" />
+          <span class="err" data-for="p_email"></span>
+        </div>
+      </div>
+      
+      <h3>Wypłata wynagrodzenia</h3>
+      <div class="field">
+        <div id="kontoBox">
+          <label for="p_konto">Numer konta bankowego <span class="req">*</span></label>
+          <input id="p_konto" name="p_konto" type="text" required placeholder="PL00 0000 0000 0000 0000 0000 0000" />
+          <span class="err" data-for="p_konto"></span>
+          <span class="hint">26 cyfr (numer rachunku w Polsce).</span>
+        </div>
+        <label class="check-row" style="margin-top:10px"><input type="checkbox" id="p_gotowka" name="p_gotowka" /> Wynagrodzenie wypłacane gotówką (bez konta bankowego)</label>
+      </div>
+      <h3>Urzędy pracownika</h3>
+      <p class="hint" style="margin:-6px 0 12px">Podpowiadamy je na podstawie adresu. Sprawdź, czy się zgadzają.</p>
+      <div class="row">
+        <div class="field">
+          <label for="p_nfz">Oddział NFZ <span class="req">*</span></label>
+          <input id="p_nfz" name="p_nfz" type="text" required placeholder="np. Wielkopolski OW NFZ" />
+        </div>
+        <div class="field">
+          <label for="p_us">Urząd skarbowy <span class="req">*</span></label>
+          <input id="p_us" name="p_us" type="text" required placeholder="np. US Poznań-Grunwald" list="p_us_list" autocomplete="off" />
+          <datalist id="p_us_list"></datalist>
+          <span class="hint" id="p_us_hint" style="display:none"></span>
+        </div>
+        </div>
+      
+      <details class="wiecej" id="nipPrac"><summary>NIP pracownika<small>tylko jeśli go posiada</small></summary><div class="wiecej-in"><div class="field">
+          <label for="p_nip">NIP (jeśli posiada)</label>
+          <input id="p_nip" name="p_nip" type="text" inputmode="numeric" maxlength="10" />
+          <span class="err" data-for="p_nip"></span>
+        </div>
+      </div></details>
+      <details class="wiecej" id="rodzina"><summary>Ubezpieczenie członka rodziny<small>dziecko, małżonek lub inna osoba bliska, jeśli ją zgłaszasz</small></summary><div class="wiecej-in"><label class="check-row" style="margin-bottom:12px"><input type="checkbox" id="r_has" name="r_has" /> Zgłaszam członka rodziny do ubezpieczenia (NFZ)</label>
+      <div id="rodzinaBlock" hidden>
+        <div class="row">
+          <div class="field"><label for="r_imienazwisko">Imię i nazwisko</label><input id="r_imienazwisko" name="r_imienazwisko" type="text" /></div>
+          <div class="field"><label for="r_pesel">PESEL</label><input id="r_pesel" name="r_pesel" type="text" inputmode="numeric" maxlength="11" /><span class="err" data-for="r_pesel"></span></div>
+        </div>
+        <div class="row">
+          <div class="field"><label for="r_dataur">Data urodzenia</label><input id="r_dataur" name="r_dataur" type="date" /></div>
+          <div class="field"><label for="r_pokrew">Pokrewieństwo</label><input id="r_pokrew" name="r_pokrew" type="text" placeholder="np. dziecko / małżonek" /></div>
+        </div>
+        <div class="field"><label for="r_adres">Adres zamieszkania</label><input id="r_adres" name="r_adres" type="text" />
+          <label class="check-row" style="margin-top:6px"><input type="checkbox" data-jak-prac /> Taki sam jak adres pracownika</label></div>
+        <div id="rodzinaExtra"></div>
+        <button type="button" id="rodzinaAdd" style="margin-top:10px;background:#fff;border:1.5px solid var(--brand-navy);color:var(--brand-navy);border-radius:8px;padding:9px 14px;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer">＋ Dodaj następnego członka rodziny</button>
+      </div></div></details>
+      <p class="krok-blad" role="alert"></p>
+      <div class="nawig"><button type="button" class="wstecz" data-wstecz>Wstecz</button><button type="button" class="dalej" data-dalej>Dalej</button></div>
+    </section>
+
+    <section class="krok" data-krok="7" data-nazwa="Sprawdzenie" aria-labelledby="kt7">
+      <h2 id="kt7" tabindex="-1">Sprawdź i wyślij</h2>
+      <p class="opis">Jeśli coś się nie zgadza, kliknij „Zmień” przy tej części.</p>
+      
+      <div id="podsumowanie"></div>
+      <p class="hint" style="margin:14px 0 0">Dane pracownika przetwarzamy w imieniu pracodawcy, w celu przygotowania dokumentów zatrudnienia i zgłoszeń do urzędów. <a href="rodo.html" target="_blank" rel="noopener">Informacja o przetwarzaniu danych (klauzula 3)</a>.</p>
+      <div id="status" class="status" role="alert"></div>
+      <p class="krok-blad" role="alert"></p>
+      <div class="nawig"><button type="button" class="wstecz" data-wstecz>Wstecz</button><button type="submit">Wyślij zgłoszenie</button></div>
+    </section>
+    <p class="hint" style="margin:16px 0 0;text-align:center">Wpisane dane są pamiętane tylko w tej karcie przeglądarki, do jej zamknięcia (bez plików). <a href="#" id="wyczysc">Wyczyść formularz</a></p>
+  </form>
+
+  <div class="done" id="done">
+    <h2>Test zakończony</h2>
+    <p>Zgłoszenie jest kompletne. Ponieważ to wersja testowa, <strong>nic nie zostało wysłane</strong> do biura. W docelowej wersji w tym miejscu pojawi się potwierdzenie.</p>
+    <button type="button" class="lacze" id="odNowa">Wypełnij jeszcze raz</button>
+  </div>
+
+  <footer class="site-footer" style="color:#5b6779">
+    TD CONSULTING GROUP sp. z o.o. · Kontakt: <a href="mailto:kadry@td-group.pl" style="color:inherit">kadry@td-group.pl</a> · <a href="rodo.html" style="color:inherit">Informacja o przetwarzaniu danych (RODO)</a>
+  </footer>
+</main>
+
+<script src="stawki.js?v=2"></script>
+<script src="urzedy.js"></script>
+<script src="obywatelstwo.js?v=1"></script>
+<script src="formularz-test.js?v=1"></script>
+<script src="formularz-test-kroki.js?v=1"></script>
+</body>
+</html>
