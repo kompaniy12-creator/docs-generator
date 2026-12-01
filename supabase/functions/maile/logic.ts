@@ -32,7 +32,7 @@ export const pelneAdresy = (ja: Ja, dzial: unknown): boolean => ja.admin || dzia
 export const maskaAdresu = (a: string): string => a.replace(/^(.)[^]*?(@[^@]*)?$/, (_c, p, d) => p + "***" + (d ?? ""));
 
 // ---------------------------------------------------------------- retention (the office's decision, in months)
-export const DOMYSLNE = { tresc: 12, zapis: 36 }, MAX_MIESIECY = 120;
+export const DOMYSLNE = { tresc: 36, zapis: 36 }, MAX_MIESIECY = 120;
 // Nothing set = the defaults. Something set that makes no sense = null: nothing is deleted on a guess.
 export function okresy(v: unknown): { tresc: number; zapis: number } | null {
   if (v === null || v === undefined) return { ...DOMYSLNE };

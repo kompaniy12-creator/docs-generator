@@ -215,8 +215,8 @@ begin
   end loop;
 end $$;
 
--- retention in months: the office's own decision (RODO art. 5 ust. 1 lit. c, e), not a period set by a statute
-insert into public.portal_ustawienia (key, value) values ('maile', '{"tresc_miesiecy": 12, "zapis_miesiecy": 36}'::jsonb) on conflict (key) do nothing;
+-- retention in months (the owner, 2026-12-01: 36 for the text, the files and the record): the office's own decision (RODO art. 5 ust. 1 lit. c, e), not a period set by a statute
+insert into public.portal_ustawienia (key, value) values ('maile', '{"tresc_miesiecy": 36, "zapis_miesiecy": 36}'::jsonb) on conflict (key) do nothing;
 
 commit;
 

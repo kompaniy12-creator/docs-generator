@@ -327,7 +327,7 @@ Deno.test("sprzątanie: tylko harmonogram; powtarzalne; wspólny plik zostaje, d
   admin(); assertEquals((await wolaj({ action: "lista" })).okresy, null);
   reset(); T.portal_ustawienia = [];
   await cron();
-  assertEquals(zadania.find((x) => x.p.includes("maile_sprzataj"))!.body, { p_tresc: 12, p_zapis: 36 });
+  assertEquals(zadania.find((x) => x.p.includes("maile_sprzataj"))!.body, { p_tresc: 36, p_zapis: 36 });
   // settings that cannot be read are not "no settings"
   reset(); awaria = (_m, p) => p === "/rest/v1/portal_ustawienia";
   assertEquals((await cron()).http, 500);
@@ -340,7 +340,7 @@ Deno.test("sprzątanie: tylko harmonogram; powtarzalne; wspólny plik zostaje, d
 });
 
 Deno.test("okresy, filtry i granice dnia w Warszawie", async () => {
-  assertEquals([L.okresy(null), L.okresy(undefined), L.okresy({}), L.okresy({ tresc_miesiecy: 6 }), L.okresy({ tresc_miesiecy: 1, zapis_miesiecy: 120 })], [{ tresc: 12, zapis: 36 }, { tresc: 12, zapis: 36 }, { tresc: 12, zapis: 36 }, { tresc: 6, zapis: 36 }, { tresc: 1, zapis: 120 }]);
+  assertEquals([L.okresy(null), L.okresy(undefined), L.okresy({}), L.okresy({ tresc_miesiecy: 6 }), L.okresy({ tresc_miesiecy: 1, zapis_miesiecy: 120 })], [{ tresc: 36, zapis: 36 }, { tresc: 36, zapis: 36 }, { tresc: 36, zapis: 36 }, { tresc: 6, zapis: 36 }, { tresc: 1, zapis: 120 }]);
   for (const v of ["12", 5, [], true, { tresc_miesiecy: 0 }, { tresc_miesiecy: -1 }, { tresc_miesiecy: "12" }, { tresc_miesiecy: 1.5 }, { tresc_miesiecy: 40 }, { zapis_miesiecy: 121 }, { zapis_miesiecy: 6 }, { zapis_miesiecy: NaN }, { zapis_miesiecy: null, tresc_miesiecy: 37 }]) assertEquals(L.okresy(v), null, JSON.stringify(v));
   assertEquals([L.poczatekDnia("2026-12-01"), L.poczatekDnia("2026-07-01"), L.poczatekDnia("2026-03-29"), L.poczatekDnia("2026-03-29", 1), L.poczatekDnia("2026-10-25", 1)],
     ["2026-11-30T23:00:00.000Z", "2026-06-30T22:00:00.000Z", "2026-03-28T23:00:00.000Z", "2026-03-29T22:00:00.000Z", "2026-10-25T23:00:00.000Z"]);
