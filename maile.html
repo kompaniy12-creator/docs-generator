@@ -22,7 +22,7 @@
   .hint{color:#7a8699;font-size:12.5px;margin:0 0 10px}
   .box>.hint:last-child{margin:10px 0 0}
   label{display:block;font-size:12px;font-weight:600;color:#5a6577;margin-bottom:4px}
-  select,input[type=search],input[type=date]{width:100%;padding:9px 11px;border:1px solid #d4dbe6;border-radius:9px;font:inherit;font-size:14px;background:#fff;color:#111}
+  select,textarea,input[type=search],input[type=date]{width:100%;padding:9px 11px;border:1px solid #d4dbe6;border-radius:9px;font:inherit;font-size:14px;background:#fff;color:#111}
   .fgrid{display:grid;grid-template-columns:2fr 1fr 1fr 1.4fr 1fr;gap:10px}
   .fgrid>div{min-width:0}.fgrid input,.fgrid select{min-width:0}
   .facts{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:12px}
@@ -39,6 +39,9 @@
   .empty{text-align:center;color:#888;padding:26px}
   .pager{display:flex;gap:8px;justify-content:center;align-items:center;margin-top:12px}
   .warnbox{background:#fef3c7;color:#92400e;border:1px solid #fde68a;border-radius:10px;padding:10px 12px;font-size:13.5px;margin:0 0 14px}
+  .warnbox.mocne{background:#fee2e2;color:#991b1b;border-color:#fecaca}
+  textarea{resize:vertical;min-height:84px}
+  .mini[aria-pressed="true"]{background:var(--brand-navy);border-color:var(--brand-navy);color:#fff}
   .modal{position:fixed;inset:0;background:rgba(15,25,45,.45);display:flex;align-items:center;justify-content:center;padding:16px;z-index:950}
   .sheet{background:#fff;color:#111;border-radius:14px;padding:20px;width:100%;max-width:860px;max-height:92vh;overflow:auto}
   .sheet h3{margin:0 0 10px;font-size:17px;color:var(--brand-navy);overflow-wrap:anywhere}
@@ -77,6 +80,7 @@
       <span class="pill p-grey" id="chip" hidden></span>
       <button type="button" class="mini" id="clear">Wyczyść filtry</button>
       <button type="button" class="mini" id="reload">Odśwież</button>
+      <button type="button" class="mini" id="held" aria-pressed="false" hidden>Tylko „nie usuwać”</button>
       <button type="button" class="mini" id="log" hidden>Dziennik dostępu</button>
     </div>
     <p class="hint" id="info"></p>
@@ -87,6 +91,6 @@
 </main>
 
 <div class="modal" id="modal" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true" tabindex="-1"></div></div>
-<script src="maile.js?v=1"></script>
+<script src="maile.js?v=2"></script>
 </body>
 </html>

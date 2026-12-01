@@ -17,8 +17,9 @@
 -- then removes the object at that path. A marked entry is never handed out again, so a mail recorded meanwhile gets
 -- its own copy. A run that dies half-way leaves marked entries, and the next run finishes them.
 --
--- Service role only: RLS on, no policies, no grants, no storage policies. Additive; may be run again.
--- The bucket is not among the buckets of the Storage backup (function `kopia`), so nothing outlives the retention there.
+-- Service role only: RLS on, no policies, no grants, no storage policies. Additive; may be run again — then run
+-- maile_przechowywanie.sql again too (newer retention, the hold "nie usuwać", newer versions of these functions).
+-- The bucket is in the Storage backup (function `kopia`), with rules of its own: see maile_przechowywanie.sql.
 
 begin;
 

@@ -16,18 +16,19 @@
   var WYNIK = { ok: ['wysłano', 'p-ok'], blad: ['błąd wysyłki', 'p-red'], niepewny: ['niepewne', 'p-amber'] };
   var BEZ = {
     bezpieczenstwo: 'Treść nie jest przechowywana ze względów bezpieczeństwa — wiadomość zawierała link logowania.',
-    retencja: 'Treść i załączniki usunięto po upływie okresu przechowywania.',
+    retencja: 'Treść usunięto po upływie okresu przechowywania.',
     sprzed_rejestru: 'Bez treści (sprzed rejestru) — zachował się tylko zapis o wysyłce.',
     poczta: 'Treść i załączniki tej wiadomości są w skrzynce pocztowej, w folderze „Wysłane”.',
   };
-  var AKCJA = { otwarcie: 'otwarcie wiadomości', zalacznik: 'pobranie załącznika', eml: 'pobranie kopii (.eml)', usuniecie: 'usunięcie z rejestru', retencja: 'usunięcie po okresie przechowywania' };
+  var AKCJA = { otwarcie: 'otwarcie wiadomości', zalacznik: 'pobranie załącznika', eml: 'pobranie kopii (.eml)', usuniecie: 'usunięcie z rejestru', retencja: 'usunięcie po okresie przechowywania',
+    wstrzymanie: 'oznaczenie „nie usuwać — spór”', zwolnienie: 'zdjęcie oznaczenia „nie usuwać”' };
   function rodzaj(w) { return ma(RODZAJ, w.rodzaj) || w.rodzaj; }
   function wynikPill(w) { var x = ma(WYNIK, w.wynik) || [w.wynik, 'p-grey']; return '<span class="pill ' + x[1] + '">' + esc(x[0]) + '</span>'; }
 
   var par = new URLSearchParams(location.search);
   var nip = /^\d{10}$/.test(par.get('nip') || '') ? par.get('nip') : '';
   var zgl = /^[0-9a-f-]{36}$/.test(par.get('zgloszenie') || '') ? par.get('zgloszenie') : '';
-  var okno = 0, strona = 0, ja = { admin: false, pobieranie: false }, dzialy = {}, dzialyGotowe = false, nr = 0, rows = [], wrocDo = null;
+  var okno = 0, strona = 0, ja = { admin: false, pobieranie: false }, dzialy = {}, dzialyGotowe = false, tylkoWstrzymane = false, nr = 0, rows = [], wrocDo = null;
 
   async function wyslij(body) {
     var s = await window.sb.auth.getSession(), token = s && s.data && s.data.session ? s.data.session.access_token : '';
@@ -49,10 +50,11 @@
       '<b class="t">' + esc(w.temat || '(bez zapisanego tematu)') + '</b>' +
       '<span class="s">' + esc((w.do_adresy || []).join(', ') || '—') + (dok.length > (w.do_adresy || []).length ? ' (+' + (dok.length - w.do_adresy.length) + ' w kopii)' : '') + (w.klient_nazwa ? ' · ' + esc(w.klient_nazwa) : '') + '</span>' +
       '<span class="d">' + esc([plt(w.czas), rodzaj(w), w.kto === 'system' ? 'automat' : w.kto, w.zalacznikow ? 'załączniki: ' + w.zalacznikow : ''].filter(Boolean).join(' · ')) + '</span></div>' +
-      '<div class="acts">' + wynikPill(w) + '<button type="button" class="mini ok" data-a="otworz">Otwórz</button>';
+      '<div class="acts">' + (w.wstrzymanie ? '<span class="pill p-amber">nie usuwać</span>' : '') + wynikPill(w) + '<button type="button" class="mini ok" data-a="otworz">Otwórz</button>';
     // what is used less often sits behind "⋯" (portal-shell.js)
     var wiecej = (w.ma_tresc && ja.pobieranie ? '<button type="button" class="mini" data-a="eml" data-ps-label="Pobierz kopię (.eml)">Pobierz kopię</button>' : '') +
       (ja.admin ? '<button type="button" class="mini" data-a="dziennik" data-ps-label="Kto otwierał i pobierał">Dziennik</button>' : '') +
+      (ja.admin ? (w.wstrzymanie ? '<button type="button" class="mini" data-a="zwolnij">Zdejmij „nie usuwać”</button>' : '<button type="button" class="mini" data-a="wstrzymaj">Nie usuwać — spór</button>') : '') +
       (ja.admin && w.zrodlo !== 'poczta' ? '<button type="button" class="mini del" data-a="usun" data-ps-danger>Usuń z rejestru</button>' : '');
     return h + (wiecej ? '<span class="ps-more" data-ps-more="Więcej akcji wiadomości">' + wiecej + '</span>' : '') + '</div></div>';
   }
@@ -61,16 +63,16 @@
     $('prev').hidden = $('next').hidden = true;
     $('list').innerHTML = '<div class="empty">Ładowanie…</div>';
     try {
-      var r = await call({ action: 'lista', szukaj: $('q').value, od: $('od').value, do: $('do').value, dzial: $('dzial').value, wynik: $('wynik').value, nip: nip, zgloszenie: zgl, strona: strona });
+      var r = await call({ action: 'lista', szukaj: $('q').value, od: $('od').value, do: $('do').value, dzial: $('dzial').value, wynik: $('wynik').value, nip: nip, zgloszenie: zgl, strona: strona, wstrzymane: tylkoWstrzymane });
       if (moj !== nr) return; // a newer search is already on its way
       ja = r.ja; rows = r.wiersze;
       if (!dzialyGotowe) {
         dzialyGotowe = true;
         r.dzialy.forEach(function (d) { dzialy[d.id] = d.nazwa; $('dzial').add(new Option(d.nazwa, d.id)); });
         if (ja.admin) $('dzial').add(new Option('Pozostałe (tylko administrator)', 'inne'));
-        $('log').hidden = !ja.admin;
+        $('log').hidden = $('held').hidden = !ja.admin;
       }
-      $('info').textContent = r.okresy ? 'Treść i załączniki przechowujemy ' + r.okresy.tresc + ' mies., sam zapis o wysyłce — ' + r.okresy.zapis + ' mies. od wysłania; potem są usuwane automatycznie.' : '';
+      $('info').textContent = r.okresy ? 'Od wysłania przechowujemy: treść — ' + r.okresy.tresc + ' mies., kopie załączników — ' + r.okresy.zalaczniki + ' mies., zapis o wysyłce (także z modułu Poczta) — ' + r.okresy.zapis + ' mies.; potem są usuwane automatycznie. Wiadomości w skrzynce pocztowej pozostają bez zmian.' : '';
       $('warn').hidden = !(ja.admin && !r.okresy);
       $('warn').textContent = 'Okresy przechowywania w ustawieniach portalu są nieprawidłowe — automatyczne usuwanie jest wstrzymane.';
       $('list').innerHTML = rows.length ? rows.map(wiersz).join('') : '<div class="empty">' + (strona ? 'Nie ma starszych wiadomości.' : 'Brak wiadomości dla wybranych filtrów.') + '</div>';
@@ -96,12 +98,13 @@
     var h = '<h3>' + esc(m.temat || '(bez zapisanego tematu)') + '</h3><p>' + wynikPill(m) + '</p><dl>' +
       dt('Wysłano', plt(m.czas)) + dt('Rodzaj', rodzaj(m)) + dt('Dział', m.dzial ? ma(dzialy, m.dzial) || m.dzial : 'tylko administrator') + dt('Od', m.od) + dt('Do', L(m.do_adresy)) + dt('DW', L(m.dw)) + dt('UDW', L(m.udw)) +
       dt('Klient', [m.klient_nazwa, m.nip && 'NIP ' + m.nip].filter(Boolean).join(', ')) + dt('Wysłał(a)', m.kto === 'system' ? 'automat portalu' : m.kto) +
-      dt('Kod błędu', m.blad) + dt('Identyfikator', m.message_id) + dt('Załączniki', poczta && m.zalacznikow ? String(m.zalacznikow) : '') + '</dl>';
+      dt('Kod błędu', m.blad) + dt('Identyfikator', m.message_id) + dt('Załączniki', poczta && m.zalacznikow ? String(m.zalacznikow) : '') +
+      dt('Nie usuwać', m.wstrzymanie && m.wstrzymanie.powod + ' (' + m.wstrzymanie.kto + ', ' + plt(m.wstrzymanie.at) + ')') + '</dl>';
     if (m.wynik === 'niepewny') h += '<p class="hint">Portal nie zapisał wyniku tej wysyłki — sprawdź folder „Wysłane” skrzynki.</p>';
     if (m.tresc != null) h += '<div class="txt">' + esc(m.tresc) + '</div>';
     else h += '<p class="hint">' + esc(ma(BEZ, m.bez_tresci) || 'Treść nie jest zapisana.') + (poczta ? ' <a class="mini" href="poczta.html">Otwórz Pocztę</a>' : '') + '</p>';
     h += m.zalaczniki.map(function (z) {
-      return '<div class="plik"><span>' + esc(z.nazwa) + '<small>' + rozm(z.rozmiar) + (z.kopia ? '' : ' · bez kopii w rejestrze') + '</small></span>' +
+      return '<div class="plik"><span>' + esc(z.nazwa) + '<small>' + rozm(z.rozmiar) + (z.kopia ? '' : m.zalaczniki_po_okresie ? ' · plik usunięto po okresie przechowywania' : ' · bez kopii w rejestrze') + '</small></span>' +
         (z.kopia && r.ja.pobieranie ? '<button type="button" class="mini" data-m="plik" data-nr="' + z.nr + '">Pobierz</button>' : '') + '</div>';
     }).join('');
     pokaz(h + '<p class="err" role="alert"></p><div class="row">' + (m.tresc != null && r.ja.pobieranie ? '<button type="button" class="mini" data-m="eml">Pobierz kopię (.eml)</button>' : '') + '<button type="button" class="mini ok" data-m="zamknij">Zamknij</button></div>');
@@ -134,6 +137,42 @@
     await laduj();
   }
 
+  // the form in the dialog: sends once, shows an error where it happened, then reloads the list
+  function formularz(html, body) {
+    var moje = ++okno;
+    pokaz('<form>' + html + '<p class="err" role="alert"></p></form>');
+    var f = $('sheet').querySelector('form'), b = f.querySelector('[type=submit]');
+    f.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (b.disabled) return;
+      b.disabled = true;
+      call(body()).then(function () { if (moje === okno) zamknij(); laduj(); }, function (x) {
+        if (moje === okno) { b.disabled = false; bladOkna(x); }
+        else window.alert('Nie udało się zapisać zmiany oznaczenia „nie usuwać”: ' + (x.message || x)); // closed meanwhile: a failure must not look like a success
+      });
+    });
+  }
+  function wstrzymaj(w) {
+    formularz('<h3>Nie usuwać — spór</h3><p class="hint">' + esc(w.temat || '(bez zapisanego tematu)') + ' · ' + esc(plt(w.czas)) + '</p>' +
+      '<p>' + (w.zrodlo === 'poczta' ? 'Zapis o wysyłce nie zostanie usunięty automatycznie. Samej wiadomości w skrzynce pocztowej to nie chroni.' : 'Treść, załączniki, zapis i wpisy w dzienniku dostępu nie zostaną usunięte — ani automatycznie, ani ręcznie.') + ' Zdejmij oznaczenie, gdy wiadomość nie będzie już potrzebna do ustalenia, dochodzenia lub obrony roszczeń.</p>' +
+      '<p class="hint">Dane pracowników klienta przetwarzamy w jego imieniu: oznaczenie nie pozwala zatrzymać ich wbrew decyzji klienta o usunięciu lub zwrocie danych.</p>' +
+      '<label for="powod">Powód</label><textarea id="powod" minlength="3" maxlength="300" required aria-describedby="powodInfo"></textarea>' +
+      '<p class="hint" id="powodInfo">Krótko, do 300 znaków, np. „reklamacja — termin wysyłki dokumentów”. Nie wpisuj zbędnych danych osobowych (nazwisk, numerów, informacji o zdrowiu). Powód widzą tylko administratorzy; jest usuwany po zdjęciu oznaczenia.</p>' +
+      '<div class="row"><button type="submit" class="mini ok">Oznacz „nie usuwać”</button><button type="button" class="mini" data-m="zamknij">Anuluj</button></div>',
+    function () { return { action: 'wstrzymaj', id: w.id, powod: $('powod').value }; });
+    $('powod').focus();
+  }
+  function zwolnij(w) {
+    var h = w.wstrzymanie, u = h.usunie || [];
+    var co = u.indexOf('zapis') >= 0 ? (w.zrodlo === 'poczta' ? 'cały zapis o wysyłce i jego starsze wpisy w dzienniku dostępu' : 'cała wiadomość: treść, załączniki, zapis o wysyłce i jej starsze wpisy w dzienniku dostępu') :
+      [u.indexOf('tresc') >= 0 ? 'treść' : '', u.indexOf('zalaczniki') >= 0 ? 'zapisane kopie załączników' : ''].filter(Boolean).join(' i ');
+    formularz('<h3>Zdjąć oznaczenie „nie usuwać”?</h3><dl>' + dt('Wiadomość', (w.temat || '(bez zapisanego tematu)') + ', ' + plt(w.czas)) + dt('Powód', h.powod) + dt('Oznaczył(a)', h.kto + ', ' + plt(h.at)) + '</dl>' +
+      (co ? '<div class="warnbox mocne"><b>Okres przechowywania już minął.</b> Przy najbliższym nocnym sprzątaniu zostanie trwale usunięte: ' + co + '.' + (u.indexOf('zapis') >= 0 ? ' Z listy wiadomość zniknie od razu, więc nie będzie można oznaczyć jej ponownie.' : '') + ' Tego usunięcia nie można cofnąć.</div>' : '') +
+      '<div class="warnbox">Od najbliższego nocnego sprzątania wiadomość znów podlega zwykłym okresom przechowywania' + (w.zrodlo === 'poczta' ? '' : ' i można ją usunąć ręcznie') + '. Zapisany powód zostanie usunięty od razu; w dzienniku pozostanie informacja, kto i kiedy ustawił i zdjął oznaczenie.</div>' +
+      '<div class="row"><button type="submit" class="mini del">Zdejmij oznaczenie</button><button type="button" class="mini ok" data-m="zamknij">Anuluj</button></div>',
+    function () { return { action: 'zwolnij', id: w.id }; });
+  }
+
   // ---------------- events ----------------
   // any dialog closes with its button; the mail dialog sets its own handler when it opens
   function domyslne(e) { if (e.target.closest('[data-m="zamknij"]')) zamknij(); }
@@ -147,6 +186,8 @@
     if (b.dataset.a === 'otworz') otworz(id);
     else if (b.dataset.a === 'dziennik') dziennik(id);
     else if (b.dataset.a === 'eml') zablokuj(b, eml(w));
+    else if (b.dataset.a === 'wstrzymaj') wstrzymaj(w);
+    else if (b.dataset.a === 'zwolnij') zwolnij(w);
     else if (b.dataset.a === 'usun') zablokuj(b, usun(id));
   });
   var czekaj = 0;
@@ -156,7 +197,9 @@
   ['od', 'do', 'dzial', 'wynik'].forEach(function (id) { $(id).addEventListener('change', odNowa); });
   $('reload').addEventListener('click', laduj);
   $('log').addEventListener('click', function () { dziennik(); });
-  $('clear').addEventListener('click', function () { $('filters').reset(); nip = zgl = ''; $('chip').hidden = true; history.replaceState(null, '', location.pathname); odNowa(); });
+  function wstrzymane(v) { tylkoWstrzymane = v; $('held').setAttribute('aria-pressed', String(v)); }
+  $('held').addEventListener('click', function () { wstrzymane(!tylkoWstrzymane); odNowa(); });
+  $('clear').addEventListener('click', function () { $('filters').reset(); wstrzymane(false); nip = zgl = ''; $('chip').hidden = true; history.replaceState(null, '', location.pathname); odNowa(); });
   $('prev').addEventListener('click', function () { strona = Math.max(0, strona - 1); laduj(); window.scrollTo(0, 0); });
   $('next').addEventListener('click', function () { strona++; laduj(); window.scrollTo(0, 0); });
   if (nip || zgl) { $('chip').hidden = false; $('chip').textContent = nip ? 'Klient: NIP ' + nip : 'Wybrane zgłoszenie pracownika'; }

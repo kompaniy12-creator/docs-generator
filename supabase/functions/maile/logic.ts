@@ -32,14 +32,41 @@ export const pelneAdresy = (ja: Ja, dzial: unknown): boolean => ja.admin || dzia
 export const maskaAdresu = (a: string): string => a.replace(/^(.)[^]*?(@[^@]*)?$/, (_c, p, d) => p + "***" + (d ?? ""));
 
 // ---------------------------------------------------------------- retention (the office's decision, in months)
-export const DOMYSLNE = { tresc: 36, zapis: 36 }, MAX_MIESIECY = 120;
-// Nothing set = the defaults. Something set that makes no sense = null: nothing is deleted on a guess.
-export function okresy(v: unknown): { tresc: number; zapis: number } | null {
+// tresc = the text, zalaczniki = the copies of the files, zapis = the record itself (and a row of Poczta's send log).
+export type Okresy = { tresc: number; zapis: number; zalaczniki: number };
+export const DOMYSLNE: Okresy = { tresc: 84, zapis: 84, zalaczniki: 36 }, MAX_MIESIECY = 120;
+// Nothing set = the defaults. Something set that makes no sense = null: nothing is deleted on a guess. The same when
+// only a part is set: the older setting (36/36, no zalaczniki_miesiecy) must not delete at 36 what is now kept for 84.
+export function okresy(v: unknown): Okresy | null {
   if (v === null || v === undefined) return { ...DOMYSLNE };
   if (typeof v !== "object" || Array.isArray(v)) return null;
-  const o = v as Record<string, unknown>, tresc = o.tresc_miesiecy ?? DOMYSLNE.tresc, zapis = o.zapis_miesiecy ?? DOMYSLNE.zapis;
-  if (typeof tresc !== "number" || typeof zapis !== "number" || !Number.isInteger(tresc) || !Number.isInteger(zapis)) return null;
-  return tresc >= 1 && tresc <= zapis && zapis <= MAX_MIESIECY ? { tresc, zapis } : null;
+  const o = v as Record<string, unknown>, x = [o.tresc_miesiecy, o.zapis_miesiecy, o.zalaczniki_miesiecy];
+  if (!x.every((n): n is number => Number.isInteger(n))) return null;
+  const [tresc, zapis, zalaczniki] = x;
+  return tresc >= 1 && zalaczniki >= 1 && tresc <= zapis && zalaczniki <= zapis && zapis <= MAX_MIESIECY ? { tresc, zapis, zalaczniki } : null;
+}
+/** The start of a period of so many months, as the database counts it (31 May less 3 months = the end of February). */
+export function odKiedy(miesiecy: number): string {
+  const d = new Date(), dzien = d.getUTCDate();
+  d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - miesiecy);
+  d.setUTCDate(Math.min(dzien, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()));
+  return d.toISOString();
+}
+/** Is a mail of that time past a period? */
+export const poOkresie = (czas: string, miesiecy: number): boolean => Date.parse(czas) < Date.parse(odKiedy(miesiecy));
+
+// ---------------------------------------------------------------- the hold "nie usuwać — spór"
+export const POWOD_MIN = 3, POWOD_MAX = 300;
+/** The reason on one line; null when it is missing, too short or too long (never cut silently). */
+export function powodWstrzymania(v: unknown): string | null {
+  const s = typeof v === "string" ? bezCtl(v, POWOD_MAX + 1) : "";
+  return [...s].length >= POWOD_MIN && s.length <= POWOD_MAX ? s.toWellFormed() : null;
+}
+/** What the next cleaning removes once the hold is lifted: "zapis" (everything), or "tresc" and "zalaczniki" (never for Poczta: it has no copies here). */
+export function poZwolnieniu(w: { czas: string; zrodlo?: string; ma_tresc?: boolean; zalacznikow?: number }, o: Okresy | null): string[] {
+  if (!o) return [];
+  if (poOkresie(w.czas, o.zapis)) return ["zapis"];
+  return [w.ma_tresc && poOkresie(w.czas, o.tresc) ? "tresc" : "", w.zalacznikow && w.zrodlo !== "poczta" && poOkresie(w.czas, o.zalaczniki) ? "zalaczniki" : ""].filter(Boolean);
 }
 
 // ---------------------------------------------------------------- filters from the page
@@ -77,7 +104,7 @@ export function filtry(b: any): { ok: true; f: Record<string, unknown>; strona: 
       p_od: od ? poczatekDnia(od) : null, p_do: do_ ? poczatekDnia(do_, 1) : null,
       p_dzial: pusty(b.dzial) ? null : b.dzial, p_wynik: pusty(b.wynik) ? null : b.wynik,
       p_nip: pusty(b.nip) ? null : String(b.nip), p_zgloszenie: pusty(b.zgloszenie) ? null : String(b.zgloszenie),
-      p_limit: NA_STRONE + 1, p_offset: strona * NA_STRONE,
+      p_limit: NA_STRONE + 1, p_offset: strona * NA_STRONE, ...(b.wstrzymane === true ? { p_wstrzymane: true } : {}),
     },
   };
 }

@@ -4,12 +4,14 @@
 //   Scheduled (pg_cron, header x-cron-key):
 //     POST { action: "zbierz" }     every 15 minutes: every new / changed object of the protected buckets is copied to
 //                                   kopie/<bucket>/<wersja>/<path>; a source that disappeared is only marked — its copy stays
-//     POST { action: "sprzataj" }   once a day: retention (portal_ustawienia "kopie": { dni_po_usunieciu })
+//     POST { action: "sprzataj" }   once a day: retention (portal_ustawienia "kopie": { dni_po_usunieciu });
+//                                   attachments of e-mails (maile-wyslane): 30 days from when no mail uses the file
 //     POST { action: "zdrowie" }    problems for the daily watchdog (texts without any personal data)
 //   Portal administrator (JWT, app_metadata.portal_admin):
 //     POST { action: "stan" }                         totals per bucket, last run, what waits for the external copy, errors
 //     POST { action: "lista", bucket?, fraza?, usuniete? }   kept versions (to find the one to restore)
-//     POST { action: "przywroc", id }                 copies a kept version back to its place — never over an existing file
+//     POST { action: "przywroc", id }                 copies a kept version back to its place — never over an existing file;
+//                                                     an attachment of an e-mail: only while a mail still uses it
 // Layer 2 — the external copy (the office's hosting; header x-kopia-key, secret KOPIA_KEY):
 //     POST { action: "czekajace", limit?, po_id? }    records not yet confirmed, each with a link valid for 10 minutes
 //     POST { action: "potwierdz", id, sha256, rozmiar }   the external copy holds it (size and checksum must match)
@@ -20,7 +22,7 @@
 
 import { createHash } from "node:crypto";
 import {
-  BUCKET_KOPII, BUCKETY, dniRetencji, doCzyszczenia, type Nowy, poprawnySha, problemy, type Rekord, wLimicie, zaplanuj, type Zrodlo,
+  BUCKET_KOPII, BUCKET_MAILE, BUCKETY, DNI_MAILE, dniRetencji, doCzyszczenia, type Nowy, poprawnySha, problemy, type Rekord, wLimicie, zaplanuj, type Zrodlo,
 } from "./logic.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -185,7 +187,9 @@ async function zbierz() {
     ...plan.nowe.map((n) => ({ rozmiar: n.rozmiar, nowy: n })),
     ...(plan.ponow as Wiersz[]).map((p) => ({ rozmiar: p.rozmiar, ponow: p })),
   ];
-  const teraz = wLimicie(wszystko, MAX_PLIKOW, MAX_BAJTOW);
+  // attachments of e-mails go last: many of them at once must not delay the copies of the other buckets
+  const maile = (p: Praca) => Number((p.nowy ?? p.ponow)!.bucket === BUCKET_MAILE);
+  const teraz = wLimicie(wszystko.sort((a, b) => maile(a) - maile(b)), MAX_PLIKOW, MAX_BAJTOW);
   let skopiowane = 0, bledy = 0, zajete = 0, zrobione = 0;
   for (const p of teraz) {
     if (Date.now() - t0 > MAX_MS) break;
@@ -232,12 +236,19 @@ async function sprzataj() {
   const teraz = Date.now();
   const dni = dniRetencji(await setting("kopie"));
   const granica = new Date(teraz - dni * 86400000).toISOString();
-  const kand = await dbJson<{ id: number; kopia_sciezka: string; zrodlo_usuniete_at: string | null; zastapiona_at: string | null }[]>(
-    `kopie_pliki?select=id,kopia_sciezka,zrodlo_usuniete_at,zastapiona_at&wyczyszczono_at=is.null&or=(zrodlo_usuniete_at.lte.${granica},zastapiona_at.lte.${granica})&order=id.asc&limit=300`);
+  const kand = await dbJson<{ id: number; bucket: string; kopia_sciezka: string; zrodlo_usuniete_at: string | null; zastapiona_at: string | null }[]>(
+    `kopie_pliki?select=id,bucket,kopia_sciezka,zrodlo_usuniete_at,zastapiona_at&bucket=neq.${BUCKET_MAILE}&wyczyszczono_at=is.null&or=(zrodlo_usuniete_at.lte.${granica},zastapiona_at.lte.${granica})&order=id.asc&limit=300`);
+  // attachments of e-mails: when the database cannot say which are unused, none of them is touched
+  let maile: { id: number; kopia_sciezka: string }[] = [], sprawdzone = false;
+  try {
+    const m = await dbJson<typeof maile>("rpc/kopie_maile_do_usuniecia", { method: "POST", body: JSON.stringify({ p_dni: DNI_MAILE }) });
+    if (Array.isArray(m)) { maile = m; sprawdzone = true; }
+  } catch (_e) { /* reported below */ }
+  if (!sprawdzone) console.error("kopia: nie sprawdzono użycia załączników e-maili");
+  const razem = kand.length + maile.length;
   let usuniete = 0, bledy = 0;
-  for (const k of kand) {
+  for (const k of [...kand.filter((x) => doCzyszczenia(x, teraz, dni)), ...maile]) {
     if (Date.now() - teraz > MAX_MS) break;
-    if (!doCzyszczenia(k, teraz, dni)) continue;
     try {
       if (!(await usunKopie(k.kopia_sciezka))) throw new Error("magazyn");
       await dbOk(`kopie_pliki?id=eq.${k.id}`, { method: "PATCH", body: JSON.stringify({ wyczyszczono_at: new Date().toISOString() }) });
@@ -249,9 +260,10 @@ async function sprzataj() {
   await dbOk(`kopie_pliki?wyczyszczono_at=lte.${tydzien}&or=(zewn_at.is.null,zewn_usunieto_at.not.is.null)`, { method: "DELETE" });
   await dbOk(`kopie_limit?okno=lte.${new Date(teraz - 60 * 86400000).toISOString()}`, { method: "DELETE" });
   await dbOk(`kopie_log?at=lte.${new Date(teraz - 400 * 86400000).toISOString()}`, { method: "DELETE" });
-  const info = { dni, usuniete, bledy, zostalo: Math.max(0, kand.length - usuniete - bledy) };
-  if (usuniete || bledy) await log("sprzataj", bledy === 0, info);
-  return { ok: bledy === 0, ...info };
+  const info = { dni, dni_maile: DNI_MAILE, maile_sprawdzone: sprawdzone, usuniete, bledy, zostalo: Math.max(0, razem - usuniete - bledy) };
+  const ok = bledy === 0 && sprawdzone;
+  if (usuniete || !ok) await log("sprzataj", ok, info);
+  return { ok, ...info };
 }
 
 async function stan() {
@@ -348,6 +360,12 @@ Deno.serve(async (req) => {
       const rec = (await dbJson<{ id: number; bucket: string; sciezka: string; kopia_sciezka: string }[]>(
         `kopie_pliki?select=id,bucket,sciezka,kopia_sciezka&id=eq.${id}&skopiowano_at=not.is.null&wyczyszczono_at=is.null`))[0];
       if (!rec || !BUCKETY.includes(rec.bucket)) return json({ error: "Nie ma takiej kopii (albo została już usunięta po okresie przechowywania)." }, 404, origin);
+      // an attachment of an e-mail nothing uses would come back as a file no cleaning ever finds; a "yes" also keeps
+      // the cleaning away from this path for an hour (no answer from the database = an error below, nothing restored)
+      if (rec.bucket === BUCKET_MAILE && (await dbJson<boolean>("rpc/kopie_maile_przywroc", { method: "POST", body: JSON.stringify({ p_sciezka: rec.sciezka }) })) !== true) {
+        await log("przywroc", false, { id, bucket: rec.bucket, wynik: "nieużywany" }, kto);
+        return json({ error: "Tego załącznika nie można przywrócić: nie używa go już żadna wiadomość w rejestrze albo plik jest przeznaczony do usunięcia." }, 409, origin);
+      }
       // no overwrite flag: the storage itself refuses when a file is there now
       const w = await kopiuj(BUCKET_KOPII, rec.kopia_sciezka, rec.bucket, rec.sciezka, false);
       await log("przywroc", w === "ok", { id, bucket: rec.bucket, wynik: w === "ok" ? "przywrócono" : w === "jest" ? "plik istnieje" : w === "brak" ? "brak kopii" : "błąd" }, kto);

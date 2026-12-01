@@ -2,8 +2,12 @@
 
 export const BUCKETY = [
   "zatrudnienie-dokumenty", "akta-osobowe", "podpisy", "portal-documents",
-  "klienci-umowy", "klient-zgloszenia", "umowy-wygenerowane",
+  "klienci-umowy", "klient-zgloszenia", "umowy-wygenerowane", "maile-wyslane",
 ];
+// Attachments of sent e-mails have a retention of their own, so their copies have their own rules too: the database
+// decides (kopie_maile_do_usuniecia, kopie_maile_przywroc — migrations/maile_przechowywanie.sql). A copy leaves this
+// many days after nothing uses the file any more; as long as a mail uses it, never.
+export const BUCKET_MAILE = "maile-wyslane", DNI_MAILE = 30;
 export const BUCKET_KOPII = "kopie";
 export const PONOW_PO_MS = 5 * 60 * 1000;     // an attempt younger than this belongs to a run still at work
 export const MAX_PROB = 12;                   // afterwards the record waits for a person (shown as an error)
@@ -103,7 +107,9 @@ export function dniRetencji(ust: unknown): number {
   return Number.isFinite(n) && n >= 7 && n <= 3650 ? Math.floor(n) : 90;
 }
 // a copy leaves when its source was deleted, or it was replaced by a newer version, more than `dni` days ago
-export function doCzyszczenia(r: { zrodlo_usuniete_at: string | null; zastapiona_at: string | null }, teraz: number, dni: number): boolean {
+// (never judged here for the attachments of e-mails)
+export function doCzyszczenia(r: { bucket: string; zrodlo_usuniete_at: string | null; zastapiona_at: string | null }, teraz: number, dni: number): boolean {
+  if (r.bucket === BUCKET_MAILE) return false;
   const granica = teraz - dni * 86400000;
   const stare = (v: string | null) => { const t = v ? Date.parse(v) : NaN; return Number.isFinite(t) && t <= granica; };
   return stare(r.zrodlo_usuniete_at) || stare(r.zastapiona_at);

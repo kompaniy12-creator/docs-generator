@@ -4,23 +4,30 @@
 // Portal (JWT; section Kadry or Księgowość and the key klienci.maile). Every row is judged here by its `dzial`
 // (logic.ts): a person sees only what the same key opens at its source; administrators see everything. A row one
 // may not see answers exactly like a row that does not exist.
-//   { action: "lista", szukaj?, od?, do?, dzial?, wynik?, nip?, zgloszenie?, strona? }
+//   { action: "lista", szukaj?, od?, do?, dzial?, wynik?, nip?, zgloszenie?, strona?, wstrzymane? }   (the last: administrators)
 //   { action: "szczegoly", id }            the text (already masked when it was stored) and the list of files
 //   { action: "zalacznik", id, nr }        bytes, always a download, checked against the stored SHA-256   } key
 //   { action: "eml", id }                  a copy of the message as a file, marked as a copy              } …pobieranie
 // Administrators:
-//   { action: "usun", id }                 removes one mail (never a row of Poczta: its log guards against double sending)
+//   { action: "usun", id }                 removes one mail (never a row of Poczta: its log guards against double sending);
+//                                          409 when it is held
+//   { action: "wstrzymaj", id, powod }     the hold "nie usuwać — spór", also for a row of Poczta (id p<number>):
+//   { action: "zwolnij", id }              neither the retention nor "usun" touches a held mail (enforced in the database)
 //   { action: "dziennik", id? }            who opened, downloaded or deleted what
 // Scheduler (x-cron-key):
-//   { action: "sprzataj" }                 retention and files nobody uses any more; may be repeated at any time
+//   { action: "sprzataj" }                 retention (the send log of Poczta too) and files nobody uses any more; may be repeated
 //
 // Opening and downloading is logged BEFORE anything is handed out; without the entry nothing is. Mail of the module
 // Poczta appears by its metadata only (poczta_wyslane); its text stays in the mailbox.
+//
+// A hold and its reason are for administrators only. Everybody else sees a held mail exactly as if it were not held:
+// past a period its text, its files or the whole record is closed to them, whatever the hold still keeps.
 
 import { mozna, odmowa, wylaczone } from "../_shared/uprawnienia.ts";
 import { bezpiecznaNazwa, BUCKET, MAX_RAZEM } from "../_shared/maile.ts";
 import {
-  budujEml, type Czesc, DZIALY, DZIAL_ROZSYLKI, dzialyOsoby, filtry, ID_POCZTY, type Ja, maskaAdresu, NA_STRONE, okresy, pelneAdresy, SCIEZKA, UUID, wolno,
+  budujEml, type Czesc, DOMYSLNE, DZIALY, DZIAL_ROZSYLKI, dzialyOsoby, filtry, ID_POCZTY, type Ja, maskaAdresu, MAX_MIESIECY, NA_STRONE, type Okresy, okresy, pelneAdresy,
+  poOkresie, POWOD_MAX, POWOD_MIN, powodWstrzymania, poZwolnieniu, SCIEZKA, UUID, wolno,
 } from "./logic.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -58,9 +65,10 @@ function plik(bytes: Uint8Array, nazwa: string, origin: string | null) {
   });
 }
 const srv = (h: Record<string, string> = {}) => ({ apikey: SERVICE, Authorization: `Bearer ${SERVICE}`, "Content-Type": "application/json", ...h });
+class BladBazy extends Error { constructor(readonly status: number, gdzie: string) { super("baza " + status + " " + gdzie); } }
 async function baza<T = Any>(path: string, init: RequestInit = {}): Promise<T> {
   const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { ...init, headers: srv(init.headers as Record<string, string>) });
-  if (!r.ok) { await r.body?.cancel(); throw new Error("baza " + r.status + " " + path.split("?")[0]); }
+  if (!r.ok) { await r.body?.cancel(); throw new BladBazy(r.status, path.split("?")[0]); }
   const t = await r.text();
   return (t ? JSON.parse(t) : null) as T;
 }
@@ -91,13 +99,6 @@ async function zapiszDostep(ja: Ja, akcja: "otwarcie" | "zalacznik" | "eml", mai
   await baza("maile_dostep", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ kto: ja.email, akcja, mail, szczegoly }) });
 }
 async function ustawienia() { return okresy((await baza<Any[]>("portal_ustawienia?key=eq.maile&select=value"))[0]?.value); }
-/** The start of the period for which records are shown — also before the nightly cleaning gets to them. */
-function odKiedy(miesiecy: number): string {
-  const d = new Date(), dzien = d.getUTCDate();
-  d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - miesiecy);
-  d.setUTCDate(Math.min(dzien, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()));
-  return d.toISOString();
-}
 
 // ---------------------------------------------------------------- files nobody uses: marked, removed, forgotten
 // Each step may be repeated: a marked file is never given to a new mail, removing a missing object is not an error.
@@ -118,12 +119,32 @@ async function sprzatajPliki(rund: number): Promise<number> {
 
 // ---------------------------------------------------------------- one row
 type Wiersz = Any & { id: string; dzial: string | null };
-async function wiersz(id: unknown): Promise<Wiersz | null> {
+/** The holds of these rows. Only ever asked for an administrator. */
+async function wstrzymane(ids: string[]): Promise<Record<string, Any>> {
+  const w = ids.length ? await baza<Any[]>(`maile_wstrzymane?mail=in.(${ids.join(",")})&select=mail,powod,kto,at`) : [];
+  return Object.fromEntries(w.map(({ mail, ...h }) => [mail, h]));
+}
+/** A row this person may be shown now — also before the nightly cleaning gets to it. */
+async function wiersz(ja: Ja, id: unknown): Promise<Wiersz | null> {
   if (typeof id !== "string") return null;
-  const o = await ustawienia(), od = encodeURIComponent(odKiedy(o?.zapis ?? 120));
-  if (UUID.test(id)) return (await baza<Any[]>(`maile_wyslane?id=eq.${id}&czas=gte.${od}&select=*`))[0] ?? null;
+  const w = await zBazy(id);
+  if (!w || !wolno(ja, w.dzial)) return null;
+  const o = okresyDla(ja, await ustawienia());
+  if (ja.admin) w.wstrzymanie = (await wstrzymane([w.id]))[w.id] ?? null;
+  if (w.wstrzymanie) return w;
+  return poOkresie(w.czas, o?.zapis ?? MAX_MIESIECY) ? null : ja.admin ? w : bezPrzeterminowanych(w, o);
+}
+/** With wrong settings nothing is deleted, but what a hold keeps must stay closed to others: they get the defaults. */
+const okresyDla = (ja: Ja, o: Okresy | null) => o ?? (ja.admin ? null : DOMYSLNE);
+function bezPrzeterminowanych(w: Wiersz, o: Okresy | null): Wiersz {
+  if (o && poOkresie(w.czas, o.tresc) && typeof w.tresc === "string") w = { ...w, tresc: null, bez_tresci: w.bez_tresci ?? "retencja" };
+  if (o && poOkresie(w.czas, o.zalaczniki)) w = { ...w, zalaczniki: (w.zalaczniki ?? []).map(({ sciezka: _s, sha256: _h, ...z }: Any) => z) };
+  return w;
+}
+async function zBazy(id: string): Promise<Wiersz | null> {
+  if (UUID.test(id)) return (await baza<Any[]>(`maile_wyslane?id=eq.${id}&select=*`))[0] ?? null;
   if (!ID_POCZTY.test(id)) return null;
-  const p = (await baza<Any[]>(`poczta_wyslane?id=eq.${id.slice(1)}&at=gte.${od}&select=id,at,kto,skrzynka,odbiorcy_do,odbiorcy_dw,odbiorcy_udw,temat,message_id,zalaczniki,wynik`))[0];
+  const p = (await baza<Any[]>(`poczta_wyslane?id=eq.${id.slice(1)}&select=id,at,kto,skrzynka,odbiorcy_do,odbiorcy_dw,odbiorcy_udw,temat,message_id,zalaczniki,wynik`))[0];
   return p ? {
     id, czas: p.at, funkcja: "poczta", rodzaj: "poczta", dzial: "poczta." + p.skrzynka, od: null, do_adresy: p.odbiorcy_do, dw: p.odbiorcy_dw, udw: p.odbiorcy_udw,
     temat: p.temat, tresc: null, bez_tresci: "poczta", zalaczniki: [], zalacznikow: p.zalaczniki, klient_nazwa: null, nip: null, zgloszenia: [], kto: p.kto,
@@ -163,7 +184,7 @@ Deno.serve(async (req) => {
       const o = await ustawienia();
       let zapisy: unknown = null;
       // wrong settings: no record is removed on a guess (the page warns administrators); files nobody uses still go
-      if (o) zapisy = await rpc("maile_sprzataj", { p_tresc: o.tresc, p_zapis: o.zapis });
+      if (o) zapisy = await rpc("maile_sprzataj", { p_tresc: o.tresc, p_zapis: o.zapis, p_zalaczniki: o.zalaczniki });
       else console.error("maile: nieprawidłowe okresy w ustawieniach");
       const pliki = await sprzatajPliki(40);
       return o ? json({ ok: true, usunieto: zapisy, pliki }, 200, origin) : json({ error: "Nieprawidłowe okresy w ustawieniach.", pliki }, 500, origin);
@@ -176,32 +197,35 @@ Deno.serve(async (req) => {
     if (!mozna(wyl, KLUCZ)) return json(odmowa(KLUCZ), 403, origin);
     const pobieranie = mozna(wyl, KLUCZ_POBIERANIE);
     if ((action === "zalacznik" || action === "eml") && !pobieranie) return json(odmowa(KLUCZ_POBIERANIE), 403, origin);
-    if ((action === "usun" || action === "dziennik") && !ja.admin) return blad("Tylko administrator.", 403);
+    if ((["usun", "dziennik", "wstrzymaj", "zwolnij"].includes(action) || (action === "lista" && body.wstrzymane === true)) && !ja.admin) return blad("Tylko administrator.", 403);
 
     if (action === "lista") {
       const q = filtry(body);
       if (!q.ok) return blad(q.error);
       if (!(await limit("lista", ja.email))) return blad("Dzienny limit przeglądania rejestru został wykorzystany.", 429);
-      const dzialy = dzialyOsoby(ja), o = await ustawienia();
+      const dzialy = dzialyOsoby(ja), ust = await ustawienia(), o = okresyDla(ja, ust);
       const rows = !ja.admin && !dzialy.length ? [] : await rpc<Wiersz[]>("maile_lista", {
-        ...q.f, p_admin: ja.admin, p_dzialy: ja.admin ? [] : dzialy, p_bez_adresow: pelneAdresy(ja, DZIAL_ROZSYLKI) ? [] : [DZIAL_ROZSYLKI], p_miesiecy: o?.zapis ?? 120,
+        ...q.f, p_admin: ja.admin, p_dzialy: ja.admin ? [] : dzialy, p_bez_adresow: pelneAdresy(ja, DZIAL_ROZSYLKI) ? [] : [DZIAL_ROZSYLKI], p_miesiecy: o?.zapis ?? MAX_MIESIECY,
       });
+      // the database has filtered already; a row that should not be here is dropped once more
+      const moje = rows.slice(0, NA_STRONE).filter((w) => wolno(ja, w.dzial)).map((w) => zAdresami(ja, w));
+      const h = ja.admin ? await wstrzymane(moje.map((w) => w.id)) : {};
       return json({
-        // the database has filtered already; a row that should not be here is dropped once more
-        wiersze: rows.slice(0, NA_STRONE).filter((w) => wolno(ja, w.dzial)).map((w) => zAdresami(ja, w)), strona: q.strona, dalej: rows.length > NA_STRONE,
-        dzialy: dzialy.map((d) => ({ id: d, nazwa: DZIALY[d] })), ja: { admin: ja.admin, pobieranie }, okresy: o,
+        wiersze: moje.map((w) => ja.admin ? { ...w, wstrzymanie: h[w.id] ? { ...h[w.id], usunie: poZwolnieniu(w, o) } : null }
+          : o && w.ma_tresc && poOkresie(w.czas, o.tresc) ? { ...w, ma_tresc: false, bez_tresci: "retencja" } : w), strona: q.strona, dalej: rows.length > NA_STRONE,
+        dzialy: dzialy.map((d) => ({ id: d, nazwa: DZIALY[d] })), ja: { admin: ja.admin, pobieranie }, okresy: ust,
       }, 200, origin);
     }
     if (action === "dziennik") {
       if (body.id !== undefined && !(typeof body.id === "string" && (UUID.test(body.id) || ID_POCZTY.test(body.id)))) return brak();
       return json({ wpisy: await baza(`maile_dostep?select=at,kto,akcja,mail,szczegoly${body.id ? "&mail=eq." + body.id : ""}&order=at.desc&limit=200`) }, 200, origin);
     }
-    if (!["szczegoly", "zalacznik", "eml", "usun"].includes(action)) return blad("Nieznana akcja.");
+    if (!["szczegoly", "zalacznik", "eml", "usun", "wstrzymaj", "zwolnij"].includes(action)) return blad("Nieznana akcja.");
 
     // how often a person asks is counted before the row is looked up, so ids cannot be tried out without end
     if (!(await limit(action === "szczegoly" ? "otwarcie" : "pobranie", ja.email))) return blad("Dzienny limit tej czynności został wykorzystany — spróbuj jutro albo poproś administratora.", 429);
-    const w = await wiersz(body.id);
-    if (!w || !wolno(ja, w.dzial)) return brak();
+    const w = await wiersz(ja, body.id);
+    if (!w) return brak();
 
     if (action === "szczegoly") {
       await zapiszDostep(ja, "otwarcie", w.id);
@@ -211,14 +235,31 @@ Deno.serve(async (req) => {
           id: w.id, czas: w.czas, rodzaj: w.rodzaj, dzial: w.dzial, od: w.od, do_adresy: z.do_adresy, dw: z.dw, udw: z.udw, temat: w.temat, tresc: w.tresc, bez_tresci: w.bez_tresci,
           zalaczniki: (w.zalaczniki ?? []).map((x: Any, nr: number) => ({ nr, nazwa: bezpiecznaNazwa(x?.nazwa), rozmiar: Number(x?.rozmiar) || 0, kopia: typeof x?.sciezka === "string" })),
           zalacznikow: w.zalacznikow ?? (w.zalaczniki ?? []).length, klient_nazwa: w.klient_nazwa, nip: w.nip, zgloszenia: w.zgloszenia ?? [], kto: w.kto, wynik: w.wynik, message_id: w.message_id, blad: w.blad,
+          zalaczniki_po_okresie: (w.zalaczniki ?? []).length > 0 && w.zalaczniki.every((x: Any) => !("sha256" in x)), // (removed by the retention, not missing)
+          ...(ja.admin ? { wstrzymanie: w.wstrzymanie } : {}),
         },
         ja: { admin: ja.admin, pobieranie },
       }, 200, origin);
     }
+    if (action === "wstrzymaj") {
+      const powod = powodWstrzymania(body.powod);
+      if (!powod) return blad(`Podaj powód (od ${POWOD_MIN} do ${POWOD_MAX} znaków).`);
+      const r = await rpc<string>("maile_wstrzymaj", { p_mail: w.id, p_powod: powod, p_kto: ja.email });
+      return r === "ok" ? json({ ok: true }, 200, origin) : r === "jest" ? blad("Ta wiadomość jest już oznaczona „nie usuwać”.", 409) : brak();
+    }
+    if (action === "zwolnij") {
+      return (await rpc<boolean>("maile_zwolnij", { p_mail: w.id, p_kto: ja.email })) === true ? json({ ok: true }, 200, origin) : blad("Ta wiadomość nie jest oznaczona „nie usuwać”.", 409);
+    }
     // a row of Poczta has no text or files here, and its log entry is not this module's to delete
     if (w.funkcja === "poczta") return blad("Treść tej wiadomości jest w folderze „Wysłane” skrzynki (moduł Poczta).");
     if (action === "usun") {
-      if (!(await rpc<boolean>("maile_usun", { p_id: w.id, p_kto: ja.email }))) return brak();
+      try {
+        if (!(await rpc<boolean>("maile_usun", { p_id: w.id, p_kto: ja.email }))) return brak();
+      } catch (e) {
+        // the database decides (PT409): the hold may have been set a moment ago
+        if (e instanceof BladBazy && e.status === 409) return blad("Ta wiadomość jest oznaczona „nie usuwać — spór”. Aby ją usunąć, najpierw zdejmij to oznaczenie (menu „⋯”).", 409);
+        throw e;
+      }
       // its files go now when nothing else uses them (one just sent: with the next cleaning)
       await sprzatajPliki(1).catch(() => console.error("maile: sprzątanie plików po usunięciu"));
       return json({ ok: true }, 200, origin);

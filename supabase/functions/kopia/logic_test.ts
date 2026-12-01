@@ -1,7 +1,7 @@
 // deno test supabase/functions/kopia/logic_test.ts      (pure logic only — no network, fictional data)
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import {
-  bezpiecznaSciezka, dniRetencji, doCzyszczenia, kopiaSciezka, MAX_PROB, PONOW_PO_MS, poprawnySha, problemy, type Rekord, wersjaZ, wLimicie, zaplanuj, type Zrodlo,
+  BUCKET_MAILE, BUCKETY, bezpiecznaSciezka, DNI_MAILE, dniRetencji, doCzyszczenia, kopiaSciezka, MAX_PROB, PONOW_PO_MS, poprawnySha, problemy, type Rekord, wersjaZ, wLimicie, zaplanuj, type Zrodlo,
 } from "./logic.ts";
 
 const T = Date.parse("2026-11-27T10:00:00Z");
@@ -97,13 +97,26 @@ Deno.test("retention", () => {
   assertEquals(dniRetencji({ dni_po_usunieciu: 90 }), 90);
   assertEquals(dniRetencji({ dni_po_usunieciu: 30.9 }), 30);
   for (const zle of [null, {}, { dni_po_usunieciu: 0 }, { dni_po_usunieciu: -5 }, { dni_po_usunieciu: "x" }, { dni_po_usunieciu: 99999 }]) assertEquals(dniRetencji(zle), 90);
-  const dni = (n: number) => new Date(T - n * 86400000).toISOString();
-  assertEquals(doCzyszczenia({ zrodlo_usuniete_at: null, zastapiona_at: null }, T, 90), false);      // a live file's copy never leaves
-  assertEquals(doCzyszczenia({ zrodlo_usuniete_at: dni(89.9), zastapiona_at: null }, T, 90), false);
-  assertEquals(doCzyszczenia({ zrodlo_usuniete_at: dni(90), zastapiona_at: null }, T, 90), true);
-  assertEquals(doCzyszczenia({ zrodlo_usuniete_at: null, zastapiona_at: dni(91) }, T, 90), true);
-  assertEquals(doCzyszczenia({ zrodlo_usuniete_at: dni(1), zastapiona_at: dni(200) }, T, 90), true);
-  assertEquals(doCzyszczenia({ zrodlo_usuniete_at: "bzdura", zastapiona_at: null }, T, 90), false);
+  const dni = (n: number) => new Date(T - n * 86400000).toISOString(), bucket = "akta-osobowe";
+  assertEquals(doCzyszczenia({ bucket, zrodlo_usuniete_at: null, zastapiona_at: null }, T, 90), false);      // a live file's copy never leaves
+  assertEquals(doCzyszczenia({ bucket, zrodlo_usuniete_at: dni(89.9), zastapiona_at: null }, T, 90), false);
+  assertEquals(doCzyszczenia({ bucket, zrodlo_usuniete_at: dni(90), zastapiona_at: null }, T, 90), true);
+  assertEquals(doCzyszczenia({ bucket, zrodlo_usuniete_at: null, zastapiona_at: dni(91) }, T, 90), true);
+  assertEquals(doCzyszczenia({ bucket, zrodlo_usuniete_at: dni(1), zastapiona_at: dni(200) }, T, 90), true);
+  assertEquals(doCzyszczenia({ bucket, zrodlo_usuniete_at: "bzdura", zastapiona_at: null }, T, 90), false);
+});
+
+Deno.test("attachments of e-mails: copied like the rest, but their copies are never judged by the dates", () => {
+  assertEquals([BUCKETY.includes(BUCKET_MAILE), DNI_MAILE], [true, 30]);
+  const sciezka = "a".repeat(64) + "/0a1b2c3d";
+  const p = zaplanuj([z(sciezka, "e1", { bucket: BUCKET_MAILE })], [], T);
+  assertEquals(p.nowe.map((n) => n.kopia_sciezka), [`maile-wyslane/20261127T090000Z-e1/${sciezka}`]);
+  const stare = "2020-01-01T00:00:00Z";
+  assertEquals(doCzyszczenia({ bucket: BUCKET_MAILE, zrodlo_usuniete_at: stare, zastapiona_at: stare }, T, 90), false);
+  // gone and back: the mark is cleared as for any other file
+  const stary = r(1, sciezka, { bucket: BUCKET_MAILE, etag: "e1" });
+  assertEquals(zaplanuj([], [stary], T).usuniete, [1]);
+  assertEquals(zaplanuj([z(sciezka, "e1", { bucket: BUCKET_MAILE })], [{ ...stary, zrodlo_usuniete_at: stare }], T).wrocily, [1]);
 });
 
 Deno.test("poprawnySha", () => {

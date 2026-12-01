@@ -3,6 +3,8 @@
 --   layer 1: every new / changed object of the protected buckets is copied into the private bucket `kopie`
 --            (kopie/<bucket>/<wersja>/<path>); a deleted source keeps its copy for the retention period;
 --   layer 2: a puller on the office's own hosting (JDM, Poland) downloads the copies and confirms them (sha256).
+-- The bucket `maile-wyslane` has rules of its own (30 days from when no mail uses the file): maile_przechowywanie.sql,
+-- to be run again after this file.
 -- Everything here is service role only: no policies, nothing for anon / authenticated. Purely additive.
 
 insert into storage.buckets (id, name, public) values ('kopie', 'kopie', false) on conflict (id) do nothing;

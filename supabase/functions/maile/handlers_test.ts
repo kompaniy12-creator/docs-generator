@@ -36,26 +36,45 @@ function reset() {
       w(6, { dzial: "cos.nowego" }), w(7, { dzial: "__proto__" }), w(8, { dzial: "klienci.edycja" }),
     ],
     poczta_wyslane: ["kadry", "ksiegowosc"].map((skrzynka, i) => ({ id: i + 1, at: dni(1), kto: "kolega@example.test", skrzynka, odbiorcy_do: [`p${i}@example.test`], odbiorcy_dw: [], odbiorcy_udw: ["ukryty@example.test"], temat: "Poczta " + skrzynka, message_id: "<p@example.test>", zalaczniki: 2, wynik: i ? "wysylanie" : "wyslano", blad: "550 tekst serwera" })),
-    maile_pliki: [{ sciezka: PA, usuwany_at: null, uzyto: 0 }], maile_dostep: [], portal_ustawienia: [{ key: "maile", value: { tresc_miesiecy: 12, zapis_miesiecy: 36 } }],
+    maile_pliki: [{ sciezka: PA, usuwany_at: null, uzyto: 0 }], maile_dostep: [], maile_wstrzymane: [], portal_ustawienia: [{ key: "maile", value: { tresc_miesiecy: 12, zapis_miesiecy: 36, zalaczniki_miesiecy: 12 } }],
   };
   magazyn = { [PA]: PLIK_A, [PB]: PLIK_B }; LIM = {}; awaria = null; zadania.length = wyjscia.length = 0;
 }
+const trzymany = (id: unknown) => T.maile_wstrzymane.some((h) => h.mail === id), granica = (m: number) => dni(m * 30.5);
 const uzywany = (s: string) => T.maile_wyslane.some((r) => r.zalaczniki.some((z: Any) => z.sciezka === s));
 const RPC: Record<string, (b: Any) => Any> = {
   klienci_limit: (b) => { if ((LIM[b.p_klucz] ?? 0) + 1 > b.p_max) return false; LIM[b.p_klucz] = (LIM[b.p_klucz] ?? 0) + 1; return true; },
   maile_lista: (b) => [
     ...T.maile_wyslane.map((r) => ({ ...r, zrodlo: "rejestr", zalacznikow: r.zalaczniki.length, ma_tresc: r.tresc !== null })),
     ...T.poczta_wyslane.map((p) => ({ id: "p" + p.id, czas: p.at, zrodlo: "poczta", rodzaj: "poczta", dzial: "poczta." + p.skrzynka, do_adresy: p.odbiorcy_do, dw: [], udw: p.odbiorcy_udw, temat: p.temat, kto: p.kto, wynik: "ok", ma_tresc: false })),
-  ].filter((r) => b.p_admin === true || b.p_dzialy.includes(r.dzial)).map(({ tresc: _t, ...r }) => r).slice(b.p_offset, b.p_offset + b.p_limit),
-  maile_usun: (b) => { const i = T.maile_wyslane.findIndex((r) => r.id === b.p_id); if (i < 0) return false; T.maile_wyslane.splice(i, 1); T.maile_dostep.push({ kto: b.p_kto, akcja: "usuniecie", mail: b.p_id }); return true; },
+  ].filter((r) => b.p_admin === true || b.p_dzialy.includes(r.dzial))
+    .filter((r) => (r.czas >= granica(b.p_miesiecy) || (b.p_admin === true && trzymany(r.id))) && (b.p_wstrzymane !== true || (b.p_admin === true && trzymany(r.id)))).map(({ tresc: _t, ...r }) => r).slice(b.p_offset, b.p_offset + b.p_limit),
+  maile_usun: (b) => { const i = T.maile_wyslane.findIndex((r) => r.id === b.p_id); if (i < 0) return false; if (trzymany(b.p_id)) return J({ code: "PT409", message: "tajny opis" }, 409); T.maile_wyslane.splice(i, 1); T.maile_dostep.push({ kto: b.p_kto, akcja: "usuniecie", mail: b.p_id }); return true; },
   // an entry is marked only when nothing uses it and nobody touched it lately; a marked one comes back until it is removed
   maile_pliki_zbedne: (b) => T.maile_pliki.filter((p) => (p.usuwany_at || p.uzyto < 1) && !uzywany(p.sciezka)).slice(0, b.p_limit).map((p) => { p.usuwany_at = 1; return p.sciezka; }),
+  maile_wstrzymaj: (b) => {
+    if (!T.maile_wyslane.some((r) => r.id === b.p_mail) && !T.poczta_wyslane.some((p) => "p" + p.id === b.p_mail)) return "brak";
+    if (trzymany(b.p_mail)) return "jest";
+    T.maile_wstrzymane.push({ mail: b.p_mail, powod: b.p_powod, kto: b.p_kto, at: dni(0) });
+    T.maile_dostep.push({ kto: b.p_kto, akcja: "wstrzymanie", mail: b.p_mail });
+    return "ok";
+  },
+  maile_zwolnij: (b) => {
+    if (!trzymany(b.p_mail)) return false;
+    T.maile_wstrzymane = T.maile_wstrzymane.filter((h) => h.mail !== b.p_mail);
+    T.maile_dostep.push({ kto: b.p_kto, akcja: "zwolnienie", mail: b.p_mail });
+    return true;
+  },
   maile_sprzataj: (b) => {
-    const g = (m: number) => dni(m * 30.5), przed = T.maile_wyslane.length;
-    T.maile_wyslane = T.maile_wyslane.filter((r) => r.czas >= g(b.p_zapis));
-    let n = 0;
-    for (const r of T.maile_wyslane) if (r.czas < g(b.p_tresc) && !r.tresc_usunieto_at) { n++; r.tresc = null; r.bez_tresci ??= "retencja"; r.tresc_usunieto_at = dni(0); r.zalaczniki = r.zalaczniki.map(({ sciezka: _s, sha256: _h, ...z }: Any) => z); }
-    return { tresc: n, zapisy: przed - T.maile_wyslane.length };
+    const przed = T.maile_wyslane.length, p = T.poczta_wyslane.length;
+    T.maile_wyslane = T.maile_wyslane.filter((r) => r.czas >= granica(b.p_zapis) || trzymany(r.id));
+    T.poczta_wyslane = T.poczta_wyslane.filter((r) => r.at >= granica(b.p_zapis) || trzymany("p" + r.id));
+    let tresc = 0, zalaczniki = 0;
+    for (const r of T.maile_wyslane.filter((r) => !trzymany(r.id))) {
+      if (r.czas < granica(b.p_tresc) && !r.tresc_usunieto_at) { tresc++; r.tresc = null; r.bez_tresci ??= "retencja"; r.tresc_usunieto_at = dni(0); }
+      if (r.czas < granica(b.p_zalaczniki) && !r.zalaczniki_usunieto_at && r.zalaczniki.length) { zalaczniki++; r.zalaczniki_usunieto_at = dni(0); r.zalaczniki = r.zalaczniki.map(({ sciezka: _s, sha256: _h, ...z }: Any) => z); }
+    }
+    return { tresc, zalaczniki, zapisy: przed - T.maile_wyslane.length, poczta: p - T.poczta_wyslane.length };
   },
 };
 // deno-lint-ignore require-await
@@ -73,7 +92,11 @@ globalThis.fetch = (async (input: Any, init: Any = {}) => {
     return b ? new Response(b as BodyInit, { headers: { "Content-Type": "text/html" } }) : J({}, 404);
   }
   const t = u.pathname.slice(9);
-  if (t.startsWith("rpc/")) return J(RPC[t.slice(4)](body));
+  if (t.startsWith("rpc/")) { const r = RPC[t.slice(4)](body); return r instanceof Response ? r : J(r); }
+  if (t === "maile_wstrzymane") {
+    assertEquals([m, u.searchParams.get("select")], ["GET", "mail,powod,kto,at"]);
+    return J(T[t].filter((h) => u.searchParams.get("mail")!.slice(4, -1).split(",").includes(h.mail)));
+  }
   const q = (k: string) => u.searchParams.get(k)?.replace(/^(eq|gte)\./, "") ?? null;
   if (m === "POST") { T[t].push(body); return new Response(null, { status: 201 }); }
   if (m === "DELETE") {
@@ -84,7 +107,7 @@ globalThis.fetch = (async (input: Any, init: Any = {}) => {
   }
   if (t === "portal_ustawienia") return J(T[t].filter((r) => r.key === q("key")));
   if (t === "maile_dostep") return J(T[t].filter((r) => !q("mail") || r.mail === q("mail")));
-  return J(T[t].filter((r) => String(r.id) === q("id") && (r.czas ?? r.at) >= (q("czas") ?? q("at") ?? "9")));
+  return J(structuredClone(T[t].filter((r) => String(r.id) === q("id"))));
 }) as typeof fetch;
 let H: (r: Request) => Promise<Response> = null as Any;
 (Deno as Any).serve = (h: Any) => { H = h; return {}; };
@@ -99,7 +122,8 @@ const jako = (meta: Any) => { USER = { email: "Osoba@Example.test", app_metadata
 const admin = (o: Any = {}) => jako({ portal: true, portal_admin: true, ...o });
 const kadry = (wyl?: unknown) => jako({ portal: true, portal_sections: ["kadry"], ...(wyl === undefined ? {} : { portal_wylaczone: wyl }) });
 const ksieg = (wyl?: unknown) => jako({ portal: true, portal_sections: ["onboarding"], ...(wyl === undefined ? {} : { portal_wylaczone: wyl }) });
-const AKCJE = [{ action: "lista" }, { action: "szczegoly", id: ID(1) }, { action: "zalacznik", id: ID(1), nr: 0 }, { action: "eml", id: ID(1) }, { action: "usun", id: ID(1) }, { action: "dziennik" }];
+const AKCJE = [{ action: "lista" }, { action: "szczegoly", id: ID(1) }, { action: "zalacznik", id: ID(1), nr: 0 }, { action: "eml", id: ID(1) }, { action: "usun", id: ID(1) }, { action: "dziennik" },
+  { action: "wstrzymaj", id: ID(2), powod: "spór testowy" }, { action: "zwolnij", id: ID(2) }];
 const bezDanych = () => assertEquals(zadania.filter((z) => /maile_|poczta_|storage/.test(z.p)), [], "nic nie odczytano");
 
 // ---------------------------------------------------------------- who gets in
@@ -127,7 +151,7 @@ Deno.test("wyłączony klucz rejestru, przodek albo zepsuta lista: odmowa; wył�
   for (const a of ["zalacznik", "eml"]) assertEquals((await wolaj({ action: a, id: ID(1), nr: 0 })).klucz, "klienci.maile.pobieranie");
   assertEquals((await wolaj({ action: "szczegoly", id: ID(1) })).mail.tresc, "Treść 1");
   assertEquals((await wolaj({ action: "lista" })).ja, { admin: false, pobieranie: false });
-  for (const wyl of [["klienci"], "tekst"]) { reset(); admin({ portal_wylaczone: wyl }); for (const a of AKCJE) assertEquals((await wolaj(a)).http ?? 200, 200, a.action); }
+  for (const wyl of [["klienci"], "tekst"]) { reset(); admin({ portal_wylaczone: wyl }); for (const a of AKCJE) assertEquals((await wolaj(a)).http, 200, a.action); }
 });
 
 // [who, the rows they see; the send log of Poczta (p1, p2) is the administrator's alone] — the same for the list and for every action on a single row
@@ -220,7 +244,7 @@ Deno.test("załącznik: wymuszone pobranie, bezpieczna nazwa, zgodna suma kontro
   reset(); magazyn = {}; assertEquals((await wolaj({ action: "zalacznik", id: ID(1), nr: 0 })).http, 502);
   // ids
   reset(); admin();
-  for (const id of ["", null, 5, {}, [ID(1)], "x", ID(1) + "&select=*", ID(1) + "\n", "p", "p0", "p-1", "p1&x", "p1\n", "p" + "9".repeat(40), "*"]) for (const action of ["szczegoly", "zalacznik", "eml", "usun"]) assertEquals((await wolaj({ action, id, nr: 0 })).http, 404, action + JSON.stringify(id));
+  for (const id of ["", null, 5, {}, [ID(1)], "x", ID(1) + "&select=*", ID(1) + "\n", "p", "p0", "p-1", "p1&x", "p1\n", "p" + "9".repeat(40), "*"]) for (const action of ["szczegoly", "zalacznik", "eml", "usun", "wstrzymaj", "zwolnij"]) assertEquals((await wolaj({ action, id, nr: 0, powod: "spór testowy" })).http, 404, action + JSON.stringify(id));
 });
 
 Deno.test("bez wpisu w dzienniku albo bez licznika nic nie jest wydawane; limity; błędy bez szczegółów", async () => {
@@ -312,8 +336,8 @@ Deno.test("sprzątanie: tylko harmonogram; powtarzalne; wspólny plik zostaje, d
   assertEquals((await cron()).http, 500);
   assertEquals([PA in magazyn, PB in magazyn, T.maile_pliki.length], [true, false, 2]);
   awaria = null;
-  assertEquals(await cron(), { http: 200, ok: true, usunieto: { tresc: 0, zapisy: 0 }, pliki: 1 });
-  assertEquals(await cron(), { http: 200, ok: true, usunieto: { tresc: 0, zapisy: 0 }, pliki: 0 });
+  assertEquals(await cron(), { http: 200, ok: true, usunieto: { tresc: 0, zalaczniki: 0, zapisy: 0, poczta: 0 }, pliki: 1 });
+  assertEquals(await cron(), { http: 200, ok: true, usunieto: { tresc: 0, zalaczniki: 0, zapisy: 0, poczta: 0 }, pliki: 0 });
   assertEquals([PA in magazyn, T.maile_pliki.map((p) => p.sciezka)], [true, [PA]]);
   // the old mail still shows as a record, without text and without a copy to download
   kadry();
@@ -321,13 +345,20 @@ Deno.test("sprzątanie: tylko harmonogram; powtarzalne; wspólny plik zostaje, d
   assertEquals((await wolaj({ action: "eml", id: ID(1) })).http, 404);
 
   // wrong settings: no record is touched and it is said so; no settings: the defaults
-  reset(); T.portal_ustawienia[0].value = { tresc_miesiecy: 0, zapis_miesiecy: 36 }; T.maile_wyslane[0].czas = dni(5000);
+  // (the older setting without zalaczniki_miesiecy is one of them: it must not delete at 36 months)
+  for (const value of [{ tresc_miesiecy: 0, zapis_miesiecy: 36, zalaczniki_miesiecy: 12 }, { tresc_miesiecy: 36, zapis_miesiecy: 36 }]) {
+    reset(); T.portal_ustawienia[0].value = value; T.maile_wyslane[0].czas = T.poczta_wyslane[0].at = dni(5000);
+    assertEquals((await cron()).http, 500);
+    assert(!zadania.some((x) => x.p.includes("maile_sprzataj")) && T.maile_wyslane.length === 8 && T.poczta_wyslane.length === 2);
+    admin(); assertEquals((await wolaj({ action: "lista" })).okresy, null);
+  }
+  // the database still without the new function: an error, and nothing is removed
+  reset(); T.maile_wyslane[0].czas = dni(5000); awaria = (_m, p) => p.endsWith("/rpc/maile_sprzataj");
   assertEquals((await cron()).http, 500);
-  assert(!zadania.some((x) => x.p.includes("maile_sprzataj")) && T.maile_wyslane.length === 8);
-  admin(); assertEquals((await wolaj({ action: "lista" })).okresy, null);
+  assertEquals([T.maile_wyslane.length, PA in magazyn], [8, true]);
   reset(); T.portal_ustawienia = [];
   await cron();
-  assertEquals(zadania.find((x) => x.p.includes("maile_sprzataj"))!.body, { p_tresc: 36, p_zapis: 36 });
+  assertEquals(zadania.find((x) => x.p.includes("maile_sprzataj"))!.body, { p_tresc: 84, p_zapis: 84, p_zalaczniki: 36 });
   // settings that cannot be read are not "no settings"
   reset(); awaria = (_m, p) => p === "/rest/v1/portal_ustawienia";
   assertEquals((await cron()).http, 500);
@@ -335,13 +366,120 @@ Deno.test("sprzątanie: tylko harmonogram; powtarzalne; wspólny plik zostaje, d
   // past the period a record is closed at once, before the nightly cleaning removes it
   reset(); admin(); T.maile_wyslane[0].czas = dni(1200);
   assertEquals((await wolaj({ action: "szczegoly", id: ID(1) })).http, 404);
-  assertEquals((await wolaj({ action: "lista" })).okresy, { tresc: 12, zapis: 36 });
+  assertEquals((await wolaj({ action: "lista" })).okresy, { tresc: 12, zapis: 36, zalaczniki: 12 });
   assertEquals(zadania.find((x) => x.p.includes("maile_lista"))!.body.p_miesiecy, 36);
 });
 
+Deno.test("„nie usuwać — spór”: tylko administrator, powód wymagany i niewidoczny dla innych, chroni przed sprzątaniem i usunięciem", async () => {
+  const cron = () => wolaj({ action: "sprzataj" }, { token: null, h: { "x-cron-key": CRON } });
+  const powod = "Spór testowy o termin";
+  // nobody else sets, lifts or lists holds
+  reset(); T.maile_wstrzymane = [{ mail: ID(2), powod, kto: "szef@example.test", at: dni(1) }];
+  for (const kto of [kadry, ksieg]) {
+    kto();
+    for (const b of [{ action: "wstrzymaj", id: ID(3), powod }, { action: "zwolnij", id: ID(2) }, { action: "lista", wstrzymane: true }]) assertEquals((await wolaj(b)).http, 403, b.action);
+  }
+  bezDanych();
+  kadry();
+  const r = JSON.stringify([await wolaj({ action: "lista" }), await wolaj({ action: "szczegoly", id: ID(2) })]);
+  assert(!r.includes("wstrzym") && !r.includes("Spór") && !r.includes("szef@"), "ani oznaczenia, ani powodu");
+  assert(!zadania.some((z) => z.p.includes("maile_wstrzymane")), "nie pyta nawet o oznaczenia");
+
+  // setting: the reason is checked by the server and goes nowhere but the hold itself
+  reset(); admin();
+  for (const zly of [undefined, "", "  ", "ab", "x".repeat(301), {}]) assertEquals((await wolaj({ action: "wstrzymaj", id: ID(1), powod: zly })).http, 400);
+  assertEquals(T.maile_wstrzymane, []);
+  for (const id of [ID(1), "p1"]) {
+    assertEquals(await wolaj({ action: "wstrzymaj", id, powod: "  " + powod + "\n" }), { http: 200, ok: true });
+    assertEquals((await wolaj({ action: "wstrzymaj", id, powod: "inny powód" })).http, 409);
+  }
+  for (const id of [ID(99), "p99"]) for (const action of ["wstrzymaj", "zwolnij"]) assertEquals((await wolaj({ action, id, powod })).http, 404);
+  assertEquals(T.maile_wstrzymane.map((h) => [h.mail, h.powod, h.kto]), [[ID(1), powod, "osoba@example.test"], ["p1", powod, "osoba@example.test"]]);
+  assertEquals(T.maile_dostep.map((x) => x.akcja + x.mail), ["wstrzymanie" + ID(1), "wstrzymaniep1"]);
+  assert(!JSON.stringify([(await wolaj({ action: "dziennik" })), wyjscia]).includes("Spór"));
+  const l = await wolaj({ action: "lista", wstrzymane: true });
+  assertEquals(l.wiersze.map((w: Any) => [w.id, w.wstrzymanie.powod, w.wstrzymanie.usunie]), [[ID(1), powod, []], ["p1", powod, []]]);
+  assertEquals((await wolaj({ action: "lista" })).wiersze.filter((w: Any) => w.wstrzymanie === null).length, 8);
+  assertEquals((await wolaj({ action: "szczegoly", id: "p1" })).mail.wstrzymanie.powod, powod);
+
+  // deleting by hand: a clear refusal, also when only the database knows of the hold; any other failure stays a failure
+  const u = await wolaj({ action: "usun", id: ID(1) });
+  assertEquals([u.http, T.maile_wyslane.length, PA in magazyn], [409, 8, true]);
+  assert(u.error.includes("najpierw zdejmij to oznaczenie") && !JSON.stringify(u).includes("tajny"));
+  awaria = (_m, p) => p.endsWith("/rpc/maile_usun");
+  assertEquals((await wolaj({ action: "usun", id: ID(1) })).http, 500);
+  awaria = null;
+
+  // long past every period: kept whole by the cleaning, open and downloadable — for administrators
+  T.maile_wyslane[0].czas = T.poczta_wyslane[0].at = T.poczta_wyslane[1].at = dni(4000);
+  assertEquals((await cron()).usunieto, { tresc: 0, zalaczniki: 0, zapisy: 0, poczta: 1 });
+  assertEquals([T.poczta_wyslane.map((p) => p.id), T.maile_wyslane[0].tresc, PA in magazyn], [[1], "Treść 1", true]);
+  const p = (await wolaj({ action: "lista" })).wiersze.filter((w: Any) => w.wstrzymanie);
+  assertEquals(p.map((w: Any) => [w.id, w.wstrzymanie.usunie]), [[ID(1), ["zapis"]], ["p1", ["zapis"]]]);
+  assertEquals([(await wolaj({ action: "szczegoly", id: ID(1) })).mail.tresc, (await wolaj({ action: "szczegoly", id: "p1" })).http], ["Treść 1", 200]);
+  assertEquals(new Uint8Array(await (await surowe({ action: "zalacznik", id: ID(1), nr: 0 })).arrayBuffer()), PLIK_A);
+  assertEquals((await surowe({ action: "eml", id: ID(1) })).status, 200);
+  // to anybody else the record is as closed as if it had been removed
+  kadry();
+  const brak = await wolaj({ action: "szczegoly", id: ID(99) });
+  for (const action of ["szczegoly", "zalacznik", "eml"]) assertEquals(await wolaj({ action, id: ID(1), nr: 0 }), brak);
+  assert(!(await wolaj({ action: "lista" })).wiersze.some((w: Any) => w.id === ID(1)));
+  // …and within the record's period its text and files are closed at their own limits
+  T.maile_wyslane[0].czas = dni(500);
+  const s = await wolaj({ action: "szczegoly", id: ID(1) });
+  assertEquals([s.mail.tresc, s.mail.bez_tresci, s.mail.zalaczniki.map((z: Any) => z.kopia), s.mail.zalaczniki_po_okresie], [null, "retencja", [false, false], true]);
+  for (const action of ["zalacznik", "eml"]) assertEquals((await wolaj({ action, id: ID(1), nr: 0 })).http, 404);
+  assertEquals((await wolaj({ action: "lista" })).wiersze.find((w: Any) => w.id === ID(1)).ma_tresc, false);
+  admin();
+  assertEquals((await wolaj({ action: "szczegoly", id: ID(1) })).mail.tresc, "Treść 1");
+  T.maile_wyslane[0].czas = dni(4000);
+
+  // lifting: the reason is gone, both steps are in the log, the next cleaning removes the mail and then its file
+  for (const id of [ID(1), "p1"]) assertEquals(await wolaj({ action: "zwolnij", id }), { http: 200, ok: true });
+  assertEquals([T.maile_wstrzymane, T.maile_dostep.slice(-2).map((x) => x.akcja + x.mail)], [[], ["zwolnienie" + ID(1), "zwolnieniep1"]]);
+  assertEquals((await wolaj({ action: "zwolnij", id: ID(2) })).http, 409);
+  assertEquals((await wolaj({ action: "szczegoly", id: ID(1) })).http, 404);
+  assertEquals(await cron(), { http: 200, ok: true, usunieto: { tresc: 0, zalaczniki: 0, zapisy: 1, poczta: 1 }, pliki: 1 });
+  assertEquals([T.poczta_wyslane, PA in magazyn], [[], false]);
+
+  // wrong settings stop the deleting, not the closing: what a hold has kept stays closed to others (default periods)
+  for (const [ile, http] of [[4000, 404], [1200, 200]]) {
+    reset(); kadry(); T.portal_ustawienia[0].value = { tresc_miesiecy: 0 }; T.maile_wyslane[0].czas = dni(ile);
+    T.maile_wstrzymane = [{ mail: ID(1), powod, kto: "szef@example.test", at: dni(1) }];
+    const x = await wolaj({ action: "szczegoly", id: ID(1) }), l = await wolaj({ action: "lista" });
+    assertEquals([x.http, l.wiersze.some((w: Any) => w.id === ID(1)), l.okresy], [http, http === 200, null]);
+    if (http === 200) assertEquals(x.mail.zalaczniki.map((z: Any) => z.kopia), [false, false]);
+    assertEquals((await wolaj({ action: "zalacznik", id: ID(1), nr: 0 })).http, 404);
+  }
+
+  // when the holds cannot be read, an administrator gets an error, not a mail that looks free
+  reset(); admin(); awaria = (_m, x) => x === "/rest/v1/maile_wstrzymane";
+  for (const b of [{ action: "lista" }, { action: "szczegoly", id: ID(1) }, { action: "usun", id: ID(1) }]) assertEquals((await wolaj(b)).http, 500);
+  assertEquals(T.maile_wyslane.length, 8);
+});
+
+Deno.test("załączniki wygasają przed treścią: zostają nazwy, rozmiary, treść i zapis", async () => {
+  reset(); admin();
+  T.portal_ustawienia[0].value = { tresc_miesiecy: 84, zapis_miesiecy: 84, zalaczniki_miesiecy: 36 };
+  T.maile_wyslane[0].czas = dni(1200);
+  const r = await wolaj({ action: "sprzataj" }, { token: null, h: { "x-cron-key": CRON } });
+  assertEquals([r.usunieto, r.pliki, PA in magazyn], [{ tresc: 0, zalaczniki: 1, zapisy: 0, poczta: 0 }, 1, false]);
+  const m = (await wolaj({ action: "szczegoly", id: ID(1) })).mail;
+  assertEquals([m.tresc, m.bez_tresci, m.zalaczniki_po_okresie, m.zalaczniki.map((z: Any) => [z.nazwa, z.rozmiar, z.kopia])], ["Treść 1", null, true, [["_Komplet Żółć.pdf", PLIK_A.length, false], ["brak.pdf", 5, false]]]);
+  assertEquals((await surowe({ action: "eml", id: ID(1) })).status, 200);
+});
+
 Deno.test("okresy, filtry i granice dnia w Warszawie", async () => {
-  assertEquals([L.okresy(null), L.okresy(undefined), L.okresy({}), L.okresy({ tresc_miesiecy: 6 }), L.okresy({ tresc_miesiecy: 1, zapis_miesiecy: 120 })], [{ tresc: 36, zapis: 36 }, { tresc: 36, zapis: 36 }, { tresc: 36, zapis: 36 }, { tresc: 6, zapis: 36 }, { tresc: 1, zapis: 120 }]);
-  for (const v of ["12", 5, [], true, { tresc_miesiecy: 0 }, { tresc_miesiecy: -1 }, { tresc_miesiecy: "12" }, { tresc_miesiecy: 1.5 }, { tresc_miesiecy: 40 }, { zapis_miesiecy: 121 }, { zapis_miesiecy: 6 }, { zapis_miesiecy: NaN }, { zapis_miesiecy: null, tresc_miesiecy: 37 }]) assertEquals(L.okresy(v), null, JSON.stringify(v));
+  const ust = (tresc_miesiecy: unknown, zapis_miesiecy: unknown, zalaczniki_miesiecy?: unknown) => ({ tresc_miesiecy, zapis_miesiecy, zalaczniki_miesiecy });
+  assertEquals([L.okresy(null), L.okresy(undefined), L.okresy(ust(84, 84, 36)), L.okresy(ust(1, 120, 120))], [{ tresc: 84, zapis: 84, zalaczniki: 36 }, { tresc: 84, zapis: 84, zalaczniki: 36 }, { tresc: 84, zapis: 84, zalaczniki: 36 }, { tresc: 1, zapis: 120, zalaczniki: 120 }]);
+  for (const v of ["12", 5, [], true, {}, { tresc_miesiecy: 6 }, { zalaczniki_miesiecy: 36 }, ust(36, 36), ust(0, 84, 36), ust(-1, 84, 36), ust("84", 84, 36), ust(1.5, 84, 36), ust(85, 84, 36), ust(84, 121, 36), ust(84, 84, 0), ust(84, 84, 85), ust(84, 84, "36"), ust(84, 84, null), ust(84, NaN, 36)]) assertEquals(L.okresy(v), null, JSON.stringify(v));
+  // reasons and what goes after lifting
+  assertEquals([L.powodWstrzymania("  spór\n o  termin "), L.powodWstrzymania("abc"), L.powodWstrzymania("ż".repeat(300))], ["spór o termin", "abc", "ż".repeat(300)]);
+  for (const v of ["", "  ", "ab", " a ", "😀a", "x".repeat(301), null, undefined, 12345, ["spór"], {}]) assertEquals(L.powodWstrzymania(v), null, JSON.stringify(v));
+  const O = { tresc: 60, zapis: 84, zalaczniki: 36 }, stary = (m: number) => ({ czas: dni(m * 30.5 + 5), ma_tresc: true, zalacznikow: 1 });
+  assertEquals([1, 36, 60, 84].map((m) => L.poZwolnieniu(stary(m), O)), [[], ["zalaczniki"], ["tresc", "zalaczniki"], ["zapis"]]);
+  assertEquals([36, 84].map((m) => L.poZwolnieniu({ ...stary(m), ma_tresc: false, zrodlo: "poczta" }, O)), [[], ["zapis"]]); // no copies of files here
+  assertEquals([L.poZwolnieniu({ ...stary(60), ma_tresc: false, zalacznikow: 0 }, O), L.poZwolnieniu(stary(84), null)], [[], []]);
   assertEquals([L.poczatekDnia("2026-12-01"), L.poczatekDnia("2026-07-01"), L.poczatekDnia("2026-03-29"), L.poczatekDnia("2026-03-29", 1), L.poczatekDnia("2026-10-25", 1)],
     ["2026-11-30T23:00:00.000Z", "2026-06-30T22:00:00.000Z", "2026-03-28T23:00:00.000Z", "2026-03-29T22:00:00.000Z", "2026-10-25T23:00:00.000Z"]);
   reset(); admin();
@@ -351,7 +489,7 @@ Deno.test("okresy, filtry i granice dnia w Warszawie", async () => {
   assertEquals(zadania.find((z) => z.p.includes("maile_lista"))!.body, {
     p_szukaj: ["jan_100%", "*", "(x)"], p_od: "2026-11-30T23:00:00.000Z", p_do: "2026-12-01T23:00:00.000Z", p_dzial: "inne", p_wynik: "blad", p_nip: "0000000000", p_zgloszenie: ID(7),
     p_limit: 51, p_offset: 100, p_admin: true, p_dzialy: [], p_bez_adresow: [], p_miesiecy: 36,
-  });
+  }); // (no p_wstrzymane unless asked for)
   // nothing the page sends can widen the access
   reset(); kadry();
   await wolaj({ action: "lista", p_admin: true, p_dzialy: ["poczta.ksiegowosc"], admin: true });
@@ -363,7 +501,7 @@ Deno.test("okresy, filtry i granice dnia w Warszawie", async () => {
   assertEquals([s0.wiersze.length, s0.dalej, s1.wiersze.length, s1.dalej, s1.strona], [50, true, 10, false, 1]);
 });
 
-Deno.test("migracja: RLS bez żadnego dostępu z przeglądarki, prywatny bucket poza kopią plików, zadanie harmonogramu jak inne", async () => {
+Deno.test("migracja: RLS bez żadnego dostępu z przeglądarki, prywatny bucket w kopii plików, zadanie harmonogramu jak inne", async () => {
   const czytaj = (p: string) => Deno.readTextFile(new URL(p, import.meta.url));
   const sql = await czytaj("../../migrations/maile_wyslane.sql");
   for (const t of ["maile_wyslane", "maile_pliki", "maile_dostep"]) assert(new RegExp(`alter table public\\.${t} +enable row level security`).test(sql), t);
@@ -373,6 +511,17 @@ Deno.test("migracja: RLS bez żadnego dostępu z przeglądarki, prywatny bucket 
   assert(sql.includes("$$select public.portal_cron_call('maile', 'sprzataj')$$") && sql.includes("cron.unschedule(jobname)"));
   const funkcje = [...sql.matchAll(/create or replace function public\.(\w+)/g)].map((m) => m[1]).filter((f) => f !== "maile_szukaj_trg");
   for (const f of funkcje) assert(sql.includes(`'${f}(`), f + ": brak odebrania uprawnień");
-  assert(!(await czytaj("../kopia/logic.ts")).includes("maile"));
+  assert((await import("../kopia/logic.ts")).BUCKETY.includes("maile-wyslane"));
+  // the newer migration: the same rules, the older versions dropped, only the untouched setting changed
+  const nowa = await czytaj("../../migrations/maile_przechowywanie.sql");
+  assert(/alter table public\.maile_wstrzymane enable row level security/.test(nowa) && nowa.includes("revoke all on public.maile_wstrzymane from anon, authenticated, service_role;\ngrant select on public.maile_wstrzymane to service_role;"));
+  assert(nowa.includes("current_setting('transaction_isolation') <> 'read committed'") && nowa.includes("before truncate on public.%I"));
+  assert(!/create policy|generated always|serial|to (anon|authenticated)\b/i.test(nowa));
+  for (const m of nowa.matchAll(/create or replace function public\.(\w+)[^]*?as \$\$/g)) {
+    assert(m[0].includes("security definer set search_path = ''"), m[1]);
+    assert(m[1] === "maile_wstrzymane_trg" ? nowa.includes("revoke all on function public.maile_wstrzymane_trg()") : nowa.includes(`'${m[1]}(`), m[1] + ": brak odebrania uprawnień");
+  }
+  assert(nowa.includes("drop function if exists public.maile_sprzataj(integer, integer);") && nowa.includes("drop function if exists public.maile_lista(boolean,"));
+  assert(nowa.includes(`and value = '{"tresc_miesiecy": 36, "zapis_miesiecy": 36}'::jsonb`));
   assert(Object.keys(L.DZIALY).every((d) => /^[a-z][a-z0-9_.]{1,79}$/.test(d)));
 });
