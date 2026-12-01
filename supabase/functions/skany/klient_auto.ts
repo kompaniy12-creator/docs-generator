@@ -13,7 +13,7 @@
 import { digits, norm } from "../akta/odczyt.ts";
 import { firmaConfigured, getFirma } from "../_shared/firma.ts";
 import { BladJdg, doZapisu, pobierzJdg } from "../_shared/jdg.ts";
-import { bezDanychOsobowych, FORMY_LISTA, MF_DZIENNIE_POJEDYNCZE, MF_KLUCZ, odcisk, walidujKlienta, type Wyciag, wyciagJdg, wyciagKrs, zmianyKlienta } from "../klienci-baza/logic.ts";
+import { bezDanychOsobowych, FORMY_LISTA, POLA_KLIENTA, MF_DZIENNIE_POJEDYNCZE, MF_KLUCZ, odcisk, walidujKlienta, type Wyciag, wyciagJdg, wyciagKrs, zmianyKlienta } from "../klienci-baza/logic.ts";
 import { nipOk, rdzenNazwy } from "./logic.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -33,6 +33,18 @@ export function nipZNazwy(nazwa: unknown, wiersze: { nip: unknown; nazwa: unknow
   if (r.length < 4) return null;
   const nipy = new Set(wiersze.filter((w) => rdzenNazwy(w.nazwa) === r).map((w) => digits(w.nip)).filter((n) => nipOk(n) && n !== BIURO_NIP));
   return nipy.size === 1 ? [...nipy][0] : null;
+}
+/** A client kept without a NIP (id "nazwa:…") that is this very firm: the same name (the order of words aside)
+ *  and the same postal code. Without it the firm would be added a second time, next to its own entry.
+ *  "niepewny": the name is there but the address does not confirm it, or more than one entry has it. */
+export function bezNipPasujacy(dane: { nazwa?: string; adres?: string }, wiersze: { id: string; dane: Any }[]): { stan: "brak" | "niepewny" } | { stan: "jest"; id: string; dane: Any } {
+  const rdzen = (s: unknown) => rdzenNazwy(s).split(" ").sort().join(" ");
+  const kod = (s: unknown) => /\b\d{2}-\d{3}\b/.exec(String(s ?? ""))?.[0] ?? "";
+  const r = rdzen(dane.nazwa);
+  if (r.length < 3) return { stan: "brak" };
+  const m = wiersze.filter((w) => String(w.id).startsWith("nazwa:") && rdzen(w.dane?.nazwa) === r);
+  if (!m.length) return { stan: "brak" };
+  return m.length === 1 && kod(dane.adres) && kod(dane.adres) === kod(m[0].dane?.adres) ? { stan: "jest", ...m[0] } : { stan: "niepewny" };
 }
 /** The register's legal form (or, from MF which has none, the firm's name) -> the list of Baza klientów. */
 export function formaNaListe(forma: unknown, rejestr: string): string {
@@ -133,10 +145,32 @@ export async function zalozKlienta(nip: string, ctx: { skan_id?: string | null; 
     if (!ctx.dry) await zamknij(z, nip, { stan: "odmowa", powod: ("dane z rejestru: " + bledy.join(" ")).slice(0, 300) }, teraz);
     return { stan: "blad", nip, powod: "Dane pracodawcy z rejestru są niepełne — dodaj klienta ręcznie w Bazie klientów." };
   }
-  if (ctx.dry) return { stan: "utworzony", nip, nazwa: dane.nazwa, rejestr: r.rejestr, dane };
+  // the same firm already kept without a NIP: its entry gets the NIP, no second one is made
+  let wpis: ReturnType<typeof bezNipPasujacy>;
+  try {
+    const q = await z.db("portal_klienci?id=like.nazwa%3A*&select=id,dane&limit=1000");
+    if (!q.ok) throw new Error(String(q.status));
+    wpis = bezNipPasujacy(dane, await q.json());
+  } catch {
+    if (!ctx.dry) await (await z.db(`klienci_ze_skanow?nip=eq.${nip}&stan=eq.w_toku`, { method: "DELETE" })).body?.cancel();
+    return { stan: "blad", nip, powod: "Nie udało się sprawdzić bazy klientów — spróbuj później albo dodaj klienta ręcznie." };
+  }
+  let zapis = dane, stare: Any = {};
+  if (wpis.stan === "jest") {
+    stare = wpis.dane;
+    // what the office wrote stays; the register only fills in what is empty
+    const w = walidujKlienta(Object.fromEntries(POLA_KLIENTA.map(([p]) => [p, p === "nip" ? nip : stare?.[p] || (dane as Record<string, string>)[p] || ""])));
+    if (w.bledy.length) wpis = { stan: "niepewny" }; else zapis = w.dane;
+  }
+  if (wpis.stan === "niepewny") {
+    const powod = `W bazie klientów jest już „${dane.nazwa}” bez NIP — sprawdź, czy to ta sama firma, i wpisz jej NIP ${nip}.`;
+    if (!ctx.dry) await zamknij(z, nip, { stan: "odmowa", powod: powod.slice(0, 300) }, teraz);
+    return { stan: "blad", nip, powod };
+  }
+  if (ctx.dry) return wpis.stan === "jest" ? { stan: "istnieje", nip, nazwa: zapis.nazwa, dane: zapis } : { stan: "utworzony", nip, nazwa: dane.nazwa, rejestr: r.rejestr, dane };
   // who added it, in the client's history (Baza klientów); the scans' label unless the caller names itself
   const kto = (ctx.kto ? `${ctx.kto} (${dzien(teraz)})` : "system: skany (dodany automatycznie ze skanów " + dzien(teraz) + ")").slice(0, 200);
-  const s = await z.db("rpc/klienci_zapisz", { method: "POST", body: JSON.stringify({ p_id: null, p_nowe_id: nip, p_dane: dane, p_kto: kto, p_zmiany: zmianyKlienta({}, dane) }) });
+  const s = await z.db("rpc/klienci_zapisz", { method: "POST", body: JSON.stringify({ p_id: wpis.stan === "jest" ? wpis.id : null, p_nowe_id: nip, p_dane: zapis, p_kto: kto, p_zmiany: zmianyKlienta(stare, zapis) }) });
   if (!s.ok) {
     const t = await s.text().catch(() => "");
     if (t.includes("klient_istnieje") || t.includes("duplicate")) { await zamknij(z, nip, { stan: "utworzony", nazwa: dane.nazwa, powod: "klient już był w bazie" }, teraz); return { stan: "istnieje", nip, nazwa: dane.nazwa }; }
@@ -150,6 +184,11 @@ export async function zalozKlienta(nip: string, ctx: { skan_id?: string | null; 
   if (!rej.ok) console.error("klient ze skanu: rejestr", rej.status);
   await rej.body?.cancel();
   await (await z.db(`klienci_baza?id=eq.${nip}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ rejestr_at: teraz.toISOString(), rejestr_blad: null }) })).body?.cancel();
+  if (wpis.stan === "jest") {
+    // nothing is "do ustalenia" here: the entry was the office's own
+    await zamknij(z, nip, { stan: "utworzony", rejestr: r.rejestr, nazwa: zapis.nazwa, powod: "uzupełniono NIP klienta, który był w bazie bez NIP", uzupelniono_at: teraz.toISOString(), uzupelnil: "system" }, teraz);
+    return { stan: "istnieje", nip, nazwa: zapis.nazwa };
+  }
   await zamknij(z, nip, { stan: "utworzony", rejestr: r.rejestr, nazwa: dane.nazwa }, teraz);
   return { stan: "utworzony", nip, nazwa: dane.nazwa, rejestr: r.rejestr };
 }

@@ -124,3 +124,43 @@ Deno.test("biuro jako podmiot wewnętrzny: skan pracownika biura trafia do istni
   const z = L.znajdzFirme({ nazwa: "Biuro Testowe Sp. z o.o.", nip: K.BIURO_NIP }, null, kl);
   assertEquals([z.firma?.nip, z.firma?.zrodlo, z.nieznana], [K.BIURO_NIP, "nip", false]);
 });
+
+// ---------------------------------------------------------------- a client already kept without a NIP
+Deno.test("klient bez NIP o tej samej nazwie: rozpoznanie po nazwie i kodzie pocztowym", () => {
+  const w = [{ id: "nazwa:przykładowa budowa sp. o.o.", dane: { nazwa: "Przykładowa Budowa sp. o.o.", adres: "ul. Testowa 1/2, 00-001 Warszawa" } }, { id: "nazwa:usługi testowe fikcyjny jan", dane: { nazwa: "Usługi Testowe Fikcyjny Jan", adres: "Próbna 2, 00-002 Kraków" } }];
+  const f = (nazwa: string, adres: string, l: Any[] = w) => K.bezNipPasujacy({ nazwa, adres }, l).stan;
+  assertEquals(f("PRZYKŁADOWA BUDOWA SPÓŁKA Z OGRANICZONĄ ODPOWIEDZIALNOŚCIĄ", "TESTOWA 1/2, 00-001 WARSZAWA"), "jest");
+  assertEquals(f("USŁUGI TESTOWE JAN FIKCYJNY", "ul. Próbna 2, 00-002 Kraków"), "jest");          // the order of words
+  assertEquals(f("PRZYKŁADOWA BUDOWA SP. Z O.O.", "INNA 5, 00-009 WARSZAWA"), "niepewny");        // another address
+  assertEquals(f("PRZYKŁADOWA BUDOWA SP. Z O.O.", ""), "niepewny");
+  assertEquals(f("PRZYKŁADOWA BUDOWA SP. Z O.O.", "TESTOWA 1/2, 00-001 WARSZAWA", [w[0], { ...w[0], id: "nazwa:drugi" }]), "niepewny"); // two such entries
+  assertEquals(f("INNA FIRMA TESTOWA SP. Z O.O.", "TESTOWA 1/2, 00-001 WARSZAWA"), "brak");       // the same address only
+  assertEquals(f("PRZYKŁADOWA BUDOWA SP. Z O.O.", "TESTOWA 1/2, 00-001 WARSZAWA", [{ ...w[0], id: "1234567802" }]), "brak"); // has a NIP
+});
+function zBezNip(wiersze: Any[], http = 200) {
+  const b = baza(), zapisy: Any[] = [];
+  const db: K.Zaleznosci["db"] = (path, init) => {
+    if (path.startsWith("portal_klienci?id=like.")) return Promise.resolve(new Response(JSON.stringify(wiersze), { status: http }));
+    if (path === "rpc/klienci_zapisz") zapisy.push(JSON.parse(String(init!.body)));
+    return b.z.db(path, init);
+  };
+  return { ...b, zapisy, z: { ...b.z, db } };
+}
+Deno.test("klient bez NIP: dostaje NIP, jego grupa i opiekun zostają, drugi wpis nie powstaje", async () => {
+  const b = zBezNip([{ id: "nazwa:firma 1234567802", dane: { nazwa: "Firma 1234567802", nip: "", adres: "ul. Testowa 1, 00-001 Warszawa", telegram: "-1001234567890", opiekun: "Testowa A.", email: "", forma: "", poz: 7 } }]);
+  assertEquals((await K.zalozKlienta("1234567802", { ...ctx, dry: true }, b.z)).stan, "istnieje");
+  assertEquals(b.zapisy.length, 0);
+  assertEquals((await K.zalozKlienta("1234567802", ctx, b.z)).stan, "istnieje");
+  const [s] = b.zapisy;
+  assertEquals([b.zapisy.length, s.p_id, s.p_nowe_id, s.p_dane.nip, s.p_dane.telegram, s.p_dane.opiekun, s.p_dane.forma], [1, "nazwa:firma 1234567802", "1234567802", "1234567802", "-1001234567890", "Testowa A.", "JDG"]);
+  const c = b.T.klienci_ze_skanow[0];
+  assert(c.stan === "utworzony" && c.uzupelniono_at); // not "do ustalenia"
+});
+Deno.test("klient bez NIP: niepewne dopasowanie albo niedostępna baza — nic nie powstaje", async () => {
+  const n = zBezNip([{ id: "nazwa:firma 1234567802", dane: { nazwa: "Firma 1234567802", adres: "ul. Inna 9, 00-009 Warszawa" } }]);
+  const w = await K.zalozKlienta("1234567802", ctx, n.z);
+  assert(w.stan === "blad" && w.powod.includes("bez NIP"));
+  assertEquals([n.zapisy.length, n.T.klienci_ze_skanow[0].stan], [0, "odmowa"]);
+  const e = zBezNip([], 500);
+  assertEquals([(await K.zalozKlienta("1234567802", ctx, e.z)).stan, e.zapisy.length, e.T.klienci_ze_skanow.length], ["blad", 0, 0]);
+});

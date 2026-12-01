@@ -177,10 +177,15 @@
         </div>
       </div>
       <div class="field">
-        <label for="z_email">E-mail firmy — tu wyślemy dokumenty do podpisu <span class="req" id="z_email_req">*</span></label>
-        <input id="z_email" name="z_email" type="email" placeholder="np. biuro@przyklad.pl" />
-        <span class="err" data-for="z_email"></span>
-        <span class="hint" id="z_email_hint"></span>
+        <div id="z_email_pole">
+          <label for="z_email">E-mail firmy — tu wyślemy dokumenty do podpisu <span class="req">*</span></label>
+          <input id="z_email" name="z_email" type="email" placeholder="np. biuro@przyklad.pl" />
+          <span class="err" data-for="z_email"></span>
+        </div>
+        <div id="z_email_znany" hidden style="font-size:13.5px;line-height:1.5">
+          ✅ E-mail firmy jest już zapisany w biurze — tam wyślemy dokumenty do podpisu.
+          <button type="button" id="z_email_inny" style="background:none;border:0;padding:8px 0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer">Podaj inny adres</button>
+        </div>
       </div>
       <input type="hidden" id="z_regon" name="z_regon" />
       <input type="hidden" id="z_kod" name="z_kod" />
@@ -488,6 +493,6 @@
 <script src="stawki.js?v=2"></script>
 <script src="urzedy.js"></script>
 <script src="obywatelstwo.js?v=1"></script>
-<script src="formularz-pracownika.js?v=9"></script>
+<script src="formularz-pracownika.js?v=10"></script>
 </body>
 </html>

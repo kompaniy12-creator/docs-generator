@@ -70,6 +70,9 @@ async function limit(klucz: string, max: number): Promise<boolean> {
   } catch (e) { console.error("limit", e instanceof Error ? e.name : "error"); return false; }
 }
 export const jedenAdres = (s: string) => s.length <= 254 && okMail(s) && !/[,;:<>()\[\]"\\]/.test(s);
+// may the address just used be kept as the firm's: the client's own, the base has none, not the office's mailbox
+export const doBazy = (to: string, zeZgloszenia: unknown, wBazie: string): boolean =>
+  !wBazie && jedenAdres(to) && to.toLowerCase() === String(zeZgloszenia ?? "").trim().toLowerCase() && !/@td-group\.pl$/i.test(to);
 // the client's contact data from the client base (by NIP)
 async function clientContact(nip: string): Promise<{ email: string; chat: string }> {
   if (!/^\d{10}$/.test(nip)) return { email: "", chat: "" };
@@ -206,6 +209,16 @@ Deno.serve(async (req) => {
       await db(`zatrudnienie_zgloszenia?id=eq.${row.id}`, {
         method: "PATCH", body: JSON.stringify({ status: "wyslane", payload: { ...p, wyslano: log } }),
       });
+    }
+    // The address the client gave in the form, now checked and used by HR, becomes the firm's address in the
+    // clients base — only when the base has none (the public form can never change an address already there).
+    // An address typed by HR only for this one send is not saved. Never fails the send that has just gone out.
+    if (mail === "ok" && doBazy(to, p.z_email, contact.email)) {
+      try {
+        const z = await db("rpc/klienci_email_uzupelnij", { method: "POST", body: JSON.stringify({ p_nip: String(p.z_nip ?? "").replace(/\D/g, ""), p_email: to, p_kto: me.email }) });
+        if (!z.ok) console.error("e-mail do bazy klientów", z.status);
+        await z.body?.cancel();
+      } catch (e) { console.error("e-mail do bazy klientów", e instanceof Error ? e.name : "error"); }
     }
     return json({ mail, telegram, to: mail === "ok" ? to : null, status: sent ? "wyslane" : row.status }, 200, origin);
   } catch (e) {

@@ -185,7 +185,36 @@
   // ---------------- GUS company lookup by NIP ----------------
   var gusBtn = $('gusBtn');
   var gusStatus = $('gusStatus');
-  var emailHint = ''; // masked address of this client from our base, if any
+  // The firm's e-mail is typed once: later the office has it in its clients base (the form is only told
+  // that it is there, never the address), and until the office confirms it this browser remembers it by NIP.
+  var emailHint = '', emailInny = false; // the office has the address of THIS firm / the client wants another one
+  var MAILE = 'tdcg_formularz_mail_firmy';
+  function maile() {
+    try { var m = JSON.parse(localStorage.getItem(MAILE) || '{}'); return m && typeof m === 'object' && !Array.isArray(m) ? m : {}; } catch (e) { return {}; }
+  }
+  function mailZapamietaj(nip, mail) {
+    if (!/^\d{10}$/.test(nip) || !mail) return;
+    try {
+      var m = maile(); delete m[nip]; m[nip] = mail;
+      Object.keys(m).slice(0, -20).forEach(function (k) { delete m[k]; });
+      localStorage.setItem(MAILE, JSON.stringify(m));
+    } catch (e) { /* private mode: the form works without it */ }
+  }
+  function pokazEmail() {
+    var znany = !!emailHint && !emailInny;
+    $('z_email_znany').hidden = !znany;
+    $('z_email_pole').hidden = znany;
+    $('z_email').disabled = znany; // not sent: the office uses the address it has
+    clearErr($('z_email'));
+  }
+  $('z_email_inny').addEventListener('click', function () { emailInny = true; pokazEmail(); $('z_email').focus(); });
+  // another NIP is another firm: what we knew no longer applies
+  $('z_nip').addEventListener('input', function () {
+    if (!emailHint && !$('z_email').dataset.zap) return;
+    if ($('z_email').dataset.zap && $('z_email').value === $('z_email').dataset.zap) $('z_email').value = '';
+    delete $('z_email').dataset.zap;
+    emailHint = ''; emailInny = false; pokazEmail();
+  });
   function setGus(msg, type) { gusStatus.textContent = msg; gusStatus.className = 'ai-status ' + (type || ''); }
   gusBtn.addEventListener('click', async function () {
     var nip = ($('z_nip').value || '').replace(/[^0-9]/g, '');
@@ -207,13 +236,11 @@
       if (out.nip) $('z_nip').value = out.nip;
       $('z_regon').value = out.regon || '';
       $('z_kod').value = out.kod || '';
-      // we may already hold the firm's address: then the field is optional
-      emailHint = out.email_hint || '';
-      $('z_email_req').style.display = emailHint ? 'none' : '';
-      $('z_email_hint').textContent = emailHint
-        ? 'Mamy już w bazie adres ' + emailHint + ' — zostaw pole puste, aby wysłać dokumenty na ten adres, albo wpisz inny.'
-        : '';
-      clearErr($('z_email'));
+      // the office already has the firm's address: nothing to type; else what this browser remembers
+      emailHint = out.email_hint || ''; emailInny = !!(emailHint && $('z_email').value.trim());
+      var zap = maile()[nip];
+      if (!emailHint && !$('z_email').value && typeof zap === 'string') { $('z_email').value = zap; $('z_email').dataset.zap = zap; }
+      pokazEmail();
       clearErr($('z_nip'));
       setGus('✅ Wczytano: ' + (out.nazwa || ''), 'success');
     } catch (err) {
@@ -686,7 +713,7 @@
 
     var zemail = $('z_email');
     if (zemail.value && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(zemail.value)) { setErr(zemail, 'Nieprawidłowy e-mail'); problems.push(zemail); }
-    else if (!zemail.value && !emailHint) { setErr(zemail, 'Podaj e-mail firmy — na ten adres wyślemy dokumenty do podpisu'); problems.push(zemail); }
+    else if (!zemail.value.trim() && (!emailHint || emailInny)) { setErr(zemail, 'Podaj e-mail firmy — na ten adres wyślemy dokumenty do podpisu'); problems.push(zemail); }
 
     var email = $('p_email');
     if (email.value && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.value)) { setErr(email, 'Nieprawidłowy e-mail'); problems.push(email); }
@@ -724,7 +751,7 @@
       });
       var zam = zamowienie('praca');
       sessionStorage.setItem(SZKIC, JSON.stringify({
-        f: f, ch: ch, emailHint: emailHint, zam: zam ? zam.k : (catEls.praca.querySelector('input[data-z=zamow]').checked ? '' : null), sami: samiPowiadomia('praca'),
+        f: f, ch: ch, emailHint: emailHint, emailInny: emailInny, zam: zam ? zam.k : (catEls.praca.querySelector('input[data-z=zamow]').checked ? '' : null), sami: samiPowiadomia('praca'),
         jak: !!form.querySelector('#rodzinaBlock > .field input[data-jak-prac]:checked'),
         rodz: Array.prototype.map.call($('rodzinaExtra').children, function (el) {
           var m = { _jak: !!el.querySelector('input[data-jak-prac]:checked') };
@@ -745,7 +772,9 @@
     $('p_pesel').disabled = $('p_nopesel').checked;
     $('p_konto').disabled = $('p_gotowka').checked; $('kontoBox').style.display = $('p_gotowka').checked ? 'none' : '';
     emailHint = typeof d.emailHint === 'string' ? d.emailHint : '';
-    $('z_email_req').style.display = emailHint ? 'none' : '';
+    emailInny = d.emailInny === true;
+    if ($('z_email').value && $('z_email').value === maile()[$('z_nip').value.replace(/\D/g, '')]) $('z_email').dataset.zap = $('z_email').value;
+    pokazEmail();
     (Array.isArray(d.rodz) ? d.rodz : []).slice(0, MAX_RODZINA - 1).forEach(function (m) {
       addRodzina();
       var el = $('rodzinaExtra').lastElementChild;
@@ -874,6 +903,7 @@
 
       window.removeEventListener('pagehide', szkicZapisz); clearTimeout(szkicT);
       try { sessionStorage.removeItem(SZKIC); } catch (e3) { /* ignore */ }
+      mailZapamietaj(String(data.z_nip || '').replace(/\D/g, ''), data.z_email);
       form.style.display = 'none';
       $('done').classList.add('show');
       window.scrollTo({ top: 0, behavior: 'smooth' });
