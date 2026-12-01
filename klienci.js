@@ -310,6 +310,9 @@
     if (ja.kontakty === false) h += '<p class="hint">Dane kontaktowe klientów (telefon, e-mail, osoba kontaktowa) są ukryte dla Twojego konta.</p>';
     // one click to the SMS page with this client chosen (the number is read there from the base)
     var smsLink = /^\d{10}$/.test(k.nip || '') && k.status !== 'zakonczony' && !k.wewnetrzny ? '<a class="mini" href="sms.html?nip=' + esc(k.nip) + '">SMS</a>' : '';
+    // the e-mails the portal sent about this client (the page itself shows only what the person may see)
+    var A = window.PortalAccess;
+    if (/^\d{10}$/.test(k.nip || '') && A && (A.has('kadry') || A.has('onboarding')) && A.mozeStrone('maile.html')) smsLink += '<a class="mini" href="maile.html?nip=' + esc(k.nip) + '">Wysłane e-maile</a>';
     if (!(ja.admin && k.dane && k.w_arkuszu) && smsLink) h += '<div class="acts" style="margin-top:8px">' + smsLink + '</div>';
     if (ja.admin && k.dane && k.w_arkuszu) {
       h += '<div class="acts" style="margin-top:8px"><button type="button" class="mini" data-c="edytuj">Edytuj dane…</button>' + smsLink + '</div>';

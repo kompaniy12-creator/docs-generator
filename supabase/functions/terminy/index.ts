@@ -22,6 +22,7 @@ import { type Klient, loadKlienci } from "../_shared/klienci.ts";
 import { inicjaly, wypelnij } from "../sms/logic.ts";
 import { smsSkonfigurowane, ustawieniaSms, wyslijSms } from "../sms/wyslij.ts";
 import { kluczAkcji, mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
+import { zRejestrem } from "../_shared/maile.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -229,7 +230,10 @@ async function sendFirm(k: Klient, firma: string, nip: string, items: Item[], by
   const m = mailFor(firma, items);
   let err = "";
   try {
-    await transport().sendMail({ from: MAIL_FROM, to: k.email, bcc: SMTP_USER, subject: m.subject, text: m.text });
+    await zRejestrem({
+      funkcja: "terminy", rodzaj: "termin", dzial: "kadry.kontrola", od: MAIL_FROM, do: k.email, udw: SMTP_USER, temat: m.subject, tekst: m.text,
+      nip, klientNazwa: firma, zgloszenia: items.map((i) => i.worker_id), kto: by === "auto" ? "system" : by,
+    }, () => transport().sendMail({ from: MAIL_FROM, to: k.email, bcc: SMTP_USER, subject: m.subject, text: m.text }));
   } catch (e) {
     err = String((e as Error)?.message ?? e).slice(0, 200);
     console.error("smtp", err);

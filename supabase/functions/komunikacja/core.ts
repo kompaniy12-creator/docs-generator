@@ -7,6 +7,7 @@
 // log, an answer or the database; a network error is never printed (its text may quote the address).
 
 import { firstMail, loadKlienciRows } from "../_shared/klienci.ts";
+import { zRejestrem } from "../_shared/maile.ts";
 import { jestWewnetrzny, zbior } from "../klienci-baza/wewnetrzne.ts";
 import { pierwszyNumer, wGodzinach } from "../sms/logic.ts";
 import { ustawieniaSms, wyslijSms } from "../sms/wyslij.ts";
@@ -67,6 +68,18 @@ export const zal = {
     return String(w?.messageId ?? "");
   },
 };
+
+// The one way an e-mail of this module leaves: sent through zal.poczta and recorded in the registry of sent mail.
+// link_subskrypcji is the client's personal link to the bot: it goes out in the text, but never into the registry. Nor does
+// the contact person ({kontakt}): the registry is also read by people for whom contact data is switched off.
+export function wyslijMail(to: string, w: { temat: string; tresc: string }, d: Dane, o: { przed?: string; rodzaj: "rozsylka" | "rozsylka_test"; kto: string; klient?: string; nazwa?: string; nip?: string }): Promise<string> {
+  const zloz = (x: Dane) => ({ subject: (o.przed ?? "") + wstaw(w.temat, x).slice(0, 200 - (o.przed ? 10 : 0)), text: wstaw(w.tresc, x) });
+  const m = { to, ...zloz(d) }, zapis = zloz({ ...d, kontakt: d.kontakt ? "[osoba kontaktowa]" : "" });
+  return zRejestrem({
+    funkcja: "komunikacja", rodzaj: o.rodzaj, dzial: "klienci.rozsylki.dziennik", od: `TD Consulting Group <${SMTP_USER}>`, do: to, temat: zapis.subject, tekst: zapis.text,
+    klient: o.klient, klientNazwa: o.nazwa, nip: o.nip, kto: o.kto, sekrety: [d.link_subskrypcji],
+  }, () => zal.poczta(m));
+}
 
 // ---------------------------------------------------------------- Telegram
 // Only these methods can leave this module. setWebhook / deleteWebhook are reachable from one place:
@@ -171,7 +184,7 @@ export async function zaproszenie(o: { klient?: string; pracownik?: string; kto:
 
 // ---------------------------------------------------------------- one message
 export type Rozsylka = { id: string; tytul: string; typ: "serwisowa" | "marketingowa"; status: string; tresc: Tresc; autor: string; bledy_z_rzedu: number; mimo_ciszy: boolean };
-export type Wiersz = { id: string; rozsylka: string; klient: string; nazwa: string; kanal: string; adres: string; subskrypcja: string | null; jezyk: string | null; proby: number };
+export type Wiersz = { id: string; rozsylka: string; klient: string; nip?: string | null; nazwa: string; kanal: string; adres: string; subskrypcja: string | null; jezyk: string | null; proby: number };
 export type Skutek =
   | { s: "wyslano"; message_id?: number | null; ref?: string | null; powod?: string | null }
   | { s: "blad" | "pominieto" | "niepewny"; powod: string; liczy?: boolean; zablokowany?: boolean }
@@ -255,7 +268,7 @@ async function wyslijWiersz(w: Wiersz, r: Rozsylka, k: KlientR | undefined, link
     if (!v) return { s: "blad", powod: "brak treści e-maila" };
     if (!SMTP_PASS) return { s: "blad", powod: "poczta nie jest skonfigurowana (brak SMTP_PASS)", liczy: true };
     try {
-      const id = await zal.poczta({ to: w.adres, subject: wstaw(v.w.temat, d).slice(0, 200), text: wstaw(v.w.tresc, d) });
+      const id = await wyslijMail(w.adres, v.w, d, { rodzaj: "rozsylka", kto: r.autor, klient: w.klient, nazwa: w.nazwa, nip: w.nip ?? k?.nip });
       return { s: "wyslano", ref: id.slice(0, 120) || null };
     } catch (e) {
       const kod = String((e as Any)?.responseCode ?? (e as Any)?.code ?? "").slice(0, 20);

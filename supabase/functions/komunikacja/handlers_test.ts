@@ -775,6 +775,33 @@ Deno.test("marketing: akceptacja zawsze; do wysyłki tylko odbiorcy ze zgodą �
   assertEquals(wiersze(g.id).filter((w) => w.powod === "zgoda marketingowa została wycofana przed wysyłką").length, 2);
 });
 
+Deno.test("rejestr wysłanych e-maili: test i rozsyłka są zapisane z zamaskowanym linkiem; błąd wysyłki z samym kodem; awaria rejestru niczego nie zmienia", opts, async () => {
+  const tresc = { ...TRESC, mail: { temat: { pl: "Informacja dla {firma} — {kontakt}" }, tresc: { pl: "Dzień dobry {kontakt},\nzapis: {link_subskrypcji}" } } };
+  for (const rejestr of [true, false]) {
+    reset();
+    if (rejestr) T.maile_wyslane = []; // without the table the stand-in answers 404: the registry is down
+    T.portal_klienci[5].dane.email = "odrzuc@example.test";
+    await pracownik("kadry", 8200);
+    const g = await gotowa("kadry", szkic({ tytul: "Rejestr", strategia: "wszystkie", kanaly: { mail: true }, odbiorcy: { tryb: "recznie", wybrani: [NIPY[0], NIPY[5]] }, tresc }));
+    const b = await bieg();
+    await new Promise((r) => setTimeout(r, 20)); // the records are made behind the sends
+    // the clients get their link, the result and the statuses do not depend on the registry
+    assertEquals([b.wyslano, b.bledy, maile.length], [1, 1, 2]);
+    const klientowski = maile[1].text.match(/https:\/\/t\.me\/\S+/)[0];
+    assert(klientowski.includes("?start=") && !klientowski.includes("link-klienta"));
+    // the contact person is named in the mail, but not in the registry (contact data may be switched off for its readers)
+    assert(maile.every((m) => m.subject.endsWith("— Osoba Testowa 1") && m.text.startsWith("Dzień dobry Osoba Testowa 1,")));
+    assertEquals(wiersze(g.id).map((w) => w.status).sort(), ["blad", "wyslano"]);
+    assertEquals(wiersze(g.id).find((w) => w.status === "wyslano").ref, "<id-2@example.test>");
+    if (!rejestr) { assert(wyjscia.some((x) => x === "maile: zapis 404")); continue; }
+    const R = T.maile_wyslane as Any[], test = R.find((x) => x.rodzaj === "rozsylka_test"), ok = R.find((x) => x.rodzaj === "rozsylka" && x.wynik === "ok"), zly = R.find((x) => x.wynik === "blad");
+    assertEquals([R.length, test.do_adresy, test.kto, ok.do_adresy, ok.klient, ok.nip, ok.kto, ok.message_id, ok.dzial], [3, ["kadry@example.test"], "kadry@example.test", ["firma1@example.test"], NIPY[0], NIPY[0], "kadry@example.test", "<id-2@example.test>", "klienci.rozsylki.dziennik"]);
+    assertEquals([zly.do_adresy, zly.blad], [["odrzuc@example.test"], "550"]);
+    for (const x of R) assert(x.tresc === "Dzień dobry [osoba kontaktowa],\nzapis: [link usunięty ze względów bezpieczeństwa]" && x.temat.endsWith("— [osoba kontaktowa]") && !JSON.stringify(x).includes("Osoba Testowa") && !/t\.me|start=|haslo/.test(JSON.stringify(x)), JSON.stringify(x));
+    assert(!JSON.stringify(R).includes(klientowski.split("start=")[1]));
+  }
+});
+
 Deno.test("SMS i e-mail: przez strzeżoną wysyłkę SMS (tryb testowy, gdy moduł wyłączony) i skrzynkę biura", opts, async () => {
   reset();
   await subskrybuj(NIPY[0], 7401);

@@ -1,0 +1,248 @@
+// maile — the registry of e-mails sent by the portal (page maile.html). Nothing is sent from here.
+// Deployed with --no-verify-jwt: the function checks the caller itself.
+//
+// Portal (JWT; section Kadry or Księgowość and the key klienci.maile). Every row is judged here by its `dzial`
+// (logic.ts): a person sees only what the same key opens at its source; administrators see everything. A row one
+// may not see answers exactly like a row that does not exist.
+//   { action: "lista", szukaj?, od?, do?, dzial?, wynik?, nip?, zgloszenie?, strona? }
+//   { action: "szczegoly", id }            the text (already masked when it was stored) and the list of files
+//   { action: "zalacznik", id, nr }        bytes, always a download, checked against the stored SHA-256   } key
+//   { action: "eml", id }                  a copy of the message as a file, marked as a copy              } …pobieranie
+// Administrators:
+//   { action: "usun", id }                 removes one mail (never a row of Poczta: its log guards against double sending)
+//   { action: "dziennik", id? }            who opened, downloaded or deleted what
+// Scheduler (x-cron-key):
+//   { action: "sprzataj" }                 retention and files nobody uses any more; may be repeated at any time
+//
+// Opening and downloading is logged BEFORE anything is handed out; without the entry nothing is. Mail of the module
+// Poczta appears by its metadata only (poczta_wyslane); its text stays in the mailbox.
+
+import { mozna, odmowa, wylaczone } from "../_shared/uprawnienia.ts";
+import { bezpiecznaNazwa, BUCKET, MAX_RAZEM } from "../_shared/maile.ts";
+import {
+  budujEml, type Czesc, DZIALY, DZIAL_ROZSYLKI, dzialyOsoby, filtry, ID_POCZTY, type Ja, maskaAdresu, NA_STRONE, okresy, pelneAdresy, SCIEZKA, UUID, wolno,
+} from "./logic.ts";
+
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
+const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const CRON_KEY = Deno.env.get("CRON_KEY") ?? "";
+const KLUCZ = "klienci.maile", KLUCZ_POBIERANIE = "klienci.maile.pobieranie";
+// per person and day; when the counter cannot be read the call is refused
+const LIMITY = { lista: 3000, otwarcie: 500, pobranie: 200 };
+
+// deno-lint-ignore no-explicit-any
+type Any = any;
+const PORTAL_ORIGIN = "https://docgenerator.td-group.pl";
+function cors(origin: string | null) {
+  return {
+    "Access-Control-Allow-Origin": origin ?? "*",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Vary": "Origin",
+    "Access-Control-Max-Age": "7200", ...(origin === PORTAL_ORIGIN ? { "Timing-Allow-Origin": origin } : {}),
+  };
+}
+function json(body: unknown, status: number, origin: string | null) {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...cors(origin) } });
+}
+// a file: a download whatever it contains, never shown as a page
+function plik(bytes: Uint8Array, nazwa: string, origin: string | null) {
+  const n = bezpiecznaNazwa(nazwa), ascii = n.replace(/[^A-Za-z0-9 ._-]/g, "_");
+  return new Response(bytes as BodyInit, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/octet-stream", "Content-Disposition": `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(n).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase())}`,
+      "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox", "Cache-Control": "no-store", ...cors(origin),
+    },
+  });
+}
+const srv = (h: Record<string, string> = {}) => ({ apikey: SERVICE, Authorization: `Bearer ${SERVICE}`, "Content-Type": "application/json", ...h });
+async function baza<T = Any>(path: string, init: RequestInit = {}): Promise<T> {
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { ...init, headers: srv(init.headers as Record<string, string>) });
+  if (!r.ok) { await r.body?.cancel(); throw new Error("baza " + r.status + " " + path.split("?")[0]); }
+  const t = await r.text();
+  return (t ? JSON.parse(t) : null) as T;
+}
+const rpc = <T = Any>(fn: string, args: unknown) => baza<T>("rpc/" + fn, { method: "POST", body: JSON.stringify(args) });
+
+function isCron(req: Request) {
+  const k = req.headers.get("x-cron-key") ?? "";
+  if (!CRON_KEY || k.length !== CRON_KEY.length) return false;
+  let diff = 0;
+  for (let i = 0; i < k.length; i++) diff |= k.charCodeAt(i) ^ CRON_KEY.charCodeAt(i);
+  return diff === 0;
+}
+async function portalUser(req: Request): Promise<(Ja & { sekcja: boolean }) | null> {
+  const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
+  if (!token) return null;
+  const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: ANON, Authorization: `Bearer ${token}` } });
+  if (!r.ok) { await r.body?.cancel(); return null; }
+  const u = await r.json(), m = u?.app_metadata ?? {};
+  if (m.portal !== true || !u.email) return null;
+  const admin = m.portal_admin === true;
+  return { email: String(u.email).toLowerCase(), admin, meta: m, sekcja: admin || !Array.isArray(m.portal_sections) || m.portal_sections.includes("kadry") || m.portal_sections.includes("onboarding") };
+}
+async function limit(rodzaj: keyof typeof LIMITY, email: string): Promise<boolean> {
+  return (await rpc<boolean>("klienci_limit", { p_klucz: `maile-${rodzaj}:${email}`, p_max: LIMITY[rodzaj], p_ile: 1 })) === true;
+}
+// throws when the entry cannot be written — and then nothing is handed out
+async function zapiszDostep(ja: Ja, akcja: "otwarcie" | "zalacznik" | "eml", mail: string, szczegoly: string | null = null) {
+  await baza("maile_dostep", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ kto: ja.email, akcja, mail, szczegoly }) });
+}
+async function ustawienia() { return okresy((await baza<Any[]>("portal_ustawienia?key=eq.maile&select=value"))[0]?.value); }
+/** The start of the period for which records are shown — also before the nightly cleaning gets to them. */
+function odKiedy(miesiecy: number): string {
+  const d = new Date(), dzien = d.getUTCDate();
+  d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - miesiecy);
+  d.setUTCDate(Math.min(dzien, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()));
+  return d.toISOString();
+}
+
+// ---------------------------------------------------------------- files nobody uses: marked, removed, forgotten
+// Each step may be repeated: a marked file is never given to a new mail, removing a missing object is not an error.
+async function sprzatajPliki(rund: number): Promise<number> {
+  let ile = 0;
+  for (let i = 0; i < rund; i++) {
+    const sciezki = (await rpc<string[]>("maile_pliki_zbedne", { p_limit: 50 })).filter((s) => SCIEZKA.test(s));
+    if (!sciezki.length) break;
+    const r = await fetch(`${SUPABASE_URL}/storage/v1/object/${BUCKET}`, { method: "DELETE", headers: srv(), body: JSON.stringify({ prefixes: sciezki }) });
+    await r.body?.cancel();
+    if (!r.ok) throw new Error("magazyn " + r.status);
+    await baza(`maile_pliki?usuwany_at=not.is.null&sciezka=in.(${sciezki.join(",")})`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+    ile += sciezki.length;
+    if (sciezki.length < 50) break;
+  }
+  return ile;
+}
+
+// ---------------------------------------------------------------- one row
+type Wiersz = Any & { id: string; dzial: string | null };
+async function wiersz(id: unknown): Promise<Wiersz | null> {
+  if (typeof id !== "string") return null;
+  const o = await ustawienia(), od = encodeURIComponent(odKiedy(o?.zapis ?? 120));
+  if (UUID.test(id)) return (await baza<Any[]>(`maile_wyslane?id=eq.${id}&czas=gte.${od}&select=*`))[0] ?? null;
+  if (!ID_POCZTY.test(id)) return null;
+  const p = (await baza<Any[]>(`poczta_wyslane?id=eq.${id.slice(1)}&at=gte.${od}&select=id,at,kto,skrzynka,odbiorcy_do,odbiorcy_dw,odbiorcy_udw,temat,message_id,zalaczniki,wynik`))[0];
+  return p ? {
+    id, czas: p.at, funkcja: "poczta", rodzaj: "poczta", dzial: "poczta." + p.skrzynka, od: null, do_adresy: p.odbiorcy_do, dw: p.odbiorcy_dw, udw: p.odbiorcy_udw,
+    temat: p.temat, tresc: null, bez_tresci: "poczta", zalaczniki: [], zalacznikow: p.zalaczniki, klient_nazwa: null, nip: null, zgloszenia: [], kto: p.kto,
+    wynik: p.wynik === "wyslano" ? "ok" : p.wynik === "blad" ? "blad" : "niepewny", message_id: p.message_id, blad: null,
+  } : null;
+}
+const zAdresami = (ja: Ja, w: Wiersz) => pelneAdresy(ja, w.dzial) ? w : { ...w, ...Object.fromEntries(["do_adresy", "dw", "udw"].map((k) => [k, (w[k] ?? []).map(maskaAdresu)])) };
+// The stored file, or null when there is no copy. A copy that does not match its checksum is never handed out.
+async function pobierz(z: Any): Promise<Uint8Array | null> {
+  if (!z || typeof z.sciezka !== "string" || !SCIEZKA.test(z.sciezka) || z.sciezka.slice(0, 64) !== z.sha256) return null;
+  const r = await fetch(`${SUPABASE_URL}/storage/v1/object/${BUCKET}/${z.sciezka}`, { headers: { apikey: SERVICE, Authorization: `Bearer ${SERVICE}` } });
+  if (!r.ok) { await r.body?.cancel(); return null; }
+  const b = new Uint8Array(await r.arrayBuffer());
+  const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", b))].map((x) => x.toString(16).padStart(2, "0")).join("");
+  if (h !== z.sha256) { console.error("maile: suma kontrolna pliku"); return null; }
+  return b;
+}
+
+Deno.serve(async (req) => {
+  const origin = req.headers.get("Origin");
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors(origin) });
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405, origin);
+  const blad = (error: string, status = 400) => json({ error }, status, origin);
+  const brak = () => blad("Nie znaleziono wiadomości.", 404);
+  let body: Any;
+  try {
+    const raw = await req.text();
+    if (raw.length > 5000) return blad("Za duże zapytanie.", 413);
+    body = JSON.parse(raw);
+  } catch { return blad("Nieprawidłowy JSON."); }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return blad("Nieprawidłowy JSON.");
+  const action = body.action;
+
+  try {
+    if (action === "sprzataj") {
+      if (!isCron(req)) return blad("Brak dostępu.", 403);
+      const o = await ustawienia();
+      let zapisy: unknown = null;
+      // wrong settings: no record is removed on a guess (the page warns administrators); files nobody uses still go
+      if (o) zapisy = await rpc("maile_sprzataj", { p_tresc: o.tresc, p_zapis: o.zapis });
+      else console.error("maile: nieprawidłowe okresy w ustawieniach");
+      const pliki = await sprzatajPliki(40);
+      return o ? json({ ok: true, usunieto: zapisy, pliki }, 200, origin) : json({ error: "Nieprawidłowe okresy w ustawieniach.", pliki }, 500, origin);
+    }
+
+    const ja = await portalUser(req);
+    if (!ja || !ja.sekcja) return blad("Brak dostępu (portal, sekcja Kadry albo Księgowość).", 403);
+    // the per-function switch-off list, after the section check above
+    const wyl = { admin: ja.admin, wyl: wylaczone(ja.meta) };
+    if (!mozna(wyl, KLUCZ)) return json(odmowa(KLUCZ), 403, origin);
+    const pobieranie = mozna(wyl, KLUCZ_POBIERANIE);
+    if ((action === "zalacznik" || action === "eml") && !pobieranie) return json(odmowa(KLUCZ_POBIERANIE), 403, origin);
+    if ((action === "usun" || action === "dziennik") && !ja.admin) return blad("Tylko administrator.", 403);
+
+    if (action === "lista") {
+      const q = filtry(body);
+      if (!q.ok) return blad(q.error);
+      if (!(await limit("lista", ja.email))) return blad("Dzienny limit przeglądania rejestru został wykorzystany.", 429);
+      const dzialy = dzialyOsoby(ja), o = await ustawienia();
+      const rows = !ja.admin && !dzialy.length ? [] : await rpc<Wiersz[]>("maile_lista", {
+        ...q.f, p_admin: ja.admin, p_dzialy: ja.admin ? [] : dzialy, p_bez_adresow: pelneAdresy(ja, DZIAL_ROZSYLKI) ? [] : [DZIAL_ROZSYLKI], p_miesiecy: o?.zapis ?? 120,
+      });
+      return json({
+        // the database has filtered already; a row that should not be here is dropped once more
+        wiersze: rows.slice(0, NA_STRONE).filter((w) => wolno(ja, w.dzial)).map((w) => zAdresami(ja, w)), strona: q.strona, dalej: rows.length > NA_STRONE,
+        dzialy: dzialy.map((d) => ({ id: d, nazwa: DZIALY[d] })), ja: { admin: ja.admin, pobieranie }, okresy: o,
+      }, 200, origin);
+    }
+    if (action === "dziennik") {
+      if (body.id !== undefined && !(typeof body.id === "string" && (UUID.test(body.id) || ID_POCZTY.test(body.id)))) return brak();
+      return json({ wpisy: await baza(`maile_dostep?select=at,kto,akcja,mail,szczegoly${body.id ? "&mail=eq." + body.id : ""}&order=at.desc&limit=200`) }, 200, origin);
+    }
+    if (!["szczegoly", "zalacznik", "eml", "usun"].includes(action)) return blad("Nieznana akcja.");
+
+    // how often a person asks is counted before the row is looked up, so ids cannot be tried out without end
+    if (!(await limit(action === "szczegoly" ? "otwarcie" : "pobranie", ja.email))) return blad("Dzienny limit tej czynności został wykorzystany — spróbuj jutro albo poproś administratora.", 429);
+    const w = await wiersz(body.id);
+    if (!w || !wolno(ja, w.dzial)) return brak();
+
+    if (action === "szczegoly") {
+      await zapiszDostep(ja, "otwarcie", w.id);
+      const z = zAdresami(ja, w);
+      return json({
+        mail: {
+          id: w.id, czas: w.czas, rodzaj: w.rodzaj, dzial: w.dzial, od: w.od, do_adresy: z.do_adresy, dw: z.dw, udw: z.udw, temat: w.temat, tresc: w.tresc, bez_tresci: w.bez_tresci,
+          zalaczniki: (w.zalaczniki ?? []).map((x: Any, nr: number) => ({ nr, nazwa: bezpiecznaNazwa(x?.nazwa), rozmiar: Number(x?.rozmiar) || 0, kopia: typeof x?.sciezka === "string" })),
+          zalacznikow: w.zalacznikow ?? (w.zalaczniki ?? []).length, klient_nazwa: w.klient_nazwa, nip: w.nip, zgloszenia: w.zgloszenia ?? [], kto: w.kto, wynik: w.wynik, message_id: w.message_id, blad: w.blad,
+        },
+        ja: { admin: ja.admin, pobieranie },
+      }, 200, origin);
+    }
+    // a row of Poczta has no text or files here, and its log entry is not this module's to delete
+    if (w.funkcja === "poczta") return blad("Treść tej wiadomości jest w folderze „Wysłane” skrzynki (moduł Poczta).");
+    if (action === "usun") {
+      if (!(await rpc<boolean>("maile_usun", { p_id: w.id, p_kto: ja.email }))) return brak();
+      // its files go now when nothing else uses them (one just sent: with the next cleaning)
+      await sprzatajPliki(1).catch(() => console.error("maile: sprzątanie plików po usunięciu"));
+      return json({ ok: true }, 200, origin);
+    }
+    if (action === "zalacznik") {
+      const z = Number.isSafeInteger(body.nr) && body.nr >= 0 ? (w.zalaczniki ?? [])[body.nr] : null;
+      if (!z) return brak();
+      if (typeof z.sciezka !== "string") return blad("Rejestr nie ma kopii tego pliku.", 404);
+      await zapiszDostep(ja, "zalacznik", w.id, "plik nr " + (body.nr + 1));
+      const b = await pobierz(z);
+      return b ? plik(b, z.nazwa, origin) : blad("Nie udało się odczytać kopii pliku.", 502);
+    }
+    // eml
+    if (typeof w.tresc !== "string") return blad("Treść tej wiadomości nie jest przechowywana.", 404);
+    await zapiszDostep(ja, "eml", w.id);
+    const pliki: Czesc[] = [];
+    let razem = 0;
+    for (const z of w.zalaczniki ?? []) {
+      razem += Number(z?.rozmiar) || 0;
+      pliki.push({ nazwa: z?.nazwa, typ: String(z?.typ ?? ""), rozmiar: Number(z?.rozmiar) || 0, bytes: razem <= MAX_RAZEM ? await pobierz(z) : null });
+    }
+    return plik(budujEml(zAdresami(ja, w), pliki), `kopia-${String(w.czas).slice(0, 10)}-${w.id.slice(0, 8)}.eml`, origin);
+  } catch (e) {
+    console.error("maile", e instanceof Error ? e.message.replace(/[^\w .,:/-]/g, "").slice(0, 80) : "błąd");
+    return blad("Wewnętrzny błąd serwera.", 500);
+  }
+});

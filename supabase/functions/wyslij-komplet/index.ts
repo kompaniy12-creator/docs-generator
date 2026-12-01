@@ -13,6 +13,7 @@
 
 import nodemailer from "npm:nodemailer@6.9.14";
 import { loadKlienci, okMail } from "../_shared/klienci.ts";
+import { zRejestrem } from "../_shared/maile.ts";
 import { kluczAkcji, mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -169,11 +170,15 @@ Deno.serve(async (req) => {
       else {
         try {
           const tr = nodemailer.createTransport({ host: SMTP_HOST, port: SMTP_PORT, secure: true, auth: { user: SMTP_USER, pass: SMTP_PASS } });
-          await tr.sendMail({
+          const subject = `Dokumenty do podpisu — ${row.worker_name ?? ""}`;
+          await zRejestrem({
+            funkcja: "wyslij-komplet", rodzaj: "komplet", dzial: "kadry.zgloszenia", od: MAIL_FROM, do: to, udw: SMTP_USER, temat: subject, tekst: text,
+            zalaczniki: [{ nazwa: filename, typ: "application/pdf", bytes: pdf }],
+            nip: String(p.z_nip ?? "").replace(/\D/g, ""), klientNazwa: String(p.z_nazwa ?? ""), zgloszenia: [row.id], kto: me.email,
+          }, () => tr.sendMail({
             from: MAIL_FROM, to, bcc: SMTP_USER, // a copy stays in the office mailbox
-            subject: `Dokumenty do podpisu — ${row.worker_name ?? ""}`,
-            text, attachments: [{ filename, content: pdf, contentType: "application/pdf" }],
-          });
+            subject, text, attachments: [{ filename, content: pdf, contentType: "application/pdf" }],
+          }));
           mail = "ok";
         } catch (e) {
           console.error("smtp", e);

@@ -94,7 +94,8 @@ Deno.test("katalog: klucze są poprawne, każdy ma rodzica, szablony są znormal
 
 // the keys the functions check — every string literal that looks like a key, in the files that check the list
 const PLIKI = ["terminy/index.ts", "wyslij-komplet/index.ts", "sms/index.ts", "komunikacja/index.ts", "poczta/core.ts", "asystent/core.ts", "akta/index.ts", "translate-docs/index.ts", "vat/index.ts",
-  "wfirma/index.ts", "klienci-baza/index.ts", "klient/portal.ts", "podpisy/core.ts", "firma/index.ts", "zadania/index.ts", "klienci-list/index.ts", "skany/index.ts"];
+  "wfirma/index.ts", "klienci-baza/index.ts", "klient/portal.ts", "podpisy/core.ts", "firma/index.ts", "zadania/index.ts", "klienci-list/index.ts", "skany/index.ts",
+  "maile/index.ts", "maile/logic.ts"];
 Deno.test("każdy klucz sprawdzany w funkcjach istnieje w katalogu i jest tam oznaczony jako blokada funkcji — i odwrotnie", async () => {
   const uzyte = new Set<string>();
   for (const p of PLIKI) {
@@ -150,6 +151,11 @@ Deno.test("asystenci: każde narzędzie i każda metoda magazynu ma klucze z kat
   for (const [m, kl] of Object.entries(MAGAZYN_KLUCZE)) sprawdz(kl, "magazyn " + m);
   // a tool for administrators only has no page keys, and the other way round
   for (const n of NARZEDZIA) assertEquals(Array.isArray(n.klucz) && n.klucz.length === 0, (n.dostep as Any).admin === true, n.name);
+});
+
+Deno.test("dostep.html wczytuje katalog z kluczami rejestru e-maili, a nie starszą kopię z pamięci przeglądarki", async () => {
+  const v = /uprawnienia\.js\?v=(\d+)/.exec(await Deno.readTextFile(new URL("../../../dostep.html", import.meta.url)));
+  assert(Number(v?.[1]) >= 5);
 });
 
 Deno.test("każda strona chroniona przez auth-guard.js ma klucz w katalogu; strona startowa nie ma żadnego", async () => {

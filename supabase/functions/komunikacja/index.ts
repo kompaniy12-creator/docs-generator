@@ -35,7 +35,7 @@ import { maska as maskaSms } from "../sms/logic.ts";
 import { smsSkonfigurowane, ustawieniaSms, wyslijSms } from "../sms/wyslij.ts";
 import {
   botUsername, czytaj, daneKlienta, db, enc, klienci, kolejka, konfiguracja, rpc, SUB_KOL, subskrypcje, tg, UPDATES, ustawienia, WEBHOOK_SECRET, WEBHOOK_URL, wiadomoscTg,
-  wyslijTg, zal, zaproszenie, zgody, zmien,
+  wyslijMail, wyslijTg, zal, zaproszenie, zgody, zmien,
 } from "./core.ts";
 import {
   akceptacja, csv, czyscOdbiorcow, czyscTresc, escHtml, instrukcja, type Ja, JEZYKI, type Jezyk, kanalyStrategii, klawiatura, type KlientR, maska, odcisk, type Plan, potwierdzenie, powodyAkceptacji,
@@ -451,7 +451,7 @@ Deno.serve(zCzasem(async (req) => {
         const v = wariantMail(r.tresc, k?.jezyk ?? "");
         if (!v) wyniki.mail = "Brak tematu lub treści e-maila.";
         else if (!konfiguracja().poczta) wyniki.mail = "Poczta nie jest skonfigurowana (brak SMTP_PASS).";
-        else { try { await zal.poczta({ to: ja.email, subject: "[TEST] " + wstaw(v.w.temat, d).slice(0, 190), text: wstaw(v.w.tresc, d) }); wyniki.mail = "ok"; wyniki.mail_adres = ja.email; } catch (_e) { wyniki.mail = "Serwer pocztowy odrzucił wiadomość."; } }
+        else { try { await wyslijMail(ja.email, v.w, d, { przed: "[TEST] ", rodzaj: "rozsylka_test", kto: ja.email }); wyniki.mail = "ok"; wyniki.mail_adres = ja.email; } catch (_e) { wyniki.mail = "Serwer pocztowy odrzucił wiadomość."; } }
       }
       const udany = [wyniki.telegram, wyniki.sms, wyniki.mail].includes("ok");
       if (udany) await zmien(`rozsylki?id=eq.${r.id}`, { test: { at: teraz.toISOString(), hash: await odcisk(r), kto: ja.email, wyniki } });

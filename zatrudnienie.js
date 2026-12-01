@@ -284,7 +284,7 @@
       '<div class="muted">' + (info.email_zgloszenie ? 'Adres podany w zgłoszeniu.' : info.email_baza ? 'Adres z naszej bazy klientów.' : 'Brak adresu — wpisz go.') + '</div>' +
       '<label><input type="checkbox" data-ch="telegram"' + (info.telegram ? ' checked' : ' disabled') + ' /> Telegram klienta' +
         (info.telegram ? '' : ' <span class="muted">— brak czatu Telegram tego klienta w bazie</span>') + '</label>' +
-      (history ? '<div class="muted" style="margin-top:6px">Wysłano wcześniej:<br>' + history + '</div>' : '') +
+      (history ? '<div class="muted" style="margin-top:6px">Wysłano wcześniej:<br>' + history + (window.PortalAccess && window.PortalAccess.mozeStrone('maile.html') ? '<br><a href="maile.html?zgloszenie=' + encodeURIComponent(r.id) + '">Zobacz wysłane e-maile</a>' : '') + '</div>' : '') +
       '<div class="row-btn"><button class="btn-send" data-go>Wyślij</button><button class="btn-del" data-cancel>Anuluj</button></div>' +
       '<div data-res style="margin-top:8px"></div>';
     box.querySelector('[data-cancel]').addEventListener('click', function () { box.remove(); });

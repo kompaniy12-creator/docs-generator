@@ -134,6 +134,7 @@
       { href: 'umowy.html', ico: '📑', text: 'Umowy z klientami — generator', short: 'Umowy', admin: true, wide: true },
       { href: 'sms.html', ico: '💬', text: 'SMS do klientów', short: 'SMS', wide: true, secAny: ['kadry', 'onboarding'] },
       { href: 'rozsylka.html', ico: '📣', text: 'Rozsyłki do klientów', short: 'Rozsyłki', wide: true, secAny: ['kadry', 'onboarding'] },
+      { href: 'maile.html', ico: '📬', text: 'Wysłane e-maile', short: 'Wysłane', wide: true, secAny: ['kadry', 'onboarding'] },
     ] },
     { label: 'Ogólne', ico: '⚙️', mobile: true, items: [
       { href: 'pulpit.html', ico: '📊', text: 'Pulpit', short: 'Pulpit', admin: true, wide: true },
@@ -368,6 +369,7 @@
     '✉️': '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
     '📣': '<path d="M4 10v4h3l6 4V6l-6 4z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/>',
     '📨': '<path d="M3 12l3-7h12l3 7v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M3 12h5l1.5 3h5L16 12h5"/>',
+    '📬': '<path d="M21 11V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h7"/><path d="m3 7 9 6 9-6"/><path d="M15 18h6"/><path d="m18.5 15.5 2.5 2.5-2.5 2.5"/>',
     '🤖': '<rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 4v4M9 13h.01M15 13h.01M9 16h6M3 13v2M21 13v2"/>',
     '📑': '<path d="M8 3h9l3 3v12H8z"/><path d="M4 7v14h12"/><path d="M11 10h6M11 14h6"/>',
     '📇': '<circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M16 5a3 3 0 0 1 0 6M21 20a6 6 0 0 0-4-5.6"/>',

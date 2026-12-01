@@ -24,7 +24,7 @@
 
   // Speed only, no effect on access: open the connection to the backend and fetch the two shell scripts while the
   // session is being checked. They are still EXECUTED only after the check below, in the same order as before.
-  var SHELL_V = '1';
+  var SHELL_V = '2';
   try {
     [['preconnect', 'https://dpfxwkxpzqqjtmgqwozw.supabase.co', ''], ['preload', 'portal-theme.js?v=' + SHELL_V, 'script'], ['preload', 'portal-shell.js?v=' + SHELL_V, 'script']].forEach(function (x) {
       var l = document.createElement('link');
@@ -74,7 +74,7 @@
     'umowa-zlecenie.html': 'kadry', 'rejestr.html': 'kadry', 'zatrudnienie.html': 'kadry', 'import.html': 'kadry', 'kontrola.html': 'kadry', 'wiedza.html': 'kadry', 'akta.html': 'kadry', 'dokumenty.html': 'kadry', 'podpisy.html': 'kadry',
     'onboarding.html': 'onboarding', 'ksiegowosc.html': 'onboarding', 'terminy-ksiegowe.html': 'onboarding', 'narzedzia-ksiegowe.html': 'onboarding',
     // a list = any of these sections is enough; '@admin' = administrators only
-    'sms.html': ['kadry', 'onboarding'], 'rozsylka.html': ['kadry', 'onboarding'], 'poczta.html': ['kadry', 'onboarding'], 'zgloszenia-klientow.html': ['kadry', 'onboarding'],
+    'sms.html': ['kadry', 'onboarding'], 'rozsylka.html': ['kadry', 'onboarding'], 'poczta.html': ['kadry', 'onboarding'], 'zgloszenia-klientow.html': ['kadry', 'onboarding'], 'maile.html': ['kadry', 'onboarding'],
     'pulpit.html': '@admin', 'umowy.html': '@admin', 'zespol.html': '@admin', 'dostep.html': '@admin',
   };
   function hasSection(user, section) {

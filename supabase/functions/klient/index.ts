@@ -29,6 +29,7 @@
 import { BIURO_AKCJE, biuroAkcja, klientAkcja, MAX_BODY, MAX_PLIKOW, okSciezka, type Plik, type Staff } from "./portal.ts";
 import { store } from "./store.ts";
 import { wylaczone } from "../_shared/uprawnienia.ts";
+import { zRejestrem } from "../_shared/maile.ts";
 import { BIURO_NIP } from "../klienci-baza/wewnetrzne.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -129,7 +130,7 @@ async function makeLink(k: Konto): Promise<string> {
   });
   return `${APP}#t=${token}`;
 }
-async function sendLink(k: Konto, link: string, invitation: boolean) {
+async function sendLink(k: Konto, link: string, invitation: boolean, kto = "system") {
   if (!SMTP_PASS) throw new Error("Poczta nie jest skonfigurowana.");
   // loaded only for a login e-mail: the rest of the client cabinet never needs it
   const { default: nodemailer } = await import("npm:nodemailer@6.9.14");
@@ -147,7 +148,12 @@ Jeżeli to nie Państwo prosili o logowanie, proszę zignorować tę wiadomość
 
 Pozdrawiamy
 TD Consulting Group`;
-  await tr.sendMail({ from: `TD Consulting Group <${SMTP_USER}>`, to: k.email, subject: invitation ? "Profil klienta TD Consulting Group — dostęp" : "Logowanie do profilu klienta TD Consulting Group", text });
+  const from = `TD Consulting Group <${SMTP_USER}>`, subject = invitation ? "Profil klienta TD Consulting Group — dostęp" : "Logowanie do profilu klienta TD Consulting Group";
+  // the registry gets that a mail went out and to whom — never its text: the link in it opens the client's profile
+  await zRejestrem({
+    funkcja: "klient", rodzaj: invitation ? "zaproszenie_profil" : "logowanie_profil", dzial: null, od: from, do: k.email, temat: subject,
+    klientNazwa: k.nazwa, nip: k.nip?.length === 1 ? k.nip[0] : null, kto,
+  }, () => tr.sendMail({ from, to: k.email, subject, text }));
 }
 
 async function session(req: Request): Promise<(Konto & { zLinku: boolean; swiezy: boolean }) | null> {
@@ -435,7 +441,7 @@ Deno.serve(zCzasem(async (req) => {
       if (!k.aktywny) return json({ error: "Konto jest nieaktywne." }, 400, origin);
       const link = await makeLink(k);
       if (body.wyslij === true) {
-        try { await sendLink(k, link, true); } catch (e) { return json({ error: "Nie udało się wysłać e-maila: " + String((e as Error)?.message ?? e).slice(0, 140) }, 200, origin); }
+        try { await sendLink(k, link, true, admin); } catch (e) { return json({ error: "Nie udało się wysłać e-maila: " + String((e as Error)?.message ?? e).slice(0, 140) }, 200, origin); }
         await log(k, "zaproszenie", { by: admin });
         return json({ ok: true, wyslano: k.email }, 200, origin);
       }

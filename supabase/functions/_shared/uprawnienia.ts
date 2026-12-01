@@ -22,6 +22,11 @@ export function wylaczone(appMetadata: unknown): Wyl {
 export function mozna(c: Upr, klucz: string): boolean {
   return U.mozeLista(c, klucz) === true;
 }
+/** Everything together from app_metadata: administrator-only, section(s) of the key, switch-off list. A key that is
+ *  not in the catalogue needs no section, so ask only about keys your code names itself. */
+export function dostepny(appMetadata: unknown, klucz: string): boolean {
+  return U.dostepny(appMetadata && typeof appMetadata === "object" ? appMetadata : {}, klucz) === true;
+}
 /** The key an action needs: the one the function's own table names for it, otherwise the function's base key.
  *  (An own-property lookup: an action called "constructor" or "__proto__" is simply an unknown action.) */
 export function kluczAkcji(mapa: Record<string, string>, akcja: unknown, baza: string): string {

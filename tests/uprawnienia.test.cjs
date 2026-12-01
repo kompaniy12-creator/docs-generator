@@ -154,7 +154,7 @@ test('status blokady: „blokada na serwerze” tylko tam, gdzie funkcja albo ba
     assert.ok(n.egz.every((x) => x.faza <= U.FAZA), n.klucz);
     assert.equal(n.status === 'serwer_czesc', n.powod.length > 20, n.klucz + ': częściowa blokada ma opis, pełna — nie');
   }
-  assert.deepEqual(U.LISTA.filter((n) => n.status === 'serwer_czesc').map((n) => n.klucz), ['kadry.kontrola', 'kadry.zgloszenia', 'klienci.baza', 'klienci.baza.kontakty']);
+  assert.deepEqual(U.LISTA.filter((n) => n.status === 'serwer_czesc').map((n) => n.klucz), ['kadry.kontrola', 'kadry.zgloszenia', 'klienci.baza', 'klienci.baza.kontakty', 'klienci.maile']);
   assert.equal(st('ogolne.pulpit'), 'admin');
   assert.equal(st('kadry.dane'), 'grupa');
   for (const n of U.LISTA) assert.ok(typeof U.STATUSY[n.status] === 'string', n.klucz);
