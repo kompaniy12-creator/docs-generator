@@ -11,6 +11,9 @@
 //                                          must set a password before anything else is shown
 //   POST { action: "haslo_ustaw", haslo, stare? }   set / change the password
 //   POST { action: "login_haslo", email, haslo }    sign in with the password
+//   POST { action: "login_tg", init_data }          sign in from the Telegram Mini App (tg.ts): the signed
+//                                          Telegram user must be confirmed by the office for the firm
+//                                          (table klient_tg_dostep); short session, no password
 //   POST { action: "ksiegowosc", nip }     accountant, payment accounts, deadlines, invoices
 //   POST { action: "me" }                  x-klient-token: account + firms
 //   POST { action: "dane", nip }           workers, submissions in progress, onboarding steps
@@ -31,6 +34,7 @@ import { store } from "./store.ts";
 import { wylaczone } from "../_shared/uprawnienia.ts";
 import { zRejestrem } from "../_shared/maile.ts";
 import { BIURO_NIP } from "../klienci-baza/wewnetrzne.ts";
+import { emailTg, firmyTg, jestTg, sprawdzInitData, type TgDostep } from "./tg.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -41,6 +45,10 @@ const SMTP_USER = Deno.env.get("SMTP_USER") ?? "kadry@td-group.pl";
 const SMTP_PASS = Deno.env.get("SMTP_PASS") ?? "";
 const APP = "https://docgenerator.td-group.pl/klient/";
 const LINK_MIN = 20, SESSION_DAYS = 30, LINKS_PER_15MIN = 3;
+// Telegram Mini App: the token of the bot the page is opened from (only to check the signature of initData);
+// the session is short because the page signs in again by itself every time it is opened
+const TG_BOT_TOKEN = Deno.env.get("KLIENT_MINIAPP_BOT_TOKEN") ?? "";
+const TG_SESSION_H = 12;
 
 // The portal's own pages may read how long each step took (Server-Timing: durations only, no data);
 // the preflight answer is remembered by the browser, so each call is one request instead of two.
@@ -100,9 +108,9 @@ function sameText(a: string, b: string) {
   for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return d === 0;
 }
-async function newSession(k: { id: string }, zLinku: boolean): Promise<string> {
+async function newSession(k: { id: string }, zLinku: boolean, tg = false): Promise<string> {
   const sess = newToken();
-  await db("klient_sesje", { method: "POST", body: JSON.stringify({ token_hash: await sha256(sess), konto_id: k.id, rodzaj: "sesja", z_linku: zLinku, expires_at: new Date(Date.now() + SESSION_DAYS * 86400000).toISOString() }) });
+  await db("klient_sesje", { method: "POST", body: JSON.stringify({ token_hash: await sha256(sess), konto_id: k.id, rodzaj: "sesja", z_linku: zLinku, tg, expires_at: new Date(Date.now() + (tg ? TG_SESSION_H * 3600000 : SESSION_DAYS * 86400000)).toISOString() }) });
   await db(`klient_konta?id=eq.${k.id}`, { method: "PATCH", body: JSON.stringify({ last_login: new Date().toISOString(), bledne: 0, blokada_do: null }) });
   return sess;
 }
@@ -116,7 +124,10 @@ async function log(konto: { id?: string; email?: string } | null, akcja: string,
 type Konto = {
   id: string; email: string; nip: string[]; nazwa: string | null; aktywny: boolean; last_login?: string | null; created_at?: string;
   haslo_hash?: string | null; haslo_salt?: string | null; bledne?: number; blokada_do?: string | null;
+  tg_user_id?: number | null;
 };
+// an account opened from Telegram has no password and never gets one: its only way in is login_tg
+const bezHasla = (k: Konto) => !k.haslo_hash && !k.tg_user_id;
 
 async function kontoByEmail(email: string): Promise<Konto | null> {
   const r = await db(`klient_konta?email=eq.${encodeURIComponent(email)}&select=*`);
@@ -308,7 +319,7 @@ Deno.serve(zCzasem(async (req) => {
     try {
       const k0 = await session(req);
       if (!k0) return json({ error: "Sesja wygasła — zaloguj się ponownie.", wyloguj: true }, 401, origin);
-      if (!k0.haslo_hash) return json({ error: "Najpierw ustaw hasło.", ustaw_haslo: true }, 403, origin);
+      if (bezHasla(k0)) return json({ error: "Najpierw ustaw hasło.", ustaw_haslo: true }, 403, origin);
     } catch (e) { console.error(e); return json({ error: "Wewnętrzny błąd serwera." }, 500, origin); }
     const len = Number(req.headers.get("content-length") ?? "");
     const zaDuze = () => json({ kod: "rozmiar", error: `Załączniki są za duże — najwyżej 15 MB każdy, do ${MAX_PLIKOW} plików.` }, 413, origin);
@@ -333,8 +344,8 @@ Deno.serve(zCzasem(async (req) => {
     if (body.action === "login") {
       const email = String(body.email ?? "").trim().toLowerCase();
       if (!okMail(email)) return json({ error: "Wpisz poprawny adres e-mail." }, 400, origin);
-      const k = await kontoByEmail(email);
-      if (k?.aktywny) {
+      const k = jestTg(email) ? null : await kontoByEmail(email);
+      if (k?.aktywny && !k.tg_user_id) {
         const since = new Date(Date.now() - 15 * 60000).toISOString();
         const c = await db(`klient_sesje?select=token_hash&konto_id=eq.${k.id}&rodzaj=eq.link&created_at=gte.${since}`);
         const recent = c.ok ? (await c.json()).length : 0;
@@ -390,6 +401,33 @@ Deno.serve(zCzasem(async (req) => {
       const sess = await newSession(k, false);
       await log(k, "logowanie_haslo");
       return json({ ok: true, sesja: sess, email: k.email, firmy: await firmNames(k.nip) }, 200, origin);
+    }
+
+    if (body.action === "login_tg") {
+      // one answer for a wrong signature and for an unknown person tells nothing about who is a client
+      const u = await sprawdzInitData(body.init_data, TG_BOT_TOKEN, Date.now());
+      if (!u) return json({ kod: "podpis", error: "Nie udało się potwierdzić logowania przez Telegram. Otwórz aplikację ponownie z bota." }, 401, origin);
+      const dr = await db(`klient_tg_dostep?tg_user_id=eq.${u.id}&select=nip,rola,potwierdzony,aktywny`);
+      if (!dr.ok) { console.error("tg_dostep", dr.status); await dr.body?.cancel(); return json({ error: "Wewnętrzny błąd serwera." }, 500, origin); }
+      const { nip, czeka } = firmyTg(await dr.json() as TgDostep[]);
+      const kr = await db(`klient_konta?tg_user_id=eq.${u.id}&select=*`);
+      let k: Konto | null = kr.ok ? (await kr.json())[0] ?? null : null;
+      if (!nip.length) {
+        // access taken away (or never given): an account opened earlier loses its sessions at once
+        if (k) { await db(`klient_sesje?konto_id=eq.${k.id}`, { method: "DELETE" }); await db(`klient_konta?id=eq.${k.id}`, { method: "PATCH", body: JSON.stringify({ aktywny: false }) }); }
+        await log(k, "logowanie_tg_odmowa", { tg: u.id, czeka });
+        return json({ kod: czeka ? "czeka" : "brak", error: czeka ? "Dostęp czeka na potwierdzenie przez biuro." : "Brak dostępu. Zapisz się w bocie przyciskiem na grupie swojej firmy." }, 403, origin);
+      }
+      const nazwa = (u.username ? `${u.imie} (@${u.username})` : u.imie).slice(0, 120);
+      const zapis = { nip, nazwa, aktywny: true };
+      const r = k
+        ? await db(`klient_konta?id=eq.${k.id}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(zapis) })
+        : await db("klient_konta", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ ...zapis, email: emailTg(u.id), tg_user_id: u.id, created_by: "telegram" }) });
+      k = r.ok ? (await r.json())[0] ?? null : null;
+      if (!k) { console.error("konto_tg", r.status); return json({ error: "Wewnętrzny błąd serwera." }, 500, origin); }
+      const sess = await newSession(k, false, true);
+      await log(k, "logowanie_tg", { tg: u.id });
+      return json({ ok: true, sesja: sess, imie: u.imie, jezyk: u.jezyk, firmy: await firmNames(k.nip) }, 200, origin);
     }
 
     // ---------------- office: client accounts ----------------
@@ -465,6 +503,7 @@ Deno.serve(zCzasem(async (req) => {
       return json({ ok: true }, 200, origin);
     }
     if (body.action === "haslo_ustaw") {
+      if (k.tg_user_id) return json({ error: "To konto loguje się przez Telegram — hasła się dla niego nie ustawia." }, 403, origin);
       const haslo = String(body.haslo ?? "");
       if (haslo.length < MIN_HASLO || haslo.length > 200) return json({ error: `Hasło musi mieć co najmniej ${MIN_HASLO} znaków.` }, 400, origin);
       if (!/[A-Za-zÀ-ž]/.test(haslo) || !/\d/.test(haslo)) return json({ error: "Hasło musi zawierać litery i co najmniej jedną cyfrę." }, 400, origin);
@@ -480,7 +519,7 @@ Deno.serve(zCzasem(async (req) => {
       return json({ ok: true, firmy: await firmNames(k.nip) }, 200, origin);
     }
     // nothing is shown until the client has set the password
-    if (!k.haslo_hash) return json({ error: "Najpierw ustaw hasło.", ustaw_haslo: true }, 403, origin);
+    if (bezHasla(k)) return json({ error: "Najpierw ustaw hasło.", ustaw_haslo: true }, 403, origin);
     // stage 2: every action there checks the firm against the account again
     const o2 = await klientAkcja(deps, k, body, pliki);
     if (o2) return json(o2.body, o2.status, origin);

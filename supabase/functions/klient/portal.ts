@@ -30,7 +30,9 @@ import { kluczAkcji, mozna, odmowa, type Wyl } from "../_shared/uprawnienia.ts";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;
-export type Konto = { id: string; email: string; nip: string[]; nazwa: string | null };
+// tg_user_id: the account was opened from the Telegram Mini App — its "e-mail" is a placeholder, the name is the person's Telegram name
+export type Konto = { id: string; email: string; nip: string[]; nazwa: string | null; tg_user_id?: number | null };
+const ktoTo = (k: Konto) => k.tg_user_id ? `${k.nazwa ?? "klient"} — Telegram` : k.email;
 // sekcje null = every section; wyl = the per-function switch-off list. REQUIRED — a resolver that forgets it does
 // not compile; [] is the explicit "not restricted".
 export type Staff = { email: string; admin: boolean; sekcje: string[] | null; wyl: Wyl };
@@ -246,7 +248,7 @@ async function noweZgloszenie(d: Deps, k: Konto, nip: string, kl: { dane: Any | 
   }
   const firma = kl.dane?.nazwa ?? kl.baza?.nazwa ?? `NIP ${nip}`;
   const row = {
-    id, konto_id: k.id || null, email: k.email, nip, firma, kategoria, rodzaj, worker_id: worker?.id ?? null, worker_name: worker?.worker_name ?? null,
+    id, konto_id: k.id || null, email: ktoTo(k), nip, firma, kategoria, rodzaj, worker_id: worker?.id ?? null, worker_name: worker?.worker_name ?? null,
     temat, tresc, zalaczniki: zal, status: "przyjete",
   };
   if (!await d.store.zgloszenieInsert(row)) {
@@ -261,7 +263,7 @@ async function noweZgloszenie(d: Deps, k: Konto, nip: string, kl: { dane: Any | 
     assignee = await d.store.assignee(dzial, alias);
     if (assignee) {
       const opis = [
-        `Zgłoszenie z profilu klienta (${KAT_NAZWA[kategoria]}).`, `Firma: ${firma}, NIP ${nip}`, `Od: ${k.email}`,
+        `Zgłoszenie z profilu klienta (${KAT_NAZWA[kategoria]}).`, `Firma: ${firma}, NIP ${nip}`, `Od: ${ktoTo(k)}`,
         worker ? `Pracownik: ${worker.worker_name ?? ""}` : "", "", tresc, "",
         zal.length ? "Załączniki: " + zal.map((a) => `${a.nazwa} (${mb(a.rozmiar)})`).join("; ") : "Bez załączników.",
         "Załączniki, status i odpowiedź dla klienta: strona „Zgłoszenia klientów” (link w zadaniu). Zamknięcie zadania pokazuje klientowi „załatwione”.",
@@ -485,7 +487,8 @@ export async function klientAkcja(d: Deps, k: Konto, body: Any, pliki: Plik[] = 
     const r = kl.baza?.id ? await d.store.rejestr(kl.baza.id) : null;
     // the preview of the office never creates a link, it only shows one that exists
     let tg: string | null = null;
-    try { tg = kl.baza?.id ? await d.store.telegramLink(kl.baza.id, k.id ? `klient:${k.email}` : k.email, !!k.id) : null; } catch (e) { console.error("telegram", e); }
+    // an account opened from Telegram is already in the bot: no invitation link is made for it
+    try { tg = kl.baza?.id && !k.tg_user_id ? await d.store.telegramLink(kl.baza.id, k.id ? `klient:${k.email}` : k.email, !!k.id) : null; } catch (e) { console.error("telegram", e); }
     return odp(200, {
       dane: { nazwa: dane.nazwa ?? kl.baza?.nazwa ?? "", nip, forma: dane.forma ?? "", opodatkowanie: zakres.ksiegowosc ? dane.opodatkowanie ?? "" : "", adres: dane.adres ?? "", miasto: dane.miasto ?? "",
         telefon: dane.telefon ?? "", email: dane.email ?? "", kontakt: dane.kontakt ?? "" },
@@ -493,8 +496,8 @@ export async function klientAkcja(d: Deps, k: Konto, body: Any, pliki: Plik[] = 
       rejestr: r ? { krs: r.krs ?? null, regon: r.regon ?? null, nazwa: r.nazwa ?? null, forma: r.forma ?? null, data_rejestracji: r.data_rejestracji ?? null, adres: r.adres ?? null,
         reprezentacja: r.reprezentacja ?? null, stan: r.stan ?? null, sprawdzono: r.sprawdzono_at ?? null,
         zarzad: (Array.isArray(r.zarzad) ? r.zarzad : []).map((o: Any) => ({ imie_nazwisko: [o.imie, o.nazwisko].filter(Boolean).join(" ") || o.imie_nazwisko || "", funkcja: o.funkcja ?? "" })) } : null,
-      konta: (await d.store.konta(nip)).map((x) => ({ email: x.email, ostatnie_logowanie: x.last_login ?? null, ja: x.id === k.id })),
-      powiadomienia: { email: k.email, telegram: tg && /^https:\/\/t\.me\/[A-Za-z0-9_]{4,40}\?start=[A-Za-z0-9_-]{8,128}$/.test(tg) ? { link: tg } : null },
+      konta: (await d.store.konta(nip)).map((x) => ({ email: x.tg_user_id ? `${x.nazwa ?? "Telegram"} — Telegram` : x.email, ostatnie_logowanie: x.last_login ?? null, ja: x.id === k.id })),
+      powiadomienia: { email: k.tg_user_id ? null : k.email, telegram: tg && /^https:\/\/t\.me\/[A-Za-z0-9_]{4,40}\?start=[A-Za-z0-9_-]{8,128}$/.test(tg) ? { link: tg } : null },
     });
   }
   return null;

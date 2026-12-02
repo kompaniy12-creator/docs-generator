@@ -66,6 +66,8 @@ Deno.serve({ port, hostname: "127.0.0.1" }, async (req) => {
       const o = await biuroAkcja(deps, s, body);
       return json(o.body, o.status);
     }
+    // the Telegram Mini App (/tg/): the harness signs in whoever opens it as account A
+    if (body.action === "login_tg") return json({ ok: true, sesja: "harness-A-0000000000000000", imie: "Jan Testowy", jezyk: "ru", firmy: await Promise.all(KONTO_A.nip.map(async (n) => ({ nip: n, nazwa: (await m.store.klient(n)).dane?.nazwa ?? n }))) });
     if (!k) return json({ error: "Sesja wygasła — zaloguj się ponownie.", wyloguj: true }, 401);
     if (body.action === "logout") return json({ ok: true });
     if (body.action === "me") return json({ email: k.email, nazwa: k.nazwa, firmy: await Promise.all(k.nip.map(async (n) => ({ nip: n, nazwa: (await m.store.klient(n)).dane?.nazwa ?? n }))) });
@@ -87,7 +89,13 @@ Deno.serve({ port, hostname: "127.0.0.1" }, async (req) => {
     if (path === "/zgloszenia-klientow.html") {
       data = new TextEncoder().encode(new TextDecoder().decode(data).replace(/<script src="https:\/\/cdn\.jsdelivr\.net[^>]*><\/script>\s*<script src="supabase-config\.js"><\/script>\s*<script src="auth-guard\.js"><\/script>/, '<script src="/__stub.js"></script><script src="portal-theme.js"></script>'));
     }
-    if (path === "/klient/klient.js" || path === "/zgloszenia-klientow.js") {
+    if (path === "/tg/index.html") {
+      // stands in for telegram-web-app.js: a made-up signed-in Telegram user and the calls the page uses
+      data = new TextEncoder().encode(new TextDecoder().decode(data).replace('<script src="https://telegram.org/js/telegram-web-app.js"></script>',
+        `<script>window.Telegram = { WebApp: { initData: "harness", initDataUnsafe: { user: { language_code: "ru" } }, ready() {}, expand() {}, openLink(u) { window.__opened = u; }, showAlert(t) { window.__alert = t; },
+          BackButton: { show() { document.body.dataset.back = "1"; }, hide() { delete document.body.dataset.back; }, onClick(f) { window.__back = f; } }, HapticFeedback: { notificationOccurred() {}, selectionChanged() {} } } };</script>`));
+    }
+    if (path === "/klient/klient.js" || path === "/zgloszenia-klientow.js" || path === "/tg/app.js") {
       data = new TextEncoder().encode(new TextDecoder().decode(data)
         .replace("https://dpfxwkxpzqqjtmgqwozw.supabase.co/functions/v1/klient", "/fn/klient").replace("https://dpfxwkxpzqqjtmgqwozw.supabase.co/functions/v1/podpisy", "/fn/podpisy"));
     }

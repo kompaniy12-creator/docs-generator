@@ -118,7 +118,7 @@ export const store: Store = {
   async rejestr(klientId) {
     return (await miekko(`klienci_rejestr?klient=eq.${e(klientId)}&znaleziono=is.true&select=krs,regon,nazwa,forma,data_rejestracji,adres,reprezentacja,zarzad,stan,sprawdzono_at&order=fetched_at.desc&limit=1`))[0] ?? null;
   },
-  async konta(nip) { return await rows(`klient_konta?nip=cs.{${nip}}&aktywny=is.true&select=id,email,last_login&order=email.asc`); },
+  async konta(nip) { return await rows(`klient_konta?nip=cs.{${nip}}&aktywny=is.true&select=id,email,nazwa,tg_user_id,last_login&order=email.asc`); },
   async zgloszenia(nip) { return await rows(`klient_zgloszenia?nip=eq.${nip}&select=${ZGL}&order=created_at.desc&limit=200`); },
   async zgloszenie(id) { return (await rows(`klient_zgloszenia?id=eq.${id}&select=${ZGL}`))[0] ?? null; },
   async zgloszeniaOd(kontoId, since) { return (await rows(`klient_zgloszenia?konto_id=eq.${kontoId}&created_at=gte.${e(since)}&select=id&limit=100`)).length; },
