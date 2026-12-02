@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 D=$(mktemp -d)
 mkdir -p "$D/vendor"
 cp formularz-pracownika.html "$D/index.html"
-cp formularz-pracownika.html formularz-pracownika.js stawki.js supabase-config.js urzedy.js obywatelstwo.js logo.png rodo.html "$D/"
+cp formularz-pracownika.html formularz-pracownika.js formularz-kroki.js stawki.js supabase-config.js urzedy.js obywatelstwo.js logo.png rodo.html "$D/"
 cp vendor/supabase-2.117.3.js "$D/vendor/"
 # the upload page for scans of personnel files (skany.html#t=<token>) — the same backup address, for the same reason
 cp skany.html skany.js portal-theme.js "$D/"

@@ -1,4 +1,4 @@
-/* Public client-facing worker intake form.
+/* Public client-facing worker intake form (shown step by step by formularz-kroki.js).
    Uploads documents -> AI extraction (edge function) -> prefilled fields ->
    client completes & validates -> stored as an employment request in Supabase. */
 (function () {
@@ -9,9 +9,9 @@
   var SUPABASE_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRwZnh3a3hwenFxanRtZ3F3b3p3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzMyNTQxODksImV4cCI6MjA4ODgzMDE4OX0.sUFX90FKNuxM7u8ftOlDKdf1iD4gsfq2T3S0FDzRdC0';
   var EXTRACT_FN = SUPABASE_URL + '/functions/v1/extract-worker';
   var KLIENT_FN = SUPABASE_URL + '/functions/v1/klient-by-nip';
+
   var BUCKET = 'zatrudnienie-dokumenty';
   var TABLE = 'zatrudnienie_zgloszenia';
-
   var form = document.getElementById('form');
   var $ = function (id) { return document.getElementById(id); };
 
@@ -142,6 +142,7 @@
     var has = docFiles[catKey].length > 0;
     el.classList.toggle('filled', has);
     if (has) el.classList.remove('missing');
+    form.dispatchEvent(new Event('pliki'));
     aiBtn.disabled = !DOC_CATS.some(function (c) { return c.ai && docFiles[c.key].length; });
   }
 
@@ -227,7 +228,8 @@
       var out = await res.json();
       if (!res.ok) throw new Error(out.error || ('HTTP ' + res.status));
       if (!out.found) {
-        setGus('Firma o NIP ' + nip + ' nie jest naszym klientem. Skontaktuj się z biurem.', 'error');
+        setGus('Firmy o NIP ' + nip + ' nie ma w naszej bazie klientów. Sprawdź numer albo skontaktuj się z biurem. Dane możesz też wpisać ręcznie.', 'error');
+        form.dispatchEvent(new Event('firma-brak'));
         return;
       }
       if (out.nazwa) $('z_nazwa').value = out.nazwa;
@@ -242,9 +244,11 @@
       if (!emailHint && !$('z_email').value && typeof zap === 'string') { $('z_email').value = zap; $('z_email').dataset.zap = zap; }
       pokazEmail();
       clearErr($('z_nip'));
-      setGus('✅ Wczytano: ' + (out.nazwa || ''), 'success');
+      setGus('', '');
+      form.dispatchEvent(new Event('firma-ok'));
     } catch (err) {
       setGus('Nie udało się pobrać danych: ' + (err.message || err), 'error');
+      form.dispatchEvent(new Event('firma-brak'));
     } finally {
       gusBtn.disabled = false;
     }
@@ -304,9 +308,9 @@
   var aiStatus = $('aiStatus');
   function setAi(msg, type) { aiStatus.textContent = msg; aiStatus.className = 'ai-status ' + (type || ''); }
 
-  aiBtn.addEventListener('click', async function () {
+  async function odczytaj() {
     var src = aiSourceFiles();
-    if (!src.length) return;
+    if (!src.length) return false;
     aiBtn.disabled = true;
     setAi('⏳ Odczytuję dane z dokumentów…', 'loading');
     try {
@@ -316,12 +320,12 @@
       };
       if (!payload.files.length) {
         setAi('Tego formatu zdjęcia nie da się odczytać automatycznie. Dodaj plik JPG, PNG lub PDF — albo wpisz dane ręcznie.', 'error');
-        return;
+        return false;
       }
       var bytes = payload.files.reduce(function (n, f) { return n + f.data.length * 0.75; }, 0);
       if (bytes > AI_MAX_BYTES) {
         setAi('Pliki są za duże do automatycznego odczytu (łącznie ponad 6 MB). Dodaj mniejsze pliki PDF albo zdjęcia — lub wpisz dane ręcznie. Zgłoszenie można wysłać mimo to.', 'error');
-        return;
+        return false;
       }
       var res = await fetch(EXTRACT_FN, {
         method: 'POST',
@@ -342,13 +346,15 @@
       var n = applyExtracted(out.fields || {});
       var warn = (out.warnings && out.warnings.length) ? ' Uwagi: ' + out.warnings.join('; ') : '';
       setAi('✅ Odczytano ' + n + ' pól. Sprawdź i uzupełnij brakujące dane.' + warn, 'success');
+      return n > 0;
     } catch (err) {
       console.error(err);
       setAi(err && err.zSerwera ? err.message : 'Nie udało się odczytać dokumentów. Wprowadź dane ręcznie. (' + (err.message || err) + ')', 'error');
+      return false;
     } finally {
       aiBtn.disabled = false;
     }
-  });
+  }
 
   // map of extractable field -> input id
   var EXTRACT_FIELDS = ['p_imiona', 'p_nazwisko', 'p_pesel', 'p_dataur', 'p_miejsceur',
@@ -652,7 +658,7 @@
     var problems = [];
     // required fields (skip disabled / hidden)
     form.querySelectorAll('input[required], select[required]').forEach(function (el) {
-      if (el.disabled || el.offsetParent === null) return;
+      if (el.disabled || el.closest('[hidden]')) return;
       if (!(el.value || '').trim()) { setErr(el, 'Pole wymagane'); problems.push(el); }
     });
 
@@ -751,7 +757,7 @@
       });
       var zam = zamowienie('praca');
       sessionStorage.setItem(SZKIC, JSON.stringify({
-        f: f, ch: ch, emailHint: emailHint, emailInny: emailInny, zam: zam ? zam.k : (catEls.praca.querySelector('input[data-z=zamow]').checked ? '' : null), sami: samiPowiadomia('praca'),
+        f: f, ch: ch, krok: window.FormKroki ? window.FormKroki.krok() : 1, emailHint: emailHint, emailInny: emailInny, zam: zam ? zam.k : (catEls.praca.querySelector('input[data-z=zamow]').checked ? '' : null), sami: samiPowiadomia('praca'),
         jak: !!form.querySelector('#rodzinaBlock > .field input[data-jak-prac]:checked'),
         rodz: Array.prototype.map.call($('rodzinaExtra').children, function (el) {
           var m = { _jak: !!el.querySelector('input[data-jak-prac]:checked') };
@@ -788,7 +794,8 @@
       var rd = d.zam && pr.querySelector('.doc-zamow-opts input[value="' + String(d.zam).replace(/[^a-z_]/g, '') + '"]'); if (rd) rd.checked = true;
     } else if (d.sami) pr.querySelector('input[data-z=sami]').checked = true;
     applyTyp(); syncRequired();
-    if ($('u_typ').value) setAi('Przywrócono dane wpisane wcześniej w tej karcie. Pliki dokumentów trzeba dodać ponownie.', 'success');
+    przywrocony = Number(d.krok) || 1;
+    if (przywrocony > 2) setAi('Przywrócono dane wpisane wcześniej w tej karcie. Pliki dokumentów trzeba dodać ponownie.', 'success');
   }
   form.addEventListener('input', function () { clearTimeout(szkicT); szkicT = setTimeout(szkicZapisz, 400); });
   form.addEventListener('change', function () { clearTimeout(szkicT); szkicT = setTimeout(szkicZapisz, 400); });
@@ -800,12 +807,20 @@
     try { sessionStorage.removeItem(SZKIC); } catch (e2) { /* ignore */ }
     location.reload();
   });
+  var przywrocony = 0;
   szkicPrzywroc();
+
+  // ---------------- What the steps use ----------------
+  window.FormApi = {
+    validate: validate, clearErr: clearErr, setErr: setErr, missingRequiredDocs: missingRequiredDocs, odczytaj: odczytaj, nipValid: nipValid, catEls: catEls, docFiles: docFiles,
+    DOC_CATS: DOC_CATS, catRequired: catRequired, catActive: catActive, renderCat: renderCat, bezPobytu: bezPobytu, zamowienie: zamowienie, samiPowiadomia: samiPowiadomia,
+    maPlikiDoOdczytu: function () { return aiSourceFiles().length > 0; }, emailZnany: function () { return !!emailHint && !emailInny; }, przywrocony: function () { return przywrocony; },
+  };
 
   // ---------------- Submit ----------------
   var submitBtn = $('submitBtn');
-  var statusEl = $('status');
   var wysylanie = false;
+  var statusEl = $('status');
   function showStatus(msg, type) { statusEl.textContent = msg; statusEl.className = 'status ' + type; }
 
   function collect() {
@@ -827,21 +842,21 @@
 
   form.addEventListener('submit', async function (e) {
     e.preventDefault();
+    if (!window.FormKroki.ostatni()) { window.FormKroki.dalej(); return; } // Enter in a field = "Dalej"
     statusEl.className = 'status';
 
     var missing = missingRequiredDocs();
     if (missing.length) {
       showStatus('Dodaj wymagane dokumenty: ' + missing.map(function (c) { return c.label; }).join(', ') + '.' +
         (missing.some(function (c) { return c.cudz; }) ? ' Dokumenty pobytowe i dotyczące pracy nie są wymagane od obywateli Polski, UE, EOG i Szwajcarii — wpisz obywatelstwo pracownika w polu „Obywatelstwo”.' : ''), 'error');
-      catEls[missing[0].key].scrollIntoView({ behavior: 'smooth', block: 'center' });
+      window.FormKroki.pokazPole(catEls[missing[0].key]);
       return;
     }
 
     var problems = validate();
     if (problems.length) {
       showStatus('Popraw zaznaczone pola (' + problems.length + ').', 'error');
-      problems[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
-      problems[0].focus({ preventScroll: true });
+      window.FormKroki.pokazPole(problems[0]);
       return;
     }
 
@@ -906,7 +921,8 @@
       mailZapamietaj(String(data.z_nip || '').replace(/\D/g, ''), data.z_email);
       form.style.display = 'none';
       $('done').classList.add('show');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      form.dispatchEvent(new Event('koniec'));
+      window.scrollTo({ top: 0 });
     } catch (err) {
       console.error(err);
       showStatus('Nie udało się wysłać zgłoszenia: ' + (err.message || err), 'error');

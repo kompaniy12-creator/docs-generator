@@ -1,5 +1,5 @@
-/* TEST VARIANT: the worker intake form shown one step at a time (formularz-test.html).
-   Fields, rules and reading of documents stay in formularz-test.js; this file only decides what is shown. */
+/* The worker intake form shown one step at a time (formularz-pracownika.html).
+   Fields, rules, reading of documents and sending stay in formularz-pracownika.js; this file only decides what is shown. */
 (function () {
   'use strict';
   var A = window.FormApi, $ = function (id) { return document.getElementById(id); };
@@ -224,22 +224,7 @@
     });
   }
 
-  // ---------------- Test helpers ----------------
-  $('przyklad').addEventListener('click', function () {
-    var d = new Date(), iso = function (x) { return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
-    var P = { z_nazwa: 'Przykładowa Firma Testowa Sp. z o.o.', z_miasto: 'Warszawa', z_ulica: 'ul. Testowa 1', z_email: 'biuro@example.com', u_typ: 'zlecenie', p_obywatelstwo: 'polskie',
-      u_stanowisko: 'prace magazynowe', u_miejsce: 'Warszawa', u_od: iso(new Date(d.getFullYear(), d.getMonth() + 1, 1)), u_do: iso(new Date(d.getFullYear() + 1, d.getMonth() + 1, 0)), u_stawka: '40', u_godziny: '160',
-      p_imiona: 'Testowy', p_nazwisko: 'Fikcyjny', p_dataur: '1990-01-01', p_miejsceur: 'Warszawa', p_dowod: 'TEST000000', a_kod: '00-001', a_miejscowosc: 'Warszawa', a_ulica: 'Testowa', a_nrdom: '1',
-      p_email: 'pracownik@example.com', p_nfz: 'Mazowiecki OW NFZ', p_us: 'Urząd Skarbowy Testowy' };
-    pytanoNip = ''; recznie = false; innyObyw = false; $('z_nip').value = '';
-    Object.keys(P).forEach(function (k) { $(k).value = P[k]; zmien($(k)); });
-    innyObyw = false;
-    ['p_nopesel', 'p_gotowka'].forEach(function (k) { if (!$(k).checked) $(k).click(); });
-    if (!A.docFiles.tozsamosc.length) { A.docFiles.tozsamosc.push({ file: new File(['%PDF-1.4 TEST'], 'przykladowy-dokument.pdf', { type: 'application/pdf' }), url: null }); A.renderCat('tozsamosc'); }
-    // the sample file holds nothing to read: it is never sent for reading
-    setTimeout(function () { odczytane = true; idz(teraz); }, 0);
-  });
-  form.addEventListener('koniec', function () { $('postep').hidden = true; document.querySelector('.test-info').hidden = true; });
+  form.addEventListener('koniec', function () { $('postep').hidden = true; });
   $('odNowa').addEventListener('click', function () { location.reload(); });
 
   window.FormKroki = { krok: function () { return teraz; }, ostatni: function () { return teraz === N; }, dalej: function () { dalej(false); }, pokazPole: pokazPole };
