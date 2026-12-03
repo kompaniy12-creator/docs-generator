@@ -23,6 +23,7 @@ import { inicjaly, wypelnij } from "../sms/logic.ts";
 import { smsSkonfigurowane, ustawieniaSms, wyslijSms } from "../sms/wyslij.ts";
 import { kluczAkcji, mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
 import { zRejestrem } from "../_shared/maile.ts";
+import { blok, h, LOGO_ZALACZNIK, RODO_TEKST, ukladMaila } from "../_shared/mail_html.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -171,8 +172,11 @@ async function sentKeys(): Promise<Set<string>> {
 const key = (i: Item) => `${i.worker_id}|${i.doc.k}|${i.date}|${i.prog}`;
 
 function termText(d: number) { return d < 0 ? `po terminie ${-d} dni` : d === 0 ? "dzisiaj" : `za ${d} dni`; }
-function mailFor(firma: string, items: Item[]) {
-  const lines = items.slice().sort((a, b) => a.d - b.d)
+// Subject, text and HTML of one firm's reminder. The text is the plain-text part and what the registry stores;
+// the HTML says the same, laid out (mail_html.ts). Worker and firm names come from what clients typed: escaped by h``.
+export function mailFor(firma: string, items: Item[]) {
+  const sorted = items.slice().sort((a, b) => a.d - b.d);
+  const lines = sorted
     .map((i) => `• ${i.worker} — ${i.doc.label}: do ${pl(i.date)} (${termText(i.d)})`);
   const groups = [...new Set(items.map((i) => i.doc.grupa))];
   const text = `Dzień dobry,
@@ -189,9 +193,23 @@ Nowe dokumenty i informacje prosimy przesłać w odpowiedzi na tę wiadomość.
 Wiadomość została wygenerowana automatycznie na podstawie danych przekazanych do biura. Jeżeli któryś termin jest nieaktualny (np. dokument został już wymieniony), prosimy o krótką informację — poprawimy dane.
 
 Pozdrawiamy
-Dział kadr — TD Consulting Group`;
+Dział kadr — TD Consulting Group
+
+${RODO_TEKST}`;
   const pilne = items.some((i) => i.d <= 7);
-  return { subject: `${pilne ? "PILNE: " : ""}Kończące się terminy dokumentów pracowników — ${firma || "przypomnienie"}`, text };
+  const subject = `${pilne ? "PILNE: " : ""}Kończące się terminy dokumentów pracowników — ${firma || "przypomnienie"}`;
+  const html = ukladMaila({
+    tytul: subject,
+    zajawka: `${pilne ? "Pilne: " : ""}przypomnienie o kończących się terminach dokumentów pracowników (${items.length}).`,
+    tresc: h`${blok.akapit("Dzień dobry,")}
+${blok.akapit(h`przypominamy o zbliżających się terminach dotyczących osób zatrudnionych w firmie <strong>${firma || "Państwa firmie"}</strong>:`)}
+${blok.pozycje(sorted.map((i) => ({ tytul: i.worker, opis: `${i.doc.label}: do ${pl(i.date)} (${termText(i.d)})`, pilne: i.d <= 7 })))}
+${blok.kroki("Co jest potrzebne przy tych dokumentach", groups.map((g) => CO_ZROBIC[g]))}
+${blok.akapit("Nowe dokumenty i informacje prosimy przesłać **w odpowiedzi na tę wiadomość**.")}
+${blok.notka("Wiadomość została wygenerowana automatycznie na podstawie danych przekazanych do biura. Jeżeli któryś termin jest nieaktualny (np. dokument został już wymieniony), prosimy o krótką informację — poprawimy dane.")}
+${blok.podpis()}`,
+  });
+  return { subject, text, html };
 }
 
 function transport() {
@@ -233,7 +251,7 @@ async function sendFirm(k: Klient, firma: string, nip: string, items: Item[], by
     await zRejestrem({
       funkcja: "terminy", rodzaj: "termin", dzial: "kadry.kontrola", od: MAIL_FROM, do: k.email, udw: SMTP_USER, temat: m.subject, tekst: m.text,
       nip, klientNazwa: firma, zgloszenia: items.map((i) => i.worker_id), kto: by === "auto" ? "system" : by,
-    }, () => transport().sendMail({ from: MAIL_FROM, to: k.email, bcc: SMTP_USER, subject: m.subject, text: m.text }));
+    }, () => transport().sendMail({ from: MAIL_FROM, to: k.email, bcc: SMTP_USER, subject: m.subject, text: m.text, html: m.html, attachments: [LOGO_ZALACZNIK()] }));
   } catch (e) {
     err = String((e as Error)?.message ?? e).slice(0, 200);
     console.error("smtp", err);
@@ -543,7 +561,7 @@ async function obsluz(req: Request, t: Stoper): Promise<Response> {
         firmy: plans.map((p) => ({
           nip: p.nip, firma: p.firma, email: p.email,
           items: p.items.map((i) => ({ worker: i.worker, doc: i.doc.label, date: i.date, d: i.d })),
-          ...mailFor(p.firma, p.items),
+          ...(({ subject, text }) => ({ subject, text }))(mailFor(p.firma, p.items)), // the page shows the text part
         })),
         zadania: last,
       }, 200, origin);

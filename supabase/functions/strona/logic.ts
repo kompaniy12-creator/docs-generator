@@ -1,5 +1,7 @@
 // strona: the checks, kept apart from the handler so that tests can call them.
 
+import { blok, h, RODO_TEKST, ukladMaila } from "../_shared/mail_html.ts";
+
 // pages of td-group.pl that may be counted: the same list in three language folders
 export const SCIEZKA = /^\/(uk\/|ru\/)?(|uslugi\/|uslugi\/(ksiegowosc|kadry-i-place|zatrudnianie-cudzoziemcow|legalizacja-pobytu|rejestracja-spolek)\/|cennik\/|dla-klientow\/|o-nas\/|kontakt\/|polityka-prywatnosci\/|dane-rejestrowe\/)$/;
 export const EMAIL = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[a-z]{2,}$/i;
@@ -38,10 +40,23 @@ export function zgloszenie(b: any): Zgloszenie | null {
   return z;
 }
 
-export function mail(z: Zgloszenie): { subject: string; text: string } {
+// The mail to the office in the portal's layout (mail_html.ts): the text is the plain-text part and the registry's record,
+// the HTML shows the same; everything the visitor typed is escaped. The RODO link is there as in every portal mail.
+export function mail(z: Zgloszenie): { subject: string; text: string; html: string } {
   const JEZYK: Record<string, string> = { pl: "polski", uk: "ukraiński", ru: "rosyjski" };
+  const subject = `Zapytanie ze strony td-group.pl — ${z.imie}${z.firma ? " (" + z.firma + ")" : ""}`;
   return {
-    subject: `Zapytanie ze strony td-group.pl — ${z.imie}${z.firma ? " (" + z.firma + ")" : ""}`,
+    subject,
+    html: ukladMaila({
+      tytul: subject,
+      etykieta: "Formularz na stronie",
+      zajawka: `Nowe zapytanie z formularza na td-group.pl — ${z.imie}`,
+      tresc: h`${blok.akapit("Nowe zapytanie z formularza na **td-group.pl**.")}
+${blok.dane([["Imię i nazwisko", z.imie], ["E-mail", z.email], ["Telefon", z.telefon || "—"], ["Firma", z.firma || "—"], ["Język strony", JEZYK[z.jezyk]]])}
+${blok.naglowek("Wiadomość")}${z.wiadomosc ? blok.tekst(z.wiadomosc) : blok.akapit("—")}
+${z.wycena ? h`${blok.naglowek("Wycena z kalkulatora")}${blok.tekst(z.wycena)}` : ""}
+${blok.notka("Odpowiedz na tę wiadomość — odpowiedź trafi do osoby, która wypełniła formularz.")}`,
+    }),
     text: [
       "Nowe zapytanie z formularza na td-group.pl.",
       "",
@@ -55,6 +70,8 @@ export function mail(z: Zgloszenie): { subject: string; text: string } {
       ...(z.wycena ? ["", "Wycena z kalkulatora:\n" + z.wycena] : []),
       "",
       "Odpowiedz na tę wiadomość — odpowiedź trafi do osoby, która wypełniła formularz.",
+      "",
+      RODO_TEKST,
     ].join("\n"),
   };
 }

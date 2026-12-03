@@ -311,6 +311,9 @@ const deps: Deps = {
     return im;
   },
   // the mailbox's own SMTP: the envelope sender is the mailbox, the message is the bytes built in mime.ts
+  // NOT in the portal's branded layout (_shared/mail_html.ts), by the owner's decision: this is a person's own
+  // correspondence, written and signed by them in the Poczta module, and goes out exactly as they wrote it.
+  // The only exception to the layout rule (allow-list in _shared/mail_html_test.ts).
   async smtp(s, koperta, raw) {
     const nodemailer = await smtpModul();
     const tr = nodemailer.createTransport({ host: SMTP_HOST, port: SMTP_PORT, secure: true, auth: { user: KONTA[s].user, pass: KONTA[s].pass }, connectionTimeout: 20000, socketTimeout: 60000 });

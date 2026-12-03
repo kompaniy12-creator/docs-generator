@@ -4,6 +4,7 @@
 // pause between messages are replaced too. Nothing leaves the machine: no Telegram message, no SMS, no
 // e-mail, and no call to the real bot. Fictional firms, people, chats and numbers only.
 import { assert, assertEquals, assertNotEquals } from "jsr:@std/assert@1";
+import { LOGO_CID, RODO_TEKST, RODO_URL } from "../_shared/mail_html.ts";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;
@@ -797,8 +798,11 @@ Deno.test("rejestr wysłanych e-maili: test i rozsyłka są zapisane z zamaskowa
     const R = T.maile_wyslane as Any[], test = R.find((x) => x.rodzaj === "rozsylka_test"), ok = R.find((x) => x.rodzaj === "rozsylka" && x.wynik === "ok"), zly = R.find((x) => x.wynik === "blad");
     assertEquals([R.length, test.do_adresy, test.kto, ok.do_adresy, ok.klient, ok.nip, ok.kto, ok.message_id, ok.dzial], [3, ["kadry@example.test"], "kadry@example.test", ["firma1@example.test"], NIPY[0], NIPY[0], "kadry@example.test", "<id-2@example.test>", "klienci.rozsylki.dziennik"]);
     assertEquals([zly.do_adresy, zly.blad], [["odrzuc@example.test"], "550"]);
-    for (const x of R) assert(x.tresc === "Dzień dobry [osoba kontaktowa],\nzapis: [link usunięty ze względów bezpieczeństwa]" && x.temat.endsWith("— [osoba kontaktowa]") && !JSON.stringify(x).includes("Osoba Testowa") && !/t\.me|start=|haslo/.test(JSON.stringify(x)), JSON.stringify(x));
+    for (const x of R) assert(x.tresc === "Dzień dobry [osoba kontaktowa],\nzapis: [link usunięty ze względów bezpieczeństwa]\n\n" + RODO_TEKST && x.temat.endsWith("— [osoba kontaktowa]") && !JSON.stringify(x).includes("Osoba Testowa") && !/t\.me|start=|haslo/.test(JSON.stringify(x)), JSON.stringify(x));
     assert(!JSON.stringify(R).includes(klientowski.split("start=")[1]));
+    // the layout of the portal: HTML with the logo, the text part with the RODO line; the HTML never reaches the registry
+    assert(maile.every((m) => m.html.includes("cid:" + LOGO_CID) && m.html.includes(RODO_URL) && m.text.endsWith("\n\n" + RODO_TEKST) && m.attachments.length === 1 && m.attachments[0].cid === LOGO_CID));
+    assert(!JSON.stringify(R).includes("<table") && !JSON.stringify(R).includes("cid:"));
   }
 });
 
@@ -821,7 +825,7 @@ Deno.test("SMS i e-mail: przez strzeżoną wysyłkę SMS (tryb testowy, gdy modu
   assertEquals([b.wyslano, b.bledy], [5, 0]);
   assertEquals(smsy.map((s) => [s.to, s.test, s.message]), [["48600100210", "1", "TD Consulting Group: Prosimy o kontakt, Przykladowa Firma 1 sp. z o.o.."], ["48600100213", "1", "TD Consulting Group: Prosimy o kontakt, Przykladowa Firma 4 sp. z o.o.."]]);
   assertEquals(maile.map((m) => [m.to, m.subject]), [["firma1@example.test", "Informacja dla Przykładowa Firma 1 sp. z o.o."], ["firma3@example.test", "Informacja dla Przykładowa Firma 3 sp. z o.o."]]);
-  assert(/prosimy o kontakt: https:\/\/t\.me\/TdPowiadomienia_bot\?start=[A-Za-z0-9_-]{32}$/.test(maile[1].text));
+  assert(/prosimy o kontakt: https:\/\/t\.me\/TdPowiadomienia_bot\?start=[A-Za-z0-9_-]{32}\n\nInformacja o przetwarzaniu/.test(maile[1].text));
   assertEquals(wiersze(id).filter((w) => w.kanal === "sms").map((w) => w.powod), ["tryb testowy SMS — nic nie zostało doręczone", "tryb testowy SMS — nic nie zostało doręczone"]);
   assertEquals(T.sms_wiadomosci.filter((s) => s.cel === "rozsylka" && s.ref === id && s.test === true).length, 2);
   // a mailbox that refuses: an error in the log, without the server's words

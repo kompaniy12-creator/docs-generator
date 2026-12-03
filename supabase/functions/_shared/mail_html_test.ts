@@ -122,3 +122,116 @@ Deno.test("układ: tabele, styl w atrybutach, max 600 px, jasny schemat, bez skr
   // every text cell sets its own colour (no text left to a client's default on a darkened background)
   for (const m of html.matchAll(/<td\b[^>]*style="([^"]*font-family[^"]*)"/g)) assert(/(?:^|;)color:#/.test(m[1]), m[1]);
 });
+
+// ---------------------------------------------------------------- the other mails of the portal (2026-12-03)
+const { mailFor } = await (async () => { (Deno as Any).serve = () => ({}); try { return await import("../terminy/index.ts"); } finally { (Deno as Any).serve = serve; } })();
+import { RODO_TEKST, RODO_URL } from "./mail_html.ts";
+import { mail as mailStrony } from "../strona/logic.ts";
+import { APP as APP_KLIENTA, mailLogowania } from "../klient/mail.ts";
+import { mailRozsylki } from "../komunikacja/core.ts";
+
+const doc = (k: string, label: string, grupa: string) => ({ k, label, progi: [0], grupa });
+const pozycje = (worker: string): Any[] => [
+  { worker_id: "1", worker, nip: "1234567890", firma: "x", doc: doc("p_karta_do", "karta pobytu", "pobyt"), date: "2026-12-08", d: 5, prog: 7 },
+  { worker_id: "2", worker: "Anna Przykładowa", nip: "1234567890", firma: "x", doc: doc("p_badania_do", "badania lekarskie (orzeczenie)", "badania"), date: "2027-01-02", d: 30, prog: 30 },
+];
+const LINK = APP_KLIENTA + "#t=AbC_dEf-123456789012345678901234567890abcd";
+// each converted mail: [name, subject/text/html]
+const PRZYKLADY = (zly: string, firma: string) => ({
+  terminy: mailFor(firma, pozycje(zly)),
+  rozsylka: mailRozsylki(`Informacja dla ${firma}`, `Dzień dobry ${zly},\n\nnowe stawki od stycznia: https://zly.example/"><script>alert(1)</script>\nDrugi wiersz\n\n\nPozdrawiamy\nBiuro`),
+  logowanie: mailLogowania(LINK, false),
+  zaproszenie: mailLogowania(LINK, true),
+  strona: mailStrony({ imie: zly, email: "jan@example.com", telefon: "", firma, wiadomosc: `Dzień dobry,\n<b>proszę</b> o wycenę & kontakt.\n\nDziękuję`, wycena: "Księgowość: 500 zł", jezyk: "pl", strona: "/kontakt/" }),
+});
+
+Deno.test("nowe maile: escapowanie, logo z CID, link RODO, tekst kończy się RODO, adresy tylko nasze", () => {
+  for (const [nazwa, m] of Object.entries(PRZYKLADY(ZLY, FIRMA_ZLA))) {
+    assert(!/<script|<img src=https:\/\/zly|<b>proszę/.test(m.html), nazwa + ": wartość nie została escapowana");
+    assert(m.html.includes(`src="cid:${LOGO_CID}"`) && m.html.includes(`href="${RODO_URL}"`), nazwa);
+    assert(m.text.endsWith("\n\n" + RODO_TEKST) || m.text.endsWith("\n" + RODO_TEKST), nazwa + ": tekst bez linii RODO");
+    for (const u of adresy(m.html)) assert(dozwolony(u), nazwa + ": niedozwolony adres: " + u);
+    assert(!/<script|<link|@import|<iframe|<form/i.test(m.html), nazwa);
+  }
+  const p = PRZYKLADY(ZLY, FIRMA_ZLA);
+  assert(p.terminy.html.includes("Jan &#60;script&#62;") && p.terminy.html.includes("Alfa &#60;img src=https://zly.example/p.png"));
+  assert(p.rozsylka.html.includes("https://zly.example/&#34;&#62;&#60;script&#62;") && !p.rozsylka.html.includes(`href="https://zly`));
+  assert(p.strona.html.includes("&#60;b&#62;proszę&#60;/b&#62; o wycenę &#38; kontakt."));
+});
+
+Deno.test("nowe maile: HTML mówi to samo co tekst", () => {
+  const p = PRZYKLADY("Jan Testowy", "Alfa Testowa Sp. z o.o.");
+  for (const s of ["Jan Testowy", "Anna Przykładowa", "karta pobytu: do 08.12.2026 (za 5 dni)", "badania lekarskie (orzeczenie): do 02.01.2027 (za 30 dni)", "art. 229 § 4 Kodeksu pracy", "w odpowiedzi na tę wiadomość", "poprawimy dane", "Dział kadr — TD Consulting Group"]) {
+    assert(p.terminy.text.includes(s) && p.terminy.html.includes(s), "terminy: " + s);
+  }
+  assert(p.terminy.subject.startsWith("PILNE: ") && p.terminy.html.includes(">PILNE<"));
+  // the broadcast: paragraphs from blank lines, <br> from line breaks, the staff's own text and nothing added but the layout
+  assert(p.rozsylka.html.includes("Dzień dobry Jan Testowy,</p>") && /Drugi wiersz/.test(p.rozsylka.html) && p.rozsylka.html.includes("<br>Drugi wiersz") && p.rozsylka.html.includes(">Pozdrawiamy<br>Biuro</p>"));
+  assertEquals(p.rozsylka.text, `Dzień dobry Jan Testowy,\n\nnowe stawki od stycznia: https://zly.example/"><script>alert(1)</script>\nDrugi wiersz\n\n\nPozdrawiamy\nBiuro\n\n${RODO_TEKST}`);
+  assert(!p.rozsylka.html.includes("Dział kadr — TD"), "rozsyłka: bez podpisu działu, autor podpisuje się sam");
+  for (const s of ["ważny 20 minut", "jednorazowy", "Przy pierwszym wejściu ustawią Państwo własne hasło", "zignorować tę wiadomość", LINK]) assert(p.logowanie.text.includes(s), s);
+  assert(p.logowanie.html.includes(`href="${LINK}"`) && p.logowanie.html.includes(">Zaloguj się do profilu</a>") && p.zaproszenie.html.includes(">Otwórz profil klienta</a>"));
+  assertEquals(p.logowanie.html.split(LINK).length - 1, 3, "link: przycisk, adres jako tekst i jego href — nic więcej");
+  for (const s of ["Nowe zapytanie z formularza", "jan@example.com", "Księgowość: 500 zł", "Odpowiedz na tę wiadomość"]) assert(p.strona.text.includes(s) && p.strona.html.includes(s), "strona: " + s);
+  assert(p.strona.html.includes(">Formularz na stronie<") && p.strona.html.includes(">Telefon<"));
+});
+
+Deno.test("logowanie klienta: tekst ani HTML nie trafiają do rejestru (wpis bez treści, baza i tak odrzuca)", async () => {
+  const src = await Deno.readTextFile(new URL("../klient/index.ts", import.meta.url));
+  const wpis = /await zRejestrem\(\{([^]*?)\n {2}\}, \(\) =>/.exec(src)![1];
+  assert(!/tekst|html|link|zalaczniki/.test(wpis), wpis);
+  assert(/sendMail\(\{ from, to: k\.email, subject, text, html, attachments: \[LOGO_ZALACZNIK\(\)\] \}\)/.test(src));
+  const m = mailLogowania(LINK, true);
+  // even if someone passed them, a "klient" record keeps neither text nor HTML nor files
+  const r = await rekord({ funkcja: "klient", rodzaj: "zaproszenie_profil", dzial: null, od: "TD <kadry@td-group.pl>", do: "jan@example.com", temat: m.subject, tekst: m.text, html: m.html,
+    zalaczniki: [{ nazwa: "logo.png", typ: "image/png", bytes: LOGO_ZALACZNIK().content }] }, { ok: true, w: null }, "2026-12-03T09:00:00Z", crypto.randomUUID());
+  assertEquals([r.tresc, r.zalaczniki.length, r.bez_tresci], [null, 0, "bezpieczenstwo"]);
+  assert(!JSON.stringify(r).includes("#t="));
+  // a link the button cannot take
+  let blad = false;
+  try { mailLogowania(`javascript:alert(1)`, false); } catch { blad = true; }
+  assert(blad);
+  // only the portal own client page with a token: no other site, no other page, nothing after the token
+  for (const zly of ["https://docgenerator.td-group.pl.zly.example/klient/#t=AbC_dEf-1234567890123456", "https://zly.example/klient/#t=AbC_dEf-1234567890123456", "https://docgenerator.td-group.pl/index.html#t=AbC_dEf-1234567890123456", LINK + "&x=1", APP_KLIENTA]) {
+    let odrzucony = false;
+    try { mailLogowania(zly, true); } catch { odrzucony = true; }
+    assert(odrzucony, zly);
+  }
+});
+
+Deno.test("MIME nowych maili: alternative(text, related(html, logo)), nagłówki zostają", async () => {
+  for (const [nazwa, m] of Object.entries(PRZYKLADY("Jan Testowy", "Alfa Testowa Sp. z o.o."))) {
+    const raw = await zbuduj({ subject: m.subject, text: m.text, html: m.html, attachments: [LOGO_ZALACZNIK()], replyTo: nazwa === "strona" ? { name: "Jan Testowy", address: "jan@example.com" } : undefined });
+    assertEquals(typy(raw), ["multipart/alternative", "text/plain", "multipart/related", "text/html", "image/png"], nazwa);
+    assert(new RegExp(`Content-ID: <${LOGO_CID.replace(/\./g, "\\.")}>`).test(raw), nazwa);
+    if (nazwa === "strona") assert(raw.includes("Reply-To: Jan Testowy <jan@example.com>"));
+    assert(raw.length < 80 * 1024, nazwa + " " + raw.length);
+  }
+});
+
+// ---------------------------------------------------------------- the rule, for every mail to come
+// Poczta: staff's own correspondence with their own signatures, sent exactly as they wrote it (owner, 2026-12-03).
+const BEZ_UKLADU: Record<string, string> = { "poczta/index.ts": "osobista korespondencja pracowników z ich własnymi podpisami — wysyłana tak, jak ją napisali" };
+Deno.test("każda funkcja wysyłająca e-mail używa układu (ukladMaila + logo + RODO); wyjątek tylko z listy", async () => {
+  const katalog = new URL("../", import.meta.url), nadawcy: string[] = [];
+  for await (const f of Deno.readDir(katalog)) {
+    if (!f.isDirectory || f.name === "_shared") continue;
+    const pliki: Record<string, string> = {};
+    for await (const p of Deno.readDir(new URL(f.name + "/", katalog))) {
+      if (p.isFile && p.name.endsWith(".ts") && !/_test\.ts$/.test(p.name)) pliki[p.name] = await Deno.readTextFile(new URL(f.name + "/" + p.name, katalog));
+    }
+    const wszystko = Object.values(pliki).join("\n");
+    for (const [n, src] of Object.entries(pliki)) {
+      if (!/\.sendMail\(|\bzRejestrem\(\{/.test(src.replace(/^\s*\/\/.*$/gm, ""))) continue;
+      const sciezka = f.name + "/" + n;
+      nadawcy.push(sciezka);
+      if (BEZ_UKLADU[sciezka]) continue;
+      assert(src.includes("LOGO_ZALACZNIK()"), sciezka + ": wysyłka bez logo (LOGO_ZALACZNIK) — każdy mail portalu ma firmowy układ");
+      assert(/\bukladMaila\(/.test(wszystko), f.name + ": mail bez ukladMaila() z _shared/mail_html.ts");
+      assert(wszystko.includes("RODO_TEKST"), f.name + ": tekst maila bez linii RODO (RODO_TEKST)");
+    }
+  }
+  nadawcy.sort();
+  assertEquals(nadawcy, ["klient/index.ts", "komunikacja/core.ts", "poczta/index.ts", "strona/index.ts", "terminy/index.ts", "wyslij-komplet/index.ts", "zadania/index.ts"]);
+  for (const k of Object.keys(BEZ_UKLADU)) assert(nadawcy.includes(k), "nieaktualny wyjątek: " + k);
+});

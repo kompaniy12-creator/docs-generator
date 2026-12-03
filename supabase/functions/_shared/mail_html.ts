@@ -1,4 +1,9 @@
-// The look of the portal's e-mails to clients: one layout (logo, white card, firm footer) and a few blocks.
+// The look of the portal's e-mails: one layout (logo, white card, firm footer with the RODO link) and a few blocks.
+//
+// RULE (owner, 2026-12-03): EVERY e-mail the portal sends — now and in future — uses ukladMaila(), attaches
+// LOGO_ZALACZNIK() and ends its plain-text part with RODO_TEKST. The only exception is the Poczta module
+// (poczta/index.ts): what staff write there is their own correspondence with their own signatures, sent as they
+// wrote it. _shared/mail_html_test.ts fails for any sending function that does not follow this rule.
 //
 //   import { blok, h, kroki, ukladMaila, LOGO_ZALACZNIK } from "../_shared/mail_html.ts";
 //   const html = ukladMaila({ tytul, zajawka, tresc: h`${blok.akapit("Dzień dobry,")}…` });
@@ -60,16 +65,38 @@ ${lista.map((t, i) => h`<table role="presentation" width="100%" cellpadding="0" 
 <td valign="top" width="28" style="width:28px;padding:0 10px 0 0"><div style="width:24px;height:24px;line-height:24px;border-radius:12px;background:${KOLOR.navy};color:#FFFFFF;text-align:center;font-family:${FONT};font-size:13px;font-weight:700">${i + 1}</div></td>
 <td valign="top" style="padding:2px 0 0;font-family:${FONT};font-size:15px;line-height:1.5;color:${KOLOR.tekst}">${pogrub(t)}</td></tr></table>`)}
 </td></tr></table>`,
+  /** A small navy heading over a block (a section, a person's text). */
+  naglowek: (t: string) => h`<p style="margin:0 0 6px;font-family:${FONT};font-size:15px;line-height:1.4;font-weight:700;color:${KOLOR.navy}">${t}</p>`,
   /** A short titled section ("Dlaczego to ważne"). */
   sekcja: (tytul: string, t: string) => h`<p style="margin:0 0 6px;font-family:${FONT};font-size:15px;line-height:1.4;font-weight:700;color:${KOLOR.navy}">${tytul}</p><p style="${P}">${pogrub(t)}</p>`,
   /** A quiet note with a navy rule on the left. */
   notka: (t: string | Html) => h`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 22px"><tr>
 <td style="border-left:3px solid ${KOLOR.navy};padding:2px 0 2px 14px;font-family:${FONT};font-size:14px;line-height:1.55;color:${KOLOR.szary}">${typeof t === "string" ? pogrub(t) : t}</td></tr></table>`,
-  /** The closing and the HR department's signature. */
-  podpis: (pozdrowienie = "Pozdrawiamy") => h`<p style="margin:8px 0 4px;font-family:${FONT};font-size:15px;line-height:1.6;color:${KOLOR.tekst}">${pozdrowienie}</p>
+  /** Plain text written by a person (a broadcast, a message from the site form): escaped, blank lines make
+   *  paragraphs, single line breaks stay as <br>. Links stay text (the mail client may make them clickable). */
+  tekst: (t: string) => new Html(String(t ?? "").replace(/\r\n?/g, "\n").trim().split(/\n[ \t]*\n\s*/).filter((a) => a.trim())
+    .map((a) => h`<p style="${P};word-break:break-word">${a.split("\n").map((l, i) => i ? h`<br>${l}` : l)}</p>`.s).join("\n")),
+  /** A list of items: a bold first line and a quieter second one; `pilne` marks an item with a small red label. */
+  pozycje: (lista: { tytul: string; opis: string; pilne?: boolean }[]) => h`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 22px;border-collapse:separate;background:${KOLOR.tint};border-radius:10px" bgcolor="${KOLOR.tint}">
+<tr><td style="padding:6px 18px">${lista.map((x, i) => h`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+<td valign="top" style="padding:10px 0;${i ? `border-top:1px solid ${KOLOR.linia};` : ""}font-family:${FONT};font-size:15px;line-height:1.45;color:${KOLOR.tekst};word-break:break-word">
+<strong style="color:${KOLOR.navy}">${x.tytul}</strong>${x.pilne ? h` <span style="display:inline-block;padding:1px 7px;border-radius:9px;background:#FDECEC;color:#B42318;font-size:11px;font-weight:700;letter-spacing:.04em;vertical-align:1px">PILNE</span>` : ""}<br>
+<span style="font-size:14px;color:${KOLOR.szary}">${x.opis}</span></td></tr></table>`)}</td></tr></table>`,
+  /** A clear button to an https:// address (a link of the portal), with the address as text under it for clients
+   *  that block buttons. */
+  przycisk: (etykieta: string, url: string) => {
+    if (!/^https:\/\/[^\s"'<>]+$/.test(url)) throw new Error("przycisk: tylko adres https://");
+    return h`<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 14px"><tr>
+<td align="center" bgcolor="${KOLOR.navy}" style="background:${KOLOR.navy};border-radius:8px">
+<a href="${url}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:${FONT};font-size:15px;line-height:1.2;font-weight:700;color:#FFFFFF;text-decoration:none;border-radius:8px">${etykieta}</a></td></tr></table>
+<p style="margin:0 0 20px;font-family:${FONT};font-size:13px;line-height:1.5;color:${KOLOR.szary}">Jeżeli przycisk nie działa, proszę skopiować ten adres do przeglądarki:<br>
+<a href="${url}" target="_blank" style="color:${KOLOR.navy};text-decoration:underline;word-break:break-all">${url}</a></p>`;
+  },
+  /** The closing and the signature (the HR department unless another sender is named). */
+  podpis: (pozdrowienie = "Pozdrawiamy", kto = "Dział kadr — TD Consulting Group") => h`<p style="margin:8px 0 4px;font-family:${FONT};font-size:15px;line-height:1.6;color:${KOLOR.tekst}">${pozdrowienie}</p>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0"><tr>
 <td style="border-top:2px solid ${KOLOR.green};padding:10px 0 0;font-family:${FONT};font-size:15px;line-height:1.5;color:${KOLOR.tekst}">
-<strong style="color:${KOLOR.navy}">Dział kadr — TD Consulting Group</strong><br>
+<strong style="color:${KOLOR.navy}">${kto}</strong><br>
 <a href="mailto:${KADRY}" style="color:${KOLOR.navy};text-decoration:underline">${KADRY}</a></td></tr></table>`,
 };
 

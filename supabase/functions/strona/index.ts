@@ -13,6 +13,7 @@
 
 import nodemailer from "npm:nodemailer@6.9.14";
 import { zRejestrem } from "../_shared/maile.ts";
+import { LOGO_ZALACZNIK } from "../_shared/mail_html.ts";
 import { BOT, mail, SCIEZKA, zgloszenie, zrodlo } from "./logic.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -85,7 +86,7 @@ Deno.serve(async (req) => {
           const od = `TD Consulting Group — strona <${SMTP_USER}>`;
           // the registry: administrators only, like the submissions themselves (the Pulpit)
           await zRejestrem({ funkcja: "strona", rodzaj: "formularz_strony", dzial: null, od, do: BIURO, temat: m.subject, tekst: m.text },
-            () => tr.sendMail({ from: od, to: BIURO, replyTo: { name: z.imie.replace(/["<>]/g, ""), address: z.email }, subject: m.subject, text: m.text }));
+            () => tr.sendMail({ from: od, to: BIURO, replyTo: { name: z.imie.replace(/["<>]/g, ""), address: z.email }, subject: m.subject, text: m.text, html: m.html, attachments: [LOGO_ZALACZNIK()] }));
           wyslano = true;
         } catch (e) { console.error("strona mail", String((e as Error)?.message ?? e).replace(/[^\x20-\x7e]/g, " ").slice(0, 200)); }
       }

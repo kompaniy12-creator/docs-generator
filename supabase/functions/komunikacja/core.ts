@@ -8,6 +8,7 @@
 
 import { firstMail, loadKlienciRows } from "../_shared/klienci.ts";
 import { zRejestrem } from "../_shared/maile.ts";
+import { blok, LOGO_ZALACZNIK, RODO_TEKST, ukladMaila } from "../_shared/mail_html.ts";
 import { jestWewnetrzny, zbior } from "../klienci-baza/wewnetrzne.ts";
 import { pierwszyNumer, wGodzinach } from "../sms/logic.ts";
 import { ustawieniaSms, wyslijSms } from "../sms/wyslij.ts";
@@ -60,7 +61,7 @@ export async function zmien(path: string, pola: unknown): Promise<boolean> {
 export const zal = {
   spij: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
   teraz: () => new Date(),
-  poczta: async (m: { to: string; subject: string; text: string }): Promise<string> => {
+  poczta: async (m: { to: string; subject: string; text: string; html: string; attachments: ReturnType<typeof LOGO_ZALACZNIK>[] }): Promise<string> => {
     // loaded when a message is really sent: this module is also imported by klient (the client cabinet)
     const { default: nodemailer } = await import("npm:nodemailer@6.9.14");
     const tr = nodemailer.createTransport({ host: SMTP_HOST, port: SMTP_PORT, secure: true, auth: { user: SMTP_USER, pass: SMTP_PASS } });
@@ -69,11 +70,24 @@ export const zal = {
   },
 };
 
+// A broadcast e-mail in the portal's layout (mail_html.ts). The body is plain text typed by staff: escaped, blank lines
+// make paragraphs, line breaks stay; links are not turned into buttons (the portal's preview shows the text as it is).
+// The text part is that same text with the RODO line; the HTML has the RODO link in its footer.
+export function mailRozsylki(subject: string, tresc: string) {
+  const zajawka = tresc.replace(/\s+/g, " ").trim().slice(0, 140);
+  return {
+    subject, text: tresc + "\n\n" + RODO_TEKST,
+    html: ukladMaila({ tytul: subject, zajawka, etykieta: "Informacja dla klientów", tresc: blok.tekst(tresc) }),
+    attachments: [LOGO_ZALACZNIK()],
+  };
+}
+
 // The one way an e-mail of this module leaves: sent through zal.poczta and recorded in the registry of sent mail.
 // link_subskrypcji is the client's personal link to the bot: it goes out in the text, but never into the registry. Nor does
-// the contact person ({kontakt}): the registry is also read by people for whom contact data is switched off.
+// the contact person ({kontakt}): the registry is also read by people for whom contact data is switched off. The registry
+// keeps the text part only (never the HTML, which carries the same link).
 export function wyslijMail(to: string, w: { temat: string; tresc: string }, d: Dane, o: { przed?: string; rodzaj: "rozsylka" | "rozsylka_test"; kto: string; klient?: string; nazwa?: string; nip?: string }): Promise<string> {
-  const zloz = (x: Dane) => ({ subject: (o.przed ?? "") + wstaw(w.temat, x).slice(0, 200 - (o.przed ? 10 : 0)), text: wstaw(w.tresc, x) });
+  const zloz = (x: Dane) => mailRozsylki((o.przed ?? "") + wstaw(w.temat, x).slice(0, 200 - (o.przed ? 10 : 0)), wstaw(w.tresc, x));
   const m = { to, ...zloz(d) }, zapis = zloz({ ...d, kontakt: d.kontakt ? "[osoba kontaktowa]" : "" });
   return zRejestrem({
     funkcja: "komunikacja", rodzaj: o.rodzaj, dzial: "klienci.rozsylki.dziennik", od: `TD Consulting Group <${SMTP_USER}>`, do: to, temat: zapis.subject, tekst: zapis.text,

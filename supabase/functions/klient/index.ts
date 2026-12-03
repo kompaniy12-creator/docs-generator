@@ -34,6 +34,8 @@ import { BIURO_AKCJE, biuroAkcja, klientAkcja, MAX_BODY, MAX_PLIKOW, naglowkiPdf
 import { store } from "./store.ts";
 import { wylaczone } from "../_shared/uprawnienia.ts";
 import { zRejestrem } from "../_shared/maile.ts";
+import { LOGO_ZALACZNIK } from "../_shared/mail_html.ts";
+import { APP, LINK_MIN, mailLogowania } from "./mail.ts";
 import { BIURO_NIP } from "../klienci-baza/wewnetrzne.ts";
 import { emailTg, firmyTg, jestTg, sprawdzInitData, type TgDostep } from "./tg.ts";
 
@@ -44,8 +46,7 @@ const SMTP_HOST = Deno.env.get("SMTP_HOST") ?? "smtp.jdm.pl";
 const SMTP_PORT = Number(Deno.env.get("SMTP_PORT") ?? "465");
 const SMTP_USER = Deno.env.get("SMTP_USER") ?? "kadry@td-group.pl";
 const SMTP_PASS = Deno.env.get("SMTP_PASS") ?? "";
-const APP = "https://docgenerator.td-group.pl/klient/";
-const LINK_MIN = 20, SESSION_DAYS = 30, LINKS_PER_15MIN = 3;
+const SESSION_DAYS = 30, LINKS_PER_15MIN = 3;
 // Telegram Mini App: the token of the bot the page is opened from (only to check the signature of initData);
 // the session is short because the page signs in again by itself every time it is opened
 const TG_BOT_TOKEN = Deno.env.get("KLIENT_MINIAPP_BOT_TOKEN") ?? "";
@@ -147,25 +148,13 @@ async function sendLink(k: Konto, link: string, invitation: boolean, kto = "syst
   // loaded only for a login e-mail: the rest of the client cabinet never needs it
   const { default: nodemailer } = await import("npm:nodemailer@6.9.14");
   const tr = nodemailer.createTransport({ host: SMTP_HOST, port: SMTP_PORT, secure: true, auth: { user: SMTP_USER, pass: SMTP_PASS } });
-  const text = `Dzień dobry,
-
-${invitation ? "biuro TD Consulting Group udostępniło Państwu profil klienta — podgląd pracowników, terminów dokumentów i spraw prowadzonych dla Państwa firmy." : "oto link do logowania w profilu klienta TD Consulting Group."}
-
-Aby wejść, proszę otworzyć link (ważny ${LINK_MIN} minut, jednorazowy):
-${link}
-
-Przy pierwszym wejściu ustawią Państwo własne hasło — kolejne logowania odbywają się adresem e-mail i tym hasłem na stronie ${APP}
-
-Jeżeli to nie Państwo prosili o logowanie, proszę zignorować tę wiadomość.
-
-Pozdrawiamy
-TD Consulting Group`;
-  const from = `TD Consulting Group <${SMTP_USER}>`, subject = invitation ? "Profil klienta TD Consulting Group — dostęp" : "Logowanie do profilu klienta TD Consulting Group";
-  // the registry gets that a mail went out and to whom — never its text: the link in it opens the client's profile
+  const { subject, text, html } = mailLogowania(link, invitation);
+  const from = `TD Consulting Group <${SMTP_USER}>`;
+  // the registry gets that a mail went out and to whom — never its text nor its HTML: the link in them opens the client's profile
   await zRejestrem({
     funkcja: "klient", rodzaj: invitation ? "zaproszenie_profil" : "logowanie_profil", dzial: null, od: from, do: k.email, temat: subject,
     klientNazwa: k.nazwa, nip: k.nip?.length === 1 ? k.nip[0] : null, kto,
-  }, () => tr.sendMail({ from, to: k.email, subject, text }));
+  }, () => tr.sendMail({ from, to: k.email, subject, text, html, attachments: [LOGO_ZALACZNIK()] }));
 }
 
 async function session(req: Request): Promise<(Konto & { zLinku: boolean; swiezy: boolean }) | null> {

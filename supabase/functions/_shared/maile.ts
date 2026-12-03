@@ -6,6 +6,10 @@
 // (EdgeRuntime.waitUntil), so it can neither delay, fail nor repeat a send. What goes wrong here is a short code in
 // the console, nothing else.
 //
+// LOOK: every mail sent through here uses the branded layout of mail_html.ts (ukladMaila + LOGO_ZALACZNIK, RODO_TEKST
+// at the end of the text part); the registry gets the plain text, never the HTML. Only the Poczta module's own
+// correspondence is sent as staff wrote it (see mail_html.ts; enforced by mail_html_test.ts).
+//
 // SECRETS ARE NEVER STORED: login mails of the client profile (BEZ_TRESCI) are recorded without text and files;
 // everywhere else maskuj() replaces links that may open something, passwords, codes and tokens — before anything
 // leaves this module. Of an error only its code is kept (the server's text may quote anything).
