@@ -16,6 +16,24 @@ export const ID = {
   pakA: "55555555-0000-4000-8000-000000000001", dokA1: "66666666-0000-4000-8000-000000000001", dokA2: "66666666-0000-4000-8000-000000000002",
   zglB: "77777777-0000-4000-8000-000000000101",
 };
+// a small real PDF (two pages, Helvetica) — the harness shows it in the viewer of the profile
+export function pdfTestowy(tytul: string): Uint8Array {
+  const t = tytul.replace(/[^A-Za-z0-9 ._-]/g, "_").slice(0, 60);
+  const strona = (n: number) => `BT /F1 20 Tf 60 770 Td (Komplet dokumentow - TEST) Tj 0 -30 Td /F1 12 Tf (${t}) Tj 0 -20 Td (Dane fikcyjne - strona ${n} z 2) Tj ET`;
+  const obj = [
+    "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 7 0 R >> >> >>", `<< /Length ${strona(1).length} >>\nstream\n${strona(1)}\nendstream`,
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> >>", `<< /Length ${strona(2).length} >>\nstream\n${strona(2)}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let s = "%PDF-1.4\n";
+  const off: number[] = [];
+  obj.forEach((o, i) => { off.push(s.length); s += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const x = s.length;
+  s += `xref\n0 ${obj.length + 1}\n0000000000 65535 f \n` + off.map((o) => String(o).padStart(10, "0") + " 00000 n \n").join("");
+  s += `trailer\n<< /Size ${obj.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`;
+  return new TextEncoder().encode(s);
+}
 const plus = (now: number, d: number) => new Date(now + d * 86400000).toISOString().slice(0, 10);
 
 export function memStore(now: () => number = () => Date.now()) {
@@ -39,7 +57,7 @@ export function memStore(now: () => number = () => Date.now()) {
       prac(ID.wA1, NIP_A, "Oksana Testowa", "zatrudniony", { p_karta_do: plus(t, 12), p_paszport_do: plus(t, 400), p_badania_do: plus(t, 90), u_do: plus(t, 150), komplet: { path: "umowa-zlecenie/2026-01-01/a1.pdf", filename: "komplet-testowa.pdf" } }),
       prac(ID.wA2, NIP_A, "Dmytro Przykładowy", "zatrudniony", { p_zezwolenie_do: plus(t, -5), p_paszport_do: plus(t, 25), u_typ: "praca", u_stanowisko: "operator wózka", u_bezterminowo: true, u_wymiar: "pełny etat", u_stawka: "5200", u_jedn: "mies." }),
       prac(ID.wA3, NIP_A, "Iryna Wzorcowa", "zatrudniony", { p_karta_bezterm: true, p_badania_do: plus(t, 300), u_do: plus(t, 60), p_pesel: "" }),
-      prac(ID.wA4, NIP_A, "Andrii Próbny", "wyslane", { u_od: plus(t, 7), komplet: { path: "umowa-zlecenie/2026-01-02/a4.pdf", filename: "komplet-probny.pdf" } }, 3),
+      prac(ID.wA4, NIP_A, "Andrii Próbny", "wyslane", { u_od: plus(t, 7), komplet: { path: "umowa-zlecenie/2026-01-02/a4.pdf", filename: "komplet-probny.pdf", at: new Date(t - 3 * 86400000).toISOString() }, wyslano: [{ at: new Date(t - 2 * 86400000).toISOString(), by: "kadrowa@biuro.test", email: "biuro@przykladowa-firma.test", telegram: false }] }, 3),
       prac(ID.wA5, NIP_A, "Olena Dawna", "archiwum", { u_do: plus(t, -40) }, 500),
       prac(ID.wA6, NIP_A, "Taras Sprawdzony", "sprawdzone", { u_od: plus(t, 10) }, 2),
       // not checked by the office yet: sent through the public form by anybody, with whatever NIP was typed
@@ -129,6 +147,12 @@ export function memStore(now: () => number = () => Date.now()) {
     upload: (bucket, path, bytes) => { if (db.uploadOk) db.pliki.set(`${bucket}/${path}`, bytes); return Promise.resolve(db.uploadOk); },
     usun: (bucket, paths) => { for (const p of paths) db.pliki.delete(`${bucket}/${p}`); return Promise.resolve(); },
     sign: (bucket, path, sek, nazwa) => Promise.resolve(`https://storage.test/sign/${bucket}/${path}?token=test&exp=${sek}&download=${encodeURIComponent(nazwa)}`),
+    // a file put into db.pliki wins; otherwise any generated document of the bucket is a made-up two-page PDF
+    plik: (bucket, path, max) => {
+      const b = db.pliki.get(`${bucket}/${path}`) ?? (bucket === "portal-documents" && path.endsWith(".pdf") ? pdfTestowy(path.split("/").pop() ?? "") : null);
+      return Promise.resolve(b && b.length <= max ? b : null);
+    },
+    historiaSciezki: (nip, paths) => Promise.resolve(db.historia.filter((h) => paths.includes(h.pdf_path) && (h.nip === nip || h.znip === nip)).map((h) => h.pdf_path)),
     assignee: () => Promise.resolve(db.assignee),
     zadanieInsert: (spec) => { const z = { id: crypto.randomUUID(), status: "nowe", ...spec }; db.zadania.push(z); return Promise.resolve({ id: z.id }); },
     zadaniaStatus: (ids) => Promise.resolve(Object.fromEntries(db.zadania.filter((z) => ids.includes(z.id)).map((z) => [z.id, z.status]))),

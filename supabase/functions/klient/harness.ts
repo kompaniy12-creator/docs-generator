@@ -3,12 +3,18 @@
 //   deno run --allow-net=127.0.0.1 --allow-read=. supabase/functions/klient/harness.ts [port]
 // then open http://127.0.0.1:<port>/klient/ and put a harness token into localStorage
 // (tdcg_klient_sesja = "harness-A-0000000000000000" or "harness-B-0000000000000000").
-import { biuroAkcja, klientAkcja, type Plik, type Staff } from "./portal.ts";
+import { biuroAkcja, klientAkcja, naglowkiPdf, type Plik, type Staff } from "./portal.ts";
 import { ID, KONTO_A, KONTO_B, memStore, NIP_A } from "./memstore.ts";
 
 const port = Number(Deno.args[0] ?? "8831");
 const m = memStore();
 const deps = { store: m.store, now: () => Date.now() };
+// a checked submission whose komplet the office has generated but not sent yet: in the history under the firm NIP
+{
+  const w = m.db.workers.find((x) => x.id === ID.wA6), at = new Date(Date.now() - 86400000).toISOString();
+  w.payload.komplet = { path: "umowa-zlecenie/2026-01-06/a6.pdf", filename: "komplet-sprawdzony.pdf", at };
+  m.db.historia.push({ id: "44444444-0000-4000-8000-000000000006", created_at: at, doc_type: "umowa-zlecenie", title: "Umowa zlecenie — komplet", subject: "Taras Sprawdzony", filename: "komplet-sprawdzony.pdf", pdf_path: w.payload.komplet.path, nip: null, znip: NIP_A });
+}
 const TYPES: Record<string, string> = { html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css", png: "image/png", svg: "image/svg+xml", json: "application/json", woff2: "font/woff2", jpg: "image/jpeg" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { "Content-Type": "application/json" } });
 const konto = (req: Request) => { const t = req.headers.get("x-klient-token") ?? ""; return t.startsWith("harness-A-") ? KONTO_A : t.startsWith("harness-B-") ? KONTO_B : null; };
@@ -72,6 +78,7 @@ Deno.serve({ port, hostname: "127.0.0.1" }, async (req) => {
     if (body.action === "logout") return json({ ok: true });
     if (body.action === "me") return json({ email: k.email, nazwa: k.nazwa, firmy: await Promise.all(k.nip.map(async (n) => ({ nip: n, nazwa: (await m.store.klient(n)).dane?.nazwa ?? n }))) });
     const o = await klientAkcja(deps, k, body, pliki);
+    if (o?.plik) return new Response(o.plik.bytes as BodyInit, { headers: naglowkiPdf(o.plik.nazwa, true) });
     return o ? json(o.body, o.status) : json({ error: "Nieznana akcja." }, 400);
   }
   if (req.method === "POST" && url.pathname === "/fn/podpisy") {

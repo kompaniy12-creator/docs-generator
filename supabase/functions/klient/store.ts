@@ -151,6 +151,23 @@ export const store: Store = {
     // `download` makes the storage answer with Content-Disposition: attachment — never shown inline
     return j?.signedURL ? `${SUPABASE_URL}/storage/v1${j.signedURL}&download=${e(nazwa)}` : null;
   },
+  async plik(bucket, path, max) {
+    const r = await fetch(`${SUPABASE_URL}/storage/v1/object/${bucket}/${sciezka(path)}`, { headers: { apikey: SERVICE, Authorization: `Bearer ${SERVICE}` } }).catch(() => null);
+    if (!r?.ok || !r.body) { await r?.body?.cancel(); return null; }
+    if (Number(r.headers.get("content-length") ?? 0) > max) { await r.body.cancel(); return null; }
+    // read with a cap: a missing or wrong length header does not let a huge object into memory
+    const czesci: Uint8Array[] = []; let n = 0;
+    for await (const c of r.body) { n += c.length; if (n > max) return null; czesci.push(c); }
+    const out = new Uint8Array(n); let o = 0;
+    for (const c of czesci) { out.set(c, o); o += c.length; }
+    return out;
+  },
+  async historiaSciezki(nip, paths) {
+    // the paths passed okSciezka (letters, digits, - _ . /) — quoted for the in.() list all the same
+    const lista = paths.map((p) => `"${p.replace(/["\\]/g, "")}"`).join(",");
+    const r = await rows(`portal_doc_history?select=pdf_path&pdf_path=in.(${e(lista)})&or=(payload->>nip.eq.${nip},payload->z->>nip.eq.${nip})&limit=${paths.length + 10}`);
+    return r.map((x) => x.pdf_path);
+  },
   async assignee(dzial, alias) {
     const users = await portalUsers();
     const ok = (m: string | null) => !!m && users.some((u) => u.email === m);

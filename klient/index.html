@@ -114,6 +114,17 @@
     .row .who{min-width:100%}
     .acts .btn{width:100%;text-align:center}
   }
+  /* the viewer of the komplet: a dark frame over the page, the standard white bar and buttons */
+  .pv{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;background:rgba(15,23,42,.92)}
+  .pv-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#fff;color:#111;border-bottom:1px solid var(--line);padding:10px 16px;padding-top:max(10px,env(safe-area-inset-top))}
+  .pv-t{flex:1 1 260px;min-width:0}.pv-t b{display:block;color:var(--navy);font-size:15px;overflow-wrap:anywhere}.pv-t small{color:#7a8699;font-size:12.5px}
+  .pv-acts{display:flex;gap:8px;flex-wrap:wrap}
+  .pv-acts .mini{text-decoration:none}
+  .pv-body{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:14px 12px 40px;overscroll-behavior:contain}
+  .pv-body canvas{display:block;margin:0 auto 14px;max-width:100%;height:auto;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.35)}
+  .pv-msg{max-width:520px;margin:40px auto;background:#fff;color:#111;border-radius:12px;padding:16px;font-size:14px;text-align:center}
+  .pv-msg.err{background:#fef2f2;color:#991b1b}
+  @media (max-width:560px){.pv-bar{padding:8px 12px}.pv-acts{width:100%}.pv-acts .mini{flex:1;text-align:center}.pv-body{padding:10px 6px 30px}}
   [hidden]{display:none!important}
 </style>
 <script src="../portal-theme.js"></script>
@@ -287,7 +298,19 @@
   <footer>TD Consulting Group · <a href="../rodo.html" target="_blank" rel="noopener" data-t="Informacja o przetwarzaniu danych (RODO)">Informacja o przetwarzaniu danych (RODO)</a> · <a href="mailto:kadry@td-group.pl">kadry@td-group.pl</a></footer>
 </div>
 <script src="../ksieg-terminy.js"></script>
-<script src="i18n.js?v=3"></script>
-<script src="klient.js?v=6"></script>
+<!-- the viewer of the komplet: the PDF drawn in the page (PDF.js), so it opens on every phone too -->
+<div class="pv" id="pv" hidden role="dialog" aria-modal="true" aria-labelledby="pvT">
+  <div class="pv-bar">
+    <div class="pv-t"><b id="pvT"></b><small id="pvS"></small></div>
+    <div class="pv-acts">
+      <a class="mini" id="pvTab" target="_blank" rel="noopener" hidden data-t="Otwórz w nowej karcie">Otwórz w nowej karcie</a>
+      <button type="button" class="mini" id="pvGet" data-t="Pobierz">Pobierz</button>
+      <button type="button" class="mini" id="pvX" data-t="Zamknij">Zamknij</button>
+    </div>
+  </div>
+  <div class="pv-body" id="pvBody"></div>
+</div>
+<script src="i18n.js?v=4"></script>
+<script src="klient.js?v=8"></script>
 </body>
 </html>

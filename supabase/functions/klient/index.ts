@@ -17,7 +17,8 @@
 //   POST { action: "ksiegowosc", nip }     accountant, payment accounts, deadlines, invoices
 //   POST { action: "me" }                  x-klient-token: account + firms
 //   POST { action: "dane", nip }           workers, submissions in progress, onboarding steps
-//   POST { action: "dokument", id }        short-lived link to the packet sent for signing
+//   POST { action: "dokument", id }        short-lived link to the packet sent for signing (first version; the
+//                                          profile uses portal.ts "pobierz" — the komplet from "sprawdzone" on, with a viewer)
 //   POST { action: "logout" }
 // Office (portal JWT, administrator):
 //   POST { action: "konta" }               list of client accounts
@@ -29,7 +30,7 @@
 // biuro_*) lives in portal.ts — the contract is described there; the firm's own templates in wzory.ts.
 // Files come only with zgloszenie_nowe (up to 3 x `plik`) and wzor_nowy (1 x `plik`), as multipart/form-data.
 
-import { BIURO_AKCJE, biuroAkcja, klientAkcja, MAX_BODY, MAX_PLIKOW, okSciezka, type Plik, type Staff } from "./portal.ts";
+import { BIURO_AKCJE, biuroAkcja, klientAkcja, MAX_BODY, MAX_PLIKOW, naglowkiPdf, okSciezka, type Plik, type Staff } from "./portal.ts";
 import { store } from "./store.ts";
 import { wylaczone } from "../_shared/uprawnienia.ts";
 import { zRejestrem } from "../_shared/maile.ts";
@@ -522,6 +523,8 @@ Deno.serve(zCzasem(async (req) => {
     if (bezHasla(k)) return json({ error: "Najpierw ustaw hasło.", ustaw_haslo: true }, 403, origin);
     // stage 2: every action there checks the firm against the account again
     const o2 = await klientAkcja(deps, k, body, pliki);
+    // the viewer of the komplet: checked PDF bytes with their own headers (inline, nosniff, no cache), nothing else
+    if (o2?.plik) return new Response(o2.plik.bytes as BodyInit, { status: 200, headers: { ...naglowkiPdf(o2.plik.nazwa, true), ...cors(origin) } });
     if (o2) return json(o2.body, o2.status, origin);
     if (body.action === "me") return json({ email: k.email, nazwa: k.nazwa, firmy: await firmNames(k.nip) }, 200, origin);
     if (body.action === "ksiegowosc") {

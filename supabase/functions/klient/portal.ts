@@ -13,6 +13,8 @@
 //   dokumenty         documents issued for the firm (history, contracts and scans the office shared)
 //   pobierz           { zrodlo, id, n? } short-lived download link — logged
 //                                        zrodlo: komplet | historia | akta | umowa | zgloszenie
+//                     { zrodlo: "komplet", id, tryb: "podglad" }   the komplet itself (PDF bytes, inline) for
+//                                        the viewer of the page — logged as "podglad"; index.ts sends Odp.plik as it is
 //   ksiegi            accounting: caretaker, accounts, monthly closing, invoices
 //   zgloszenia        the firm's requests to the office with status and reply
 //   zgloszenie_nowe   { kategoria, rodzaj?, temat, tresc, worker_id? } + files (multipart `plik`)
@@ -38,7 +40,8 @@ const ktoTo = (k: Konto) => k.tg_user_id ? `${k.nazwa ?? "klient"} — Telegram`
 // sekcje null = every section; wyl = the per-function switch-off list. REQUIRED — a resolver that forgets it does
 // not compile; [] is the explicit "not restricted".
 export type Staff = { email: string; admin: boolean; sekcje: string[] | null; wyl: Wyl };
-export type Odp = { status: number; body: Any };
+// plik: the answer is a file, not JSON (only the PDF viewer of the komplet) — index.ts sends the bytes with naglowkiPdf()
+export type Odp = { status: number; body: Any; plik?: { bytes: Uint8Array; nazwa: string } };
 export type Plik = { nazwa: string; typ: string; bytes: Uint8Array };
 export type Zalacznik = { n: number; nazwa: string; mime: string; rozmiar: number; path: string; sha256: string };
 export type Flaga = "akta" | "umowa" | "historia";
@@ -74,6 +77,8 @@ export interface Store {
   upload(bucket: string, path: string, bytes: Uint8Array, mime: string): Promise<boolean>;
   usun(bucket: string, paths: string[]): Promise<void>;
   sign(bucket: string, path: string, sekundy: number, nazwa: string): Promise<string | null>;
+  plik(bucket: string, path: string, max: number): Promise<Uint8Array | null>; // null: missing, unreadable or over max bytes
+  historiaSciezki(nip: string, paths: string[]): Promise<string[]>; // which of the paths are generated documents of this firm
   assignee(dzial: "kadry" | "ksiegowosc", alias: string): Promise<string | null>;
   zadanieInsert(spec: Any): Promise<{ id: string } | null>;
   zadaniaStatus(ids: string[]): Promise<Record<string, string>>;
@@ -97,7 +102,8 @@ export type Deps = { store: Store; now: () => number };
 // ---------------------------------------------------------------- limits and constants
 export const MAX_PLIK = 15 * 1024 * 1024, MAX_PLIKOW = 3;
 export const MAX_BODY = MAX_PLIKOW * MAX_PLIK + 64 * 1024;
-const ZGL_NA_DOBE = 10, ZGL_NA_10MIN = 3, ODKRYC_NA_H = 40, POBRAN_NA_H = 120;
+const ZGL_NA_DOBE = 10, ZGL_NA_10MIN = 3, ODKRYC_NA_H = 40, POBRAN_NA_H = 120, PODGLADOW_NA_H = 120;
+const MAX_PODGLAD = 25 * 1024 * 1024; // a komplet is a few hundred KB; anything near this is not one
 const BUCKET_ZGL = "klient-zgloszenia";
 // the office itself — never a private phone or address of a member of staff
 export const BIURO = { nazwa: "TD Consulting Group", telefon: "61 600 68 28", email_kadry: "kadry@td-group.pl", email_ksiegowosc: "ksiegowosc@td-group.pl" };
@@ -188,7 +194,45 @@ const nalezy = (w: Any, nip: string) => !!w && WIDOCZNE.includes(w.status) && di
 // a path inside the bucket of generated documents, exactly as history.js builds it — the value sits in
 // a JSON field staff can edit, so it is never passed to Storage unchecked
 export const okSciezka = (p: unknown): p is string => typeof p === "string" && !p.includes("..") && /^[a-z0-9-]+\/\d{4}-\d{2}-\d{2}\/[\w.-]+\.(pdf|zip)$/i.test(p);
-const kompletDostepny = (w: Any) => okSciezka(w.payload?.komplet?.path) && ["wyslane", "zatrudniony", "archiwum"].includes(w.status);
+// The komplet (one PDF of the documents for a new worker) is shown as soon as the office has generated it for a
+// checked submission — before it is sent for signing too. A submission still "nowe" never shows one (see WIDOCZNE).
+// Until the send, the only proof that the file is this firm's own is the history of generated documents: the path
+// sits in a JSON field staff can edit, so a komplet not sent yet must be in the history under the firm's NIP.
+// One the office has already sent keeps the earlier rule (its history row may have been deleted since).
+// Only the newest version exists: generating again replaces payload.komplet.
+const PO_WYSLANIU = ["wyslane", "zatrudniony", "archiwum"];
+export type KompletInfo = { id: string; nazwa: string; stan: "przygotowany" | "wyslany" | "podpisany"; przygotowano: string | null; wyslano: string | null };
+const czas = (v: unknown) => typeof v === "string" && !isNaN(Date.parse(v)) ? new Date(v).toISOString() : null;
+export function kompletStan(w: Any): KompletInfo {
+  const p = w.payload ?? {};
+  const przygotowano = czas(p.komplet?.at);
+  const wys = (Array.isArray(p.wyslano) ? p.wyslano : []).map((x: Any) => czas(x?.at)).filter(Boolean).sort() as string[];
+  const wyslano = wys.at(-1) ?? null;
+  // zatrudniony / archiwum: HR ticked "Podpisane — zatrudniony"; a version generated after the last send was not sent
+  const stan = ["zatrudniony", "archiwum"].includes(w.status) ? "podpisany"
+    : wyslano && (!przygotowano || wyslano >= przygotowano) ? "wyslany"
+    : w.status === "wyslane" && !wyslano ? "wyslany" : "przygotowany";
+  return { id: w.id, nazwa: nazwaPliku(p.komplet?.filename ?? "komplet.pdf"), stan, przygotowano, wyslano };
+}
+async function kompletyFirmy(d: Deps, nip: string, ws: Any[]): Promise<Map<string, KompletInfo>> {
+  const kand = ws.filter((w) => nalezy(w, nip) && okSciezka(w.payload?.komplet?.path));
+  const sprawdz = [...new Set(kand.filter((w) => !PO_WYSLANIU.includes(w.status)).map((w) => w.payload.komplet.path as string))];
+  const wHistorii = new Set(sprawdz.length ? await d.store.historiaSciezki(nip, sprawdz) : []);
+  const out = new Map<string, KompletInfo>();
+  for (const w of kand) if (PO_WYSLANIU.includes(w.status) || wHistorii.has(w.payload.komplet.path)) out.set(w.id, kompletStan(w));
+  return out;
+}
+// headers of the komplet sent as bytes: always PDF (the bytes were checked), never sniffed, never cached, and a
+// policy that runs nothing should the response ever be opened directly
+export function naglowkiPdf(nazwa: string, inline: boolean): Record<string, string> {
+  const ascii = nazwa.replace(/[^\x20-\x7e]/g, "_").replace(/["\\;]/g, "_");
+  return {
+    "Content-Type": "application/pdf",
+    "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(nazwa.toWellFormed()).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase())}`,
+    "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store, private", "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; sandbox",
+  };
+}
 const pakietWidoczny = (p: Any) => p.status !== "szkic";
 function doPodpisu(pak: Any[]): number {
   let n = 0;
@@ -375,7 +419,9 @@ export async function klientAkcja(d: Deps, k: Konto, body: Any, pliki: Plik[] = 
 
   if (akcja === "pracownicy") {
     if (!zakres.kadry) return POZA("kadr");
-    return odp(200, { pracownicy: (await d.store.workers(nip)).filter((w) => nalezy(w, nip)).map(wiersz), w_weryfikacji: await d.store.noweIle(nip) });
+    const ws = (await d.store.workers(nip)).filter((w) => nalezy(w, nip));
+    const kp = await kompletyFirmy(d, nip, ws);
+    return odp(200, { pracownicy: ws.map((w) => ({ ...wiersz(w), komplet: kp.get(w.id) ?? null })), w_weryfikacji: await d.store.noweIle(nip) });
   }
 
   if (akcja === "pracownik" || akcja === "pracownik_pokaz") {
@@ -409,7 +455,7 @@ export async function klientAkcja(d: Deps, k: Konto, body: Any, pliki: Plik[] = 
         },
       },
       dokumenty: {
-        komplet: kompletDostepny(w) ? { id: w.id, nazwa: nazwaPliku(p.komplet.filename ?? "komplet.pdf") } : null,
+        komplet: (await kompletyFirmy(d, nip, [w])).get(w.id) ?? null,
         podpisy: pak.flatMap((x) => (x.dokumenty ?? []).filter((dk: Any) => dk.status !== "anulowany").map((dk: Any) => ({ id: dk.id, tytul: dk.tytul, podpisany: ["gotowy", "w_aktach"].includes(dk.status) }))),
         akta: akta.map((a) => ({ id: a.id, rodzaj: a.rodzaj ?? "", czesc: a.czesc ?? "", data: a.data_dok ?? null })),
       },
@@ -436,7 +482,10 @@ export async function klientAkcja(d: Deps, k: Konto, body: Any, pliki: Plik[] = 
     let akta: Any[] = [], komplety: Any[] = [];
     if (zakres.kadry) {
       akta = (await d.store.aktaShared(nip)).map((a) => ({ id: a.id, pracownik: a.worker_name ?? "", rodzaj: a.rodzaj ?? "", czesc: a.czesc ?? "", data: a.data_dok ?? null }));
-      komplety = (await d.store.workers(nip)).filter((w) => nalezy(w, nip) && kompletDostepny(w)).map((w) => ({ id: w.id, pracownik: w.worker_name ?? "", do_podpisu: w.status === "wyslane", nazwa: nazwaPliku(w.payload.komplet.filename ?? "komplet.pdf") }));
+      const ws = (await d.store.workers(nip)).filter((w) => nalezy(w, nip));
+      const kp = await kompletyFirmy(d, nip, ws);
+      komplety = ws.filter((w) => kp.has(w.id)).map((w) => { const x = kp.get(w.id)!; return { ...x, pracownik: w.worker_name ?? "", do_podpisu: x.stan === "wyslany" }; })
+        .sort((a, b) => String(b.przygotowano ?? "").localeCompare(String(a.przygotowano ?? "")));
     }
     return odp(200, { firmowe, umowy, akta, komplety });
   }
@@ -445,12 +494,28 @@ export async function klientAkcja(d: Deps, k: Konto, body: Any, pliki: Plik[] = 
     const zrodlo = String(body.zrodlo ?? "");
     if (!uuid(body.id)) return brak();
     if (!k.id) return odp(403, { error: "W podglądzie biura pliki nie są pobierane." });
-    if (await d.store.countLog(k.id, "pobranie", new Date(d.now() - 3600000).toISOString()) >= POBRAN_NA_H) return odp(429, { kod: "limit", error: "Zbyt wiele pobrań w ciągu godziny. Prosimy spróbować później." });
+    // the viewer of the page: only the komplet, sent as checked bytes — the address of the file never leaves the function
+    const podglad = body.tryb === "podglad";
+    if (podglad && zrodlo !== "komplet") return odp(400, { error: "Podgląd jest dostępny tylko dla kompletu dokumentów." });
+    if (await d.store.countLog(k.id, podglad ? "podglad" : "pobranie", new Date(d.now() - 3600000).toISOString()) >= (podglad ? PODGLADOW_NA_H : POBRAN_NA_H)) {
+      return odp(429, { kod: "limit", error: podglad ? "Zbyt wiele podglądów w ciągu godziny. Prosimy spróbować później." : "Zbyt wiele pobrań w ciągu godziny. Prosimy spróbować później." });
+    }
     let bucket = "", path = "", nazwa = "dokument.pdf";
     if (zrodlo === "komplet") {
       const w = await d.store.worker(body.id);
-      if (!zakres.kadry || !nalezy(w, nip) || !kompletDostepny(w)) return brak();
+      if (!zakres.kadry || !w || !(await kompletyFirmy(d, nip, [w])).has(w.id)) return brak();
       bucket = "portal-documents"; path = w.payload.komplet.path; nazwa = nazwaPliku(w.payload.komplet.filename ?? "komplet.pdf");
+      if (podglad) {
+        // a ZIP komplet is never read; a failed read counts against the hourly limit too, so a broken file cannot be
+        // pulled from Storage (up to MAX_PODGLAD each time) in a loop
+        const pdf = /\.pdf$/i.test(path), bytes = pdf ? await d.store.plik(bucket, path, MAX_PODGLAD) : null;
+        // what the bytes are decides: anything but a PDF is never shown in the page
+        const blad = !pdf ? "typ" : !bytes ? "odczyt" : rodzajPliku(bytes) !== "pdf" ? "typ" : null;
+        await d.store.log(k, "podglad", { nip, zrodlo, id: body.id, ...(blad ? { blad } : {}) });
+        if (blad === "odczyt") return odp(502, { error: "Nie udało się przygotować pliku." });
+        if (blad || !bytes) return odp(415, { kod: "typ", error: "Tego pliku nie można wyświetlić — prosimy go pobrać." });
+        return { status: 200, body: null, plik: { bytes, nazwa } };
+      }
     } else if (zrodlo === "historia") {
       const h = await d.store.historiaDoc(body.id);
       if (!h || !HIST_TYPY[h.doc_type] || !okSciezka(h.pdf_path) || (h.nip !== nip && h.znip !== nip)) return brak();

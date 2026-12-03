@@ -43,7 +43,7 @@
   var token = '', firms = [], nip = '', S = null, view = 'start', cache = {}, card = null, podglad = '', staffJwt = '';
   try { token = localStorage.getItem(KEY) || ''; } catch (e) {}
 
-  async function call(body, files) {
+  async function call(body, files, plik) {
     var init = { method: 'POST', headers: { apikey: ANON, Authorization: 'Bearer ' + ANON, 'x-klient-token': token } };
     if (podglad) {
       // the office's preview: a read-only action as the client would see it, under the administrator's own portal session
@@ -58,6 +58,12 @@
     } else { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body); }
     var res;
     try { res = await fetch(FN, init); } catch (e) { throw new Error(T('Brak połączenia z serwerem. Prosimy sprawdzić internet i spróbować ponownie.')); }
+    // the viewer of the komplet: the function answers with the PDF itself — checked again here before it is shown
+    if (plik && res.ok) {
+      var b = new Uint8Array(await res.arrayBuffer());
+      if ((res.headers.get('content-type') || '').indexOf('application/pdf') !== 0 || !(b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46 && b[4] === 0x2d)) throw new Error(T('Tego pliku nie można wyświetlić — prosimy go pobrać.'));
+      return b;
+    }
     var out = await res.json().catch(function () { return {}; });
     if (out.wyloguj) { signOut(true); var g = new Error(out.error); g.gate = true; throw g; }
     if (out.ustaw_haslo && body.action !== 'verify') { clearP(); $('app').hidden = true; $('login').hidden = true; $('setpass').hidden = false; throw new Error(out.error); }
@@ -66,6 +72,7 @@
   }
   function signOut(silent) {
     try { localStorage.removeItem(KEY); } catch (e) {}
+    pvZamknij();
     token = ''; S = null; cache = {}; card = null; firms = [];
     clearP();
     // nothing of the previous session stays on the page
@@ -156,6 +163,73 @@
     } catch (err) { if (!err.gate) alert(T('Nie udało się pobrać pliku:') + ' ' + err.message); }
     b.disabled = false;
   }
+
+  // ---------------- the komplet: its state and the viewer ----------------
+  // only the newest version exists — the office generating it again replaces the earlier one
+  function kompletPill(k) {
+    return k.stan === 'podpisany' ? pillHtml('p-ok', T('podpisany'))
+      : k.stan === 'wyslany' ? pillHtml('p-amber', k.wyslano ? T('wysłany do podpisu {d}', { d: pl(k.wyslano) }) : T('wysłany do podpisu'))
+      : pillHtml('p-grey', T('przygotowany przez biuro — jeszcze nie wysłany do podpisu'));
+  }
+  function kompletOpis(k, nazwa) {
+    return [nazwa, k.przygotowano && T('wygenerowany {d}', { d: pl(k.przygotowano) }), k.stan === 'przygotowany' && k.wyslano && T('poprzednia wersja wysłana {d}', { d: pl(k.wyslano) })].filter(Boolean).join(' · ');
+  }
+  function kompletBtns(k, kto, sam) { return btn('data-pv="' + esc(k.id) + '" data-pvn="' + esc(kto) + '" data-pvo="' + esc(kompletOpis(k, k.nazwa)) + '"', T('Podgląd')) + (sam ? '' : btn('data-get="komplet:' + esc(k.id) + '"', T('Pobierz') + ' (PDF)')); }
+  // PDF.js 4.10.38 from the portal's own copy (checked against the npm sha512): no third-party script in the client profile
+  var PDFJS = new URL('../vendor/pdfjs-4.10.38/', location.href).href, pdfLib = null, pv = null;
+  function pdfjs() {
+    if (!pdfLib) pdfLib = import(PDFJS + 'pdf.min.mjs').then(function (m) { m.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.mjs'; return m; }).catch(function (e) { pdfLib = null; throw e; });
+    return pdfLib;
+  }
+  function pvZamknij() {
+    if (!pv) return;
+    var p = pv; pv = null;
+    if (p.doc) p.doc.destroy();
+    if (p.url) setTimeout(function () { URL.revokeObjectURL(p.url); }, 60000); // a tab opened from it may still be reading
+    $('pv').hidden = true; $('pvBody').innerHTML = ''; document.body.style.overflow = '';
+    if (p.z && p.z.focus) p.z.focus();
+  }
+  async function podgladKompletu(b, id, tytul, opis) {
+    if (podglad) return alert(T('W podglądzie biura pliki nie są pobierane.'));
+    pvZamknij();
+    var p = pv = { id: id, z: b, doc: null, url: '' };
+    $('pvT').textContent = tytul; $('pvS').textContent = opis || '';
+    $('pvTab').hidden = true;
+    $('pvBody').innerHTML = '<div class="pv-msg">' + esc(T('Ładowanie…')) + '</div>';
+    $('pv').hidden = false; document.body.style.overflow = 'hidden';
+    $('pvX').focus();
+    var bytes;
+    try { bytes = await call({ action: 'pobierz', nip: nip, zrodlo: 'komplet', id: id, tryb: 'podglad' }, null, true); }
+    catch (err) { if (pv !== p) return; if (err.gate) return pvZamknij(); $('pvBody').innerHTML = '<div class="pv-msg err">' + esc(err.message) + '</div>'; return; }
+    if (pv !== p) return;
+    // the browser's own viewer in a new tab (desktop, iPhone); the page itself draws it everywhere, Android included
+    p.url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    $('pvTab').href = p.url; $('pvTab').hidden = false;
+    try {
+      var m = await pdfjs();
+      if (pv !== p) return;
+      p.doc = await m.getDocument({ data: bytes.slice(), isEvalSupported: false }).promise;
+      if (pv !== p) return p.doc.destroy();
+      var body = $('pvBody'), w = Math.min(body.clientWidth - 24, 900), dpr = Math.min(window.devicePixelRatio || 1, 2);
+      body.innerHTML = '';
+      for (var i = 1; i <= p.doc.numPages; i++) {
+        var page = await p.doc.getPage(i);
+        if (pv !== p) return;
+        var v1 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: w / v1.width * dpr });
+        var c = document.createElement('canvas');
+        c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+        c.style.width = Math.floor(vp.width / dpr) + 'px'; c.setAttribute('aria-label', T('Strona {n} z {z}', { n: i, z: p.doc.numPages }));
+        body.appendChild(c);
+        await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+      }
+    } catch (e) {
+      if (pv !== p) return;
+      $('pvBody').innerHTML = '<div class="pv-msg">' + esc(T('Nie udało się wyświetlić pliku na stronie. Prosimy otworzyć go w nowej karcie albo pobrać.')) + '</div>';
+    }
+  }
+  $('pvX').addEventListener('click', pvZamknij);
+  $('pvGet').addEventListener('click', function () { if (pv) pobierz(this, 'komplet', pv.id); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pv) pvZamknij(); });
 
   // ---------------- navigation ----------------
   var VIEWS = [['start', 'Start'], ['pracownicy', 'Pracownicy'], ['dokumenty', 'Dokumenty'], ['ksiegowosc', 'Księgowość'], ['zgloszenia', 'Kontakt z biurem'], ['firma', 'Dane firmy'], ['pomoc', 'Pomoc']];
@@ -256,8 +330,8 @@
     $('wCount').textContent = T('Pokazano {a} z {b}', { a: list.length, b: all.length }) + (cache.weryf ? ' · ' + T('Zgłoszenia przyjęte — w trakcie weryfikacji przez biuro') + ': ' + cache.weryf : '');
     box.innerHTML = list.length ? list.map(function (w) {
       var st = W_ST[w.status], pills = w.status === 'zatrudniony' ? TERM_ORDER.map(function (k) { return termPill(k, w.terminy[k]); }).join('') : '';
-      return row(esc(w.imie_nazwisko), [w.stanowisko, T(w.umowa), w.od && T('od') + ' ' + pl(w.od), w.status === 'w_trakcie' && w.etap && T(w.etap)].filter(Boolean).map(esc).join(' · '),
-        pillHtml(st[1], T(st[0])) + pills + btn('data-card="' + esc(w.id) + '"', T('Karta')));
+      return row(esc(w.imie_nazwisko), [w.stanowisko, T(w.umowa), w.od && T('od') + ' ' + pl(w.od), w.status === 'w_trakcie' && w.etap && !w.komplet && T(w.etap)].filter(Boolean).map(esc).join(' · '),
+        pillHtml(st[1], T(st[0])) + pills + (w.status === 'w_trakcie' && w.komplet ? kompletPill(w.komplet) + kompletBtns(w.komplet, w.imie_nazwisko, true) : '') + btn('data-card="' + esc(w.id) + '"', T('Karta')));
     }).join('') : empty(all.length ? T('Brak wyników — prosimy zmienić wyszukiwanie albo filtry.') : T('Biuro nie prowadzi jeszcze pracowników tej firmy. Pierwszą osobę można zgłosić przyciskiem powyżej.'));
   }
   LOADERS.pracownicy = function () {
@@ -298,7 +372,7 @@
 
     h += '<div class="pstep">' + esc(T('Dokumenty pracownika')) + '</div>';
     var docs = '';
-    if (d.komplet) docs += row(esc(T('Komplet dokumentów do umowy')), esc(T('przygotowany przez biuro (PDF)')), btn('data-get="komplet:' + esc(d.komplet.id) + '"', T('Pobierz')));
+    if (d.komplet) docs += row(esc(T('Komplet dokumentów do umowy')), esc(kompletOpis(d.komplet, d.komplet.nazwa)), kompletPill(d.komplet) + kompletBtns(d.komplet, p.imie_nazwisko));
     d.podpisy.forEach(function (x) { docs += row(esc(x.tytul), esc(T('podpisywanie przez internet')), pillHtml(x.podpisany ? 'p-ok' : 'p-amber', x.podpisany ? T('podpisany') : T('w trakcie podpisywania')) + btn('data-view="dokumenty"', T('Otwórz'))); });
     d.akta.forEach(function (x) { docs += row(esc(x.rodzaj || T('dokument z akt osobowych')), esc([x.czesc && T('akta osobowe, część') + ' ' + x.czesc, pl(x.data)].filter(Boolean).join(' · ')), btn('data-get="akta:' + esc(x.id) + '"', T('Pobierz'))); });
     h += docs || empty(T('Biuro nie udostępniło jeszcze dokumentów tego pracownika. Jeżeli potrzebują Państwo któregoś — prosimy napisać do biura.'));
@@ -340,8 +414,8 @@
     $('signed').innerHTML = signed.map(function (s) { return row(esc(s.d.tytul), esc(s.p.worker_name), pillHtml('p-ok', T('podpisany')) + btn('data-fin="' + esc(s.d.id) + ':' + esc(s.d.finalne[s.d.finalne.length - 1]) + '"', T('Pobierz'))); }).join('');
     if (!d) { $('docsRest').innerHTML = '<div class="box">' + empty(T('Ładowanie…')) + '</div>'; return; }
     var h = '';
-    if (d.komplety.length) h += '<div class="box"><h2>' + esc(T('Komplety dokumentów do wydruku')) + '</h2><p class="hint">' + esc(T('Dokumenty przygotowane przez biuro w jednym pliku. Komplet oznaczony „do podpisu” prosimy wydrukować, podpisać (pracownik i osoba reprezentująca firmę) i odesłać skan do biura.')) + '</p>' +
-      d.komplety.map(function (x) { return row(esc(x.pracownik), esc(x.nazwa), (x.do_podpisu ? pillHtml('p-amber', T('do podpisu')) : '') + btn('data-get="komplet:' + esc(x.id) + '"', T('Pobierz') + ' (PDF)')); }).join('') + '</div>';
+    if (d.komplety.length) h += '<div class="box"><h2>' + esc(T('Komplety dokumentów do wydruku')) + '</h2><p class="hint">' + esc(T('Dokumenty przygotowane przez biuro w jednym pliku — widoczne od razu po przygotowaniu, także przed wysłaniem do podpisu. Nowa wersja zastępuje poprzednią. Komplet wysłany do podpisu prosimy wydrukować, podpisać (pracownik i osoba reprezentująca firmę) i odesłać skan do biura.')) + '</p>' +
+      d.komplety.map(function (x) { return row(esc(x.pracownik), esc(kompletOpis(x, x.nazwa)), kompletPill(x) + kompletBtns(x, x.pracownik)); }).join('') + '</div>';
     h += '<div class="box"><h2>' + esc(T('Umowy z biurem')) + '</h2><p class="hint">' + esc(T('Umowy, aneksy i pełnomocnictwa zawarte z TD Consulting Group, które biuro udostępniło w profilu.')) + '</p>' +
       (d.umowy.length ? d.umowy.map(function (x) {
         return row(esc(T(UM[x.rodzaj] || UM.inne) + (x.podtyp ? ' — ' + x.podtyp : '')), esc([x.data_zawarcia && T('zawarta') + ' ' + pl(x.data_zawarcia), x.bezterminowa ? T('na czas nieokreślony') : x.obowiazuje_do && T('obowiązuje do') + ' ' + pl(x.obowiazuje_do)].filter(Boolean).join(' · ')), btn('data-get="umowa:' + esc(x.id) + '"', T('Pobierz')));
@@ -640,9 +714,10 @@
     dane: { kategoria: 'inne', rodzaj: 'dane_firmy', temat: 'Zmiana danych firmy' }, konto: { kategoria: 'inne', temat: 'Dostęp do profilu dla kolejnej osoby' },
   };
   $('app').addEventListener('click', function (e) {
-    var b = e.target.closest('[data-copy],[data-get],[data-card],[data-req],[data-again],[data-chpass],[data-fin],.tile[data-view],.box [data-view]');
+    var b = e.target.closest('[data-copy],[data-get],[data-pv],[data-card],[data-req],[data-again],[data-chpass],[data-fin],.tile[data-view],.box [data-view]');
     if (!b) return;
     if (b.hasAttribute('data-copy')) return copy(b);
+    if (b.hasAttribute('data-pv')) return podgladKompletu(b, b.getAttribute('data-pv'), T('Komplet dokumentów do umowy') + ' — ' + b.getAttribute('data-pvn'), b.getAttribute('data-pvo'));
     if (b.hasAttribute('data-get')) { var g = b.getAttribute('data-get').split(':'); return pobierz(b, g[0], g[1], g[2] ? +g[2] : undefined); }
     if (b.hasAttribute('data-card')) return openCard(b.getAttribute('data-card'));
     if (b.hasAttribute('data-req')) { var r = REQ[b.getAttribute('data-req')] || {}; return openRequest({ kategoria: r.kategoria, rodzaj: r.rodzaj, temat: r.temat ? T(r.temat) : '' }); }

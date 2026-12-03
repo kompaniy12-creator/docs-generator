@@ -2,7 +2,7 @@
 // Every new action: happy path, another firm's ids (IDOR -> 403 for a foreign NIP, 404 for a foreign
 // id), scope of service, limits. All data is fictional (memstore.ts).
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { biuroAkcja, jezykOf, klientAkcja, MAX_PLIK, mikrorachunek, okSciezka, rodzajPliku, sprawdzPlik, type Plik, type Staff, zakresOf } from "./portal.ts";
+import { biuroAkcja, jezykOf, klientAkcja, kompletStan, MAX_PLIK, mikrorachunek, naglowkiPdf, okSciezka, rodzajPliku, sprawdzPlik, type Plik, type Staff, zakresOf } from "./portal.ts";
 import { ID, KONTO_A, KONTO_B, memStore, NIP_A, NIP_B, NIP_C } from "./memstore.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -499,4 +499,130 @@ Deno.test("uprawnienia: zgłoszenia klientów — strona i jej funkcje wyłącza
   assert(adm.status !== 403 && adm.body.kod !== "wylaczone");
   // the client's own actions never look at any list
   assertEquals((await A(e, { action: "zgloszenia", nip: NIP_A })).status, 200);
+});
+
+// ---------------------------------------------------------------- komplet before the send, viewer
+const A6 = "umowa-zlecenie/2026-01-06/a6.pdf";
+function przygotowany(e: ReturnType<typeof env>, path = A6, nip = NIP_A) {
+  const w = e.db.workers.find((x) => x.id === ID.wA6)!;
+  w.payload.komplet = { path, filename: "komplet-sprawdzony.pdf", at: "2026-10-08T12:00:00.000Z" };
+  e.db.historia.push({ id: "44444444-0000-4000-8000-000000000006", created_at: "2026-10-08T12:00:00.000Z", doc_type: "umowa-zlecenie", title: "Umowa zlecenie — komplet", subject: "Taras Sprawdzony", filename: "komplet-sprawdzony.pdf", pdf_path: path, nip: null, znip: nip });
+  return w;
+}
+
+Deno.test("komplet: widoczny od „sprawdzone” (przed wysłaniem), ze stanem i datą; „nowe” nigdy", async () => {
+  const e = env(); przygotowany(e);
+  const dok = (await A(e, { action: "dokumenty", nip: NIP_A })).body;
+  const k6 = dok.komplety.find((x: Any) => x.id === ID.wA6);
+  assertEquals(k6, { id: ID.wA6, nazwa: "komplet-sprawdzony.pdf", stan: "przygotowany", przygotowano: "2026-10-08T12:00:00.000Z", wyslano: null, pracownik: "Taras Sprawdzony", do_podpisu: false });
+  assertEquals(dok.komplety.map((x: Any) => [x.id, x.stan]), [[ID.wA6, "przygotowany"], [ID.wA4, "wyslany"], [ID.wA1, "podpisany"]]);
+  assertEquals(dok.komplety.find((x: Any) => x.id === ID.wA4).wyslano, "2026-10-07T10:00:00.000Z");
+  assert(!JSON.stringify(dok.komplety).includes("a6.pdf") && !JSON.stringify(dok.komplety).includes("kadrowa@"));
+  assertEquals((await A(e, { action: "pracownik", nip: NIP_A, id: ID.wA6 })).body.dokumenty.komplet.stan, "przygotowany");
+  const lista = (await A(e, { action: "pracownicy", nip: NIP_A })).body.pracownicy;
+  assertEquals([lista.find((p: Any) => p.id === ID.wA6).komplet.stan, lista.find((p: Any) => p.id === ID.wA2).komplet], ["przygotowany", null]);
+  assertEquals((await A(e, { action: "pobierz", nip: NIP_A, zrodlo: "komplet", id: ID.wA6 })).status, 200);
+  // generated again after the send: the new version is not sent yet, the earlier send is still shown
+  const w4 = e.db.workers.find((x) => x.id === ID.wA4)!;
+  w4.payload.komplet.at = "2026-10-09T09:00:00.000Z";
+  e.db.historia.push({ id: "44444444-0000-4000-8000-000000000004", created_at: "2026-10-09T09:00:00.000Z", doc_type: "umowa-zlecenie", subject: "Andrii Próbny", pdf_path: w4.payload.komplet.path, nip: null, znip: NIP_A });
+  const k4 = (await A(e, { action: "dokumenty", nip: NIP_A })).body.komplety.find((x: Any) => x.id === ID.wA4);
+  assertEquals([k4.stan, k4.wyslano, k4.do_podpisu], ["przygotowany", "2026-10-07T10:00:00.000Z", false]);
+  // a submission still "nowe" shows nothing, even with a komplet in the history under the firm's NIP
+  const n = e.db.workers.find((x) => x.id === ID.wAnowe)!;
+  e.db.historia.push({ id: "44444444-0000-4000-8000-000000000007", created_at: "2026-10-08T00:00:00.000Z", doc_type: "umowa-zlecenie", subject: "x", pdf_path: n.payload.komplet.path, nip: null, znip: NIP_A });
+  assert(!JSON.stringify((await A(e, { action: "dokumenty", nip: NIP_A })).body).includes(ID.wAnowe));
+  for (const tryb of [undefined, "podglad"]) assertEquals((await A(e, { action: "pobierz", nip: NIP_A, zrodlo: "komplet", id: ID.wAnowe, tryb })).status, 404);
+});
+
+Deno.test("komplet przed wysłaniem: ścieżka musi być w historii TEJ firmy — podrobiona albo cudza -> 404 bez wpisu", async () => {
+  const e = env();
+  const w = e.db.workers.find((x) => x.id === ID.wA6)!;
+  // no history row at all; a path of another firm's komplet (in the history under NIP B); a path outside the bucket's form
+  for (const [path, hist] of [[A6, null], ["umowa-zlecenie/2026-01-03/b1.pdf", NIP_B], ["../akta-osobowe/x/skan.pdf", NIP_A]] as [string, string | null][]) {
+    w.payload.komplet = { path, filename: "x.pdf", at: "2026-10-08T12:00:00.000Z" };
+    if (hist) e.db.historia.push({ id: crypto.randomUUID(), created_at: "2026-10-08T12:00:00.000Z", doc_type: "umowa-zlecenie", subject: "x", pdf_path: path, nip: null, znip: hist });
+    assertEquals((await A(e, { action: "pracownik", nip: NIP_A, id: ID.wA6 })).body.dokumenty.komplet, null, path);
+    assert(!(await A(e, { action: "dokumenty", nip: NIP_A })).body.komplety.some((x: Any) => x.id === ID.wA6), path);
+    for (const tryb of [undefined, "podglad"]) assertEquals((await A(e, { action: "pobierz", nip: NIP_A, zrodlo: "komplet", id: ID.wA6, tryb })).status, 404, path);
+  }
+  assertEquals(e.db.log.length, 0);
+});
+
+Deno.test("podgląd kompletu: bajty PDF, wpis „podglad” w dzienniku; cudza firma, inne źródło, nie-PDF, podgląd biura -> odmowa", async () => {
+  const e = env(); przygotowany(e);
+  const o = await A(e, { action: "pobierz", nip: NIP_A, zrodlo: "komplet", id: ID.wA6, tryb: "podglad" });
+  assertEquals([o.status, o.body, o.plik!.nazwa, rodzajPliku(o.plik!.bytes)], [200, null, "komplet-sprawdzony.pdf", "pdf"]);
+  assertEquals(e.db.log.at(-1), { at: "2026-10-09T10:00:00.000Z", konto_id: KONTO_A.id, email: KONTO_A.email, akcja: "podglad", info: { nip: NIP_A, zrodlo: "komplet", id: ID.wA6 } });
+  // the download stays a link that downloads as a file, logged as "pobranie"
+  const p = await A(e, { action: "pobierz", nip: NIP_A, zrodlo: "komplet", id: ID.wA6 });
+  assert(p.body.url.includes("download=komplet-sprawdzony.pdf") && !p.plik);
+  assertEquals(e.db.log.map((l) => l.akcja), ["podglad", "pobranie"]);
+  const n = e.db.log.length;
+  // another firm's worker; another firm's NIP; another account; a made-up id
+  assertEquals((await A(e, { action: "pobierz", nip: NIP_A, zrodlo: "komplet", id: ID.wB1, tryb: "podglad" })).status, 404);
+  assertEquals((await A(e, { action: "pobierz", nip: NIP_B, zrodlo: "komplet", id: ID.wB1, tryb: "podglad" })).status, 403);
+  assertEquals((await A(e, { action: "pobierz", nip: NIP_B, zrodlo: "komplet", id: ID.wA6, tryb: "podglad" }, KONTO_B)).status, 404);
+  assertEquals((await A(e, { action: "pobierz", nip: NIP_A, zrodlo: "komplet", id: "11111111-0000-4000-8000-999999999999", tryb: "podglad" })).status, 404);
+  // only the komplet has a viewer
+  assertEquals((await A(e, { action: "pobierz", nip: NIP_A, zrodlo: "historia", id: ID.histA, tryb: "podglad" })).status, 400);
+  // bytes that are not a PDF (an HTML page put under the komplet's name) are never sent for the page
+  e.db.pliki.set(`portal-documents/${A6}`, new TextEncoder().encode("<html><script>alert(1)</script>"));
+  const h = await A(e, { action: "pobierz", nip: NIP_A, zrodlo: "komplet", id: ID.wA6, tryb: "podglad" });
+  assertEquals([h.status, h.plik], [415, undefined]);
+  e.db.pliki.delete(`portal-documents/${A6}`);
+  // a file over the limit is not read into the answer
+  e.db.pliki.set(`portal-documents/${A6}`, new Uint8Array(25 * 1024 * 1024 + 1));
+  assertEquals((await A(e, { action: "pobierz", nip: NIP_A, zrodlo: "komplet", id: ID.wA6, tryb: "podglad" })).status, 502);
+  // failed reads are logged too (they count against the hourly limit), marked with the reason
+  assertEquals(e.db.log.slice(n).map((l) => [l.akcja, l.info.blad]), [["podglad", "typ"], ["podglad", "odczyt"]]);
+  // the office's preview: no file, and "pobierz" is not one of its actions
+  assertEquals((await A(e, { action: "pobierz", nip: NIP_A, zrodlo: "komplet", id: ID.wA6, tryb: "podglad" }, { id: "", email: admin.email, nip: [NIP_A], nazwa: "podgląd" })).status, 403);
+  assertEquals((await biuroAkcja(e.d, admin, { action: "biuro_podglad", nip: NIP_A, akcja: { action: "pobierz", zrodlo: "komplet", id: ID.wA6, tryb: "podglad" } })).status, 400);
+  // a hidden HR scope: no komplet at all
+  e.db.klienci[NIP_A].baza.kadrowy = "";
+  e.db.pliki.delete(`portal-documents/${A6}`);
+  assertEquals((await A(e, { action: "pobierz", nip: NIP_A, zrodlo: "komplet", id: ID.wA6, tryb: "podglad" })).status, 404);
+});
+
+Deno.test("podgląd kompletu: osobny limit na godzinę", async () => {
+  const e = env(); przygotowany(e);
+  for (let i = 0; i < 120; i++) e.db.log.push({ at: "2026-10-09T09:30:00.000Z", konto_id: KONTO_A.id, akcja: "podglad", info: {} });
+  assertEquals((await A(e, { action: "pobierz", nip: NIP_A, zrodlo: "komplet", id: ID.wA6, tryb: "podglad" })).status, 429);
+  assertEquals((await A(e, { action: "pobierz", nip: NIP_A, zrodlo: "komplet", id: ID.wA6 })).status, 200);
+  e.tick(3600001);
+  assertEquals((await A(e, { action: "pobierz", nip: NIP_A, zrodlo: "komplet", id: ID.wA6, tryb: "podglad" })).status, 200);
+});
+
+Deno.test("podgląd kompletu: nieudane próby liczą się do limitu; komplet ZIP nie jest czytany", async () => {
+  const e = env(); przygotowany(e);
+  e.db.pliki.set(`portal-documents/${A6}`, new TextEncoder().encode("<html>"));
+  for (let i = 0; i < 120; i++) assertEquals((await A(e, { action: "pobierz", nip: NIP_A, zrodlo: "komplet", id: ID.wA6, tryb: "podglad" })).status, 415);
+  assertEquals((await A(e, { action: "pobierz", nip: NIP_A, zrodlo: "komplet", id: ID.wA6, tryb: "podglad" })).status, 429);
+  const e2 = env(); przygotowany(e2);
+  const w = e2.db.workers.find((x) => x.id === ID.wA6)!, zip = A6.replace(/\.pdf$/, ".zip");
+  w.payload.komplet.path = zip; e2.db.historia.find((h) => h.pdf_path === A6)!.pdf_path = zip;
+  let czytano = 0; const plik = e2.d.store.plik; e2.d.store.plik = (...a) => { czytano++; return plik(...a); };
+  assertEquals((await A(e2, { action: "pobierz", nip: NIP_A, zrodlo: "komplet", id: ID.wA6, tryb: "podglad" })).status, 415);
+  assertEquals(czytano, 0);
+});
+
+Deno.test("nagłówki pliku: inline do podglądu, attachment do pobrania, zawsze PDF i nosniff", () => {
+  const i = naglowkiPdf("Komplet — Taras \"x\"; ł.pdf", true), a = naglowkiPdf("komplet.pdf", false);
+  assertEquals([i["Content-Type"], i["X-Content-Type-Options"], i["Cache-Control"]], ["application/pdf", "nosniff", "no-store, private"]);
+  assertEquals(i["Content-Disposition"], "inline; filename=\"Komplet _ Taras _x__ _.pdf\"; filename*=UTF-8''Komplet%20%E2%80%94%20Taras%20%22x%22%3B%20%C5%82.pdf");
+  assert(a["Content-Disposition"].startsWith("attachment; filename=\"komplet.pdf\""));
+  assert(i["Content-Security-Policy"].includes("sandbox") && i["Content-Security-Policy"].includes("default-src 'none'"));
+  // nothing in the name can end the header or start another one
+  assert(!/[\r\n]/.test(naglowkiPdf("a\r\nSet-Cookie: x=1.pdf", true)["Content-Disposition"]));
+});
+
+Deno.test("stan kompletu z rekordu", () => {
+  const w = (status: string, p: Any) => ({ id: ID.wA6, status, payload: { komplet: { path: A6, filename: "k.pdf", ...p.k }, wyslano: p.w } });
+  assertEquals(kompletStan(w("sprawdzone", { k: { at: "2026-10-01T10:00:00Z" } })).stan, "przygotowany");
+  assertEquals(kompletStan(w("wyslane", { k: { at: "2026-10-01T10:00:00Z" }, w: [{ at: "2026-10-02T10:00:00Z" }, { at: "2026-10-01T11:00:00Z" }] })), { id: ID.wA6, nazwa: "k.pdf", stan: "wyslany", przygotowano: "2026-10-01T10:00:00.000Z", wyslano: "2026-10-02T10:00:00.000Z" });
+  assertEquals(kompletStan(w("wyslane", { k: {} })).stan, "wyslany"); // sent before the date was kept
+  assertEquals(kompletStan(w("wyslane", { k: { at: "2026-10-03T10:00:00Z" }, w: [{ at: "2026-10-02T10:00:00Z" }] })).stan, "przygotowany");
+  assertEquals(kompletStan(w("zatrudniony", { k: { at: "x" }, w: "nie lista" })), { id: ID.wA6, nazwa: "k.pdf", stan: "podpisany", przygotowano: null, wyslano: null });
+  assertEquals(kompletStan(w("archiwum", { k: {} })).stan, "podpisany");
 });
