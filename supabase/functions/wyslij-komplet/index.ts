@@ -115,6 +115,26 @@ Pozdrawiamy
 Dział kadr — TD Consulting Group`;
 }
 
+// The Telegram caption: replies to the bot never reach the portal (the shared bot is read by another program), so the
+// signed scans are asked for by e-mail — as a reply to the mail sent now, or to kadry@ when no mail went out.
+export function telegramText(worker: string, firma: string, typ: string, mailTo: string | null) {
+  const umowa = typ === "praca" ? "umowa o pracę" : "umowa zlecenie";
+  const jak = mailTo
+    ? `Ten sam komplet wysłaliśmy e-mailem na adres ${mailTo}. PODPISANE SKANY PROSIMY ODESŁAĆ E-MAILEM — klikając „Odpowiedz” na tamtą wiadomość i dołączając skany. Odpowiedzi tutaj, w Telegramie, nie trafiają do działu kadr.`
+    : "PODPISANE SKANY PROSIMY ODESŁAĆ E-MAILEM na adres kadry@td-group.pl. Odpowiedzi tutaj, w Telegramie, nie trafiają do działu kadr.";
+  return `Dzień dobry,
+
+w załączniku przesyłamy komplet dokumentów do zatrudnienia: ${worker} (${umowa})${firma ? ", " + firma : ""}.
+
+Prosimy wydrukować wszystkie dokumenty, podpisać je (pracownik oraz osoba reprezentująca firmę) i zeskanować wszystkie strony.
+
+${jak}
+
+Umowa musi być podpisana przed dopuszczeniem pracownika do pracy.
+
+Dział kadr — TD Consulting Group`;
+}
+
 Deno.serve(async (req) => {
   const origin = req.headers.get("Origin");
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(origin) });
@@ -215,7 +235,7 @@ Deno.serve(async (req) => {
         const fd = new FormData();
         fd.append("chat_id", contact.chat);
         // Telegram allows 1024 characters: whole paragraphs only, the request block always fits
-        fd.append("caption", text.split("\n\n").reduce((c, a) => (c.length + a.length + 2 <= 1000 ? (c ? c + "\n\n" : "") + a : c), ""));
+        fd.append("caption", telegramText(row.worker_name ?? "", p.z_nazwa ?? "", p.u_typ ?? "", mail === "ok" ? to : null).split("\n\n").reduce((c, a) => (c.length + a.length + 2 <= 1000 ? (c ? c + "\n\n" : "") + a : c), ""));
         fd.append("document", new Blob([pdf], { type: "application/pdf" }), filename);
         // the bot token is part of the URL and a network error's text carries the URL: never log it as it is
         try {
