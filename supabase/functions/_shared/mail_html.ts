@@ -17,6 +17,9 @@ export const KOLOR = { navy: "#1B3F7F", navyD: "#15315F", green: "#1FA84B", gree
 // (no quotes: the value goes into style attributes)
 export const FONT = "-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif";
 export const LOGO_CID = "logo-td@td-group.pl";
+// the privacy notice, linked from every mail (owner, 2026-12-03)
+export const RODO_URL = "https://docgenerator.td-group.pl/rodo.html";
+export const RODO_TEKST = "Informacja o przetwarzaniu danych osobowych (RODO): " + RODO_URL;
 export const FIRMA = "TD CONSULTING GROUP sp. z o.o. · ul. Stanisława Taczaka 24/301, 61-819 Poznań · KRS 0001136960 · NIP 7831916366";
 export const KADRY = "kadry@td-group.pl";
 
@@ -94,7 +97,7 @@ ${o.zajawka ? h`<div style="display:none;max-height:0;overflow:hidden;mso-hide:a
 ${o.tresc}
 </td></tr>
 <tr><td class="td-stopka" align="center" bgcolor="#F7F9FC" style="background:#F7F9FC;padding:16px 32px 18px;border-top:1px solid ${KOLOR.linia};border-radius:0 0 12px 12px;font-family:${FONT};font-size:12px;line-height:1.6;color:${KOLOR.szary}">
-${FIRMA}<br>Kontakt: <a href="mailto:${KADRY}" style="color:${KOLOR.szary};text-decoration:underline">${KADRY}</a>
+${FIRMA}<br>Kontakt: <a href="mailto:${KADRY}" style="color:${KOLOR.szary};text-decoration:underline">${KADRY}</a> · <a href="${RODO_URL}" style="color:${KOLOR.szary};text-decoration:underline">Informacja o przetwarzaniu danych (RODO)</a>
 </td></tr>
 </table></td></tr></table>
 </body></html>`.s;

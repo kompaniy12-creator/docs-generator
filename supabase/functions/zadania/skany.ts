@@ -23,7 +23,7 @@
 //      returned as specs; the run creates, renames and closes them with its other system tasks.
 // No personal data goes to Telegram: task titles name the firm, never the worker (the rule of the `zadania` run).
 
-import { blok, h, ukladMaila } from "../_shared/mail_html.ts";
+import { blok, h, ukladMaila, RODO_TEKST } from "../_shared/mail_html.ts";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;
@@ -137,7 +137,9 @@ Umowa musi być podpisana przed dopuszczeniem pracownika do pracy.
 Jeżeli skany zostały już wysłane, dziękujemy i prosimy zignorować tę wiadomość. Gdyby brakowało dokumentów, wystarczy odpowiedzieć — prześlemy je ponownie.${n >= PRZYPOMNIENIA_MAX ? "\n\nTo ostatnie automatyczne przypomnienie." : ""}
 
 Pozdrawiamy
-Dział kadr — TD Consulting Group`;
+Dział kadr — TD Consulting Group
+
+${RODO_TEKST}`;
   const html = ukladMaila({
     tytul: temat,
     zajawka: "Przypomnienie: prosimy o odesłanie podpisanych skanów dokumentów do zatrudnienia.",

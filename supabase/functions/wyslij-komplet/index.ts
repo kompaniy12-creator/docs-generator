@@ -14,7 +14,7 @@
 import nodemailer from "npm:nodemailer@6.9.14";
 import { loadKlienci, okMail } from "../_shared/klienci.ts";
 import { zRejestrem } from "../_shared/maile.ts";
-import { blok, h, LOGO_ZALACZNIK, ukladMaila } from "../_shared/mail_html.ts";
+import { blok, h, LOGO_ZALACZNIK, ukladMaila, RODO_TEKST } from "../_shared/mail_html.ts";
 import { kluczAkcji, mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -113,7 +113,9 @@ Dlaczego to ważne: umowa musi być podpisana przed dopuszczeniem pracownika do 
 Dopóki skany do nas nie wpłyną, będziemy co kilka dni przypominać o nich w tym wątku. Jeżeli dokumenty zostały już odesłane inną drogą, prosimy o krótką informację w odpowiedzi.
 
 Pozdrawiamy
-Dział kadr — TD Consulting Group`;
+Dział kadr — TD Consulting Group
+
+${RODO_TEKST}`;
 }
 
 // The same mail as HTML (the text above stays its plain-text part and the registry's record): same wording, laid out.
