@@ -203,11 +203,13 @@
     var placa = $('u_minimalna').checked ? 'minimalna ustawowa' : val('u_stawka') ? val('u_stawka') + ' zł brutto ' + (praca || val('u_jedn') === 'mies' ? 'miesięcznie' : 'za godzinę') : '';
     var adres = function (p) { return [[val(p + 'ulica'), val(p + 'nrdom') + (val(p + 'nrmiesz') ? '/' + val(p + 'nrmiesz') : '')].join(' ').trim(), (val(p + 'kod') + ' ' + val(p + 'miejscowosc')).trim()].filter(Boolean).join(', '); };
     var rodz = !$('r_has').checked ? 0 : 1 + $('rodzinaExtra').children.length;
+    var Z = window.ZusTermin, zt = Z.termin(val('u_od')), zus = A.zus();
+    var zusWiersz = zt ? ['Zgłoszenie do ZUS', 'do ' + Z.plData(zt) + (!zus.stan ? '' : zus.stan.stan === 'po_terminie' ? ' — termin minął' : ' — krótki termin')] : null;
     var cz = [
       [1, 'Firma', [['Nazwa', val('z_nazwa')], ['Adres', [val('z_ulica'), val('z_miasto')].filter(Boolean).join(', ')], ['NIP', nip() || kadry], ['E-mail', A.emailZnany() ? 'zapisany w biurze' : val('z_email')]]],
       [2, 'Umowa', [['Rodzaj', praca ? 'umowa o pracę' : 'umowa zlecenie'], ['Obywatelstwo', val('p_obywatelstwo')], [praca ? 'Stanowisko' : 'Zakres czynności', val('u_stanowisko') || kadry], ['Miejsce', val('u_miejsce') || kadry],
-        ['Od', dzien('u_od') || kadry], ['Do', $('u_bezterminowo').checked ? 'bezterminowo' : dzien('u_do')], ['Wynagrodzenie', placa || kadry],
-        praca ? ['Wymiar', val('u_wymiar')] : ['Godziny', $('u_godziny_zmienne').checked ? 'zmienne, podawane co miesiąc' : val('u_godziny') + ' miesięcznie']]],
+        ['Od', dzien('u_od') || kadry]].concat(zusWiersz ? [zusWiersz] : [], [['Do', $('u_bezterminowo').checked ? 'bezterminowo' : dzien('u_do')], ['Wynagrodzenie', placa || kadry],
+        praca ? ['Wymiar', val('u_wymiar')] : ['Godziny', $('u_godziny_zmienne').checked ? 'zmienne, podawane co miesiąc' : val('u_godziny') + ' miesięcznie']])],
       [3, 'Dokumenty', [['Dodane', dok.join('; ')]]],
       [4, 'Pracownik', [['Imię i nazwisko', val('p_imiona') + ' ' + val('p_nazwisko')], ['PESEL', $('p_nopesel').checked ? 'brak' : val('p_pesel')], ['Urodzenie', dzien('p_dataur') + ', ' + val('p_miejsceur')], ['Dokument', val('p_doc_typ') + ' ' + val('p_dowod')]]],
       [5, 'Adres', [['Zamieszkanie', adres('a_')], ['Zameldowanie', $('m_same').checked ? 'taki sam' : adres('m_') || kadry]]],
@@ -215,6 +217,15 @@
     ];
     var w = $('podsumowanie'); w.textContent = '';
     var el = function (t, txt, kl) { var x = document.createElement(t); if (txt != null) x.textContent = txt; if (kl) x.className = kl; return x; };
+    // the ZUS deadline warning again, with what the client confirmed on the Umowa step
+    if (zus.tekst) {
+      var uw = el('div', null, 'zus-uw'), kon = el('p', zus.tekst.kontakt), a = el('a', Z.MAIL);
+      a.href = 'mailto:' + Z.MAIL; kon.appendChild(a); kon.appendChild(document.createTextNode('.'));
+      uw.appendChild(el('b', zus.tekst.tytul)); uw.appendChild(el('p', zus.tekst.tekst)); uw.appendChild(kon);
+      uw.appendChild(el('p', zus.potwierdzono ? '✓ Potwierdzono: ' + Z.POTWIERDZENIE + '.' : 'Brak potwierdzenia — wróć do kroku „Umowa”.'));
+      uw.lastChild.style.fontWeight = '600';
+      w.appendChild(uw);
+    }
     cz.forEach(function (c) {
       var s = el('div', null, 'podsum'), g = el('div', null, 'podsum-g'), b = el('button', 'Zmień', 'lacze'), dl = el('dl');
       b.type = 'button'; b.dataset.zmien = c[0]; b.setAttribute('aria-label', 'Zmień: ' + c[1]);

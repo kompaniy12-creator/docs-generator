@@ -182,6 +182,14 @@
   .podsum dl{margin:4px 0 0;display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 14px;font-size:14.5px}
   .podsum dt{color:#5b6779}.podsum dd{margin:0;overflow-wrap:anywhere}
   .podsum dd.brak{color:#7a5200}
+  /* ZUS registration deadline (zus-termin.js): a warning in the same amber as the 800+ note, not an error */
+  .zus-uw{margin:0 0 16px;padding:12px 14px;background:#fffbeb;border:1px solid #fde68a;border-left:4px solid #d97706;border-radius:10px;font-size:14px;color:#78350f}
+  .zus-uw[hidden]{display:none}
+  .zus-uw b{display:block;font-size:15px;margin:0 0 4px;color:#7c2d12}
+  .zus-uw p{margin:0 0 6px}
+  .zus-uw a{color:#7c2d12;font-weight:600}
+  .zus-uw .check-row{color:#78350f;font-weight:600;margin-top:6px;padding-bottom:0}
+  .podsum .zus-uw{margin:4px 0 14px}
   .ai-btn{display:none}
   @keyframes wejscie{from{opacity:.35;transform:translateY(8px)}to{opacity:1;transform:none}}
   @media (max-width:420px){.krok{padding:18px 16px}.files li{padding:4px 4px 4px 10px}}
@@ -298,6 +306,13 @@
         <div class="field" style="display:flex;align-items:flex-end">
           <label class="check-row"><input type="checkbox" id="u_bezterminowo" name="u_bezterminowo" /> Bezterminowo (na czas nieokreślony)</label>
         </div>
+      </div>
+      <div class="zus-uw" id="zusUw" role="status" hidden>
+        <b id="zusTytul"></b>
+        <p id="zusTekst"></p>
+        <p><span id="zusKontakt"></span><a href="mailto:kadry@td-group.pl">kadry@td-group.pl</a>.</p>
+        <label class="check-row"><input type="checkbox" id="zus_potw" /> <span id="zusPotwTxt"></span></label>
+        <span class="err" data-for="zus_potw"></span>
       </div>
       <div class="field" data-typ="praca" id="u_rodzaj_box">
         <label for="u_rodzaj">Rodzaj umowy o pracę</label>
@@ -598,7 +613,9 @@
 <script src="stawki.js?v=2"></script>
 <script src="urzedy.js"></script>
 <script src="obywatelstwo.js?v=1"></script>
-<script src="formularz-pracownika.js?v=12"></script>
-<script src="formularz-kroki.js?v=1"></script>
+<script src="ksieg-terminy.js?v=2"></script>
+<script src="zus-termin.js?v=1"></script>
+<script src="formularz-pracownika.js?v=13"></script>
+<script src="formularz-kroki.js?v=2"></script>
 </body>
 </html>

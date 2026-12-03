@@ -158,3 +158,28 @@ test('telefon zapisany jak w formularzu (telNorm); stary numer z importu zostaje
   assert.deepEqual(s.bledy, {});
   assert.deepEqual(Z.roznica(stary, s.po).zmiany, { p_nfz: 'Śląski OW NFZ' });
 });
+
+test('umowa: termin zgłoszenia do ZUS z u_od, oznaczenie po terminie / krótki termin, potwierdzenie klienta (tylko podgląd)', () => {
+  const zegar = K.teraz;
+  try {
+    K.teraz = () => new Date('2026-12-03T12:00:00+01:00');
+    // u_od 2026-12-08 -> deadline 15.12.2026, plenty of time: no mark
+    let h = K.blokHTML(K.BLOK.umowa, ZLECENIE, false, 't');
+    assert.match(h, /Zgłoszenie do ZUS \(7 dni od rozpoczęcia\)<\/dt><dd>do 15\.12\.2026<\/dd>/);
+    // u_od 2026-11-20 -> 27.11.2026 passed; the client's acknowledgment shown
+    const p = Object.assign({}, ZLECENIE, { u_od: '2026-11-20', zus_termin: '2026-11-27', zus_ostrzezenie: 'po_terminie', zus_potwierdzono: '2026-12-03T10:15:00.000Z' });
+    h = K.blokHTML(K.BLOK.umowa, p, false, 't');
+    assert.match(h, /do 27\.11\.2026 <span class="pill zus-po">termin minął<\/span>/);
+    assert.match(h, /Ostrzeżenie ZUS w formularzu<\/dt><dd>po terminie \(termin 27\.11\.2026\) — klient potwierdził, że odpowiedzialność za termin ponosi pracodawca, 03\.12\.2026 11:15/);
+    // u_od 2026-11-26 -> 03.12.2026 today at 12:00: 5 office hours left
+    h = K.blokHTML(K.BLOK.umowa, Object.assign({}, ZLECENIE, { u_od: '2026-11-26' }), false, 't');
+    assert.match(h, /do 03\.12\.2026 <span class="pill do-uz">zostało mało czasu<\/span>/);
+    // an unknown warning value from the public form is not shown; no u_od, no row
+    assert.doesNotMatch(K.blokHTML(K.BLOK.umowa, Object.assign({}, p, { zus_ostrzezenie: '<b>x' }), false, 't'), /Ostrzeżenie ZUS|<b>x/);
+    assert.doesNotMatch(K.blokHTML(K.BLOK.umowa, Object.assign({}, ZLECENIE, { u_od: '' }), false, 't'), /Zgłoszenie do ZUS/);
+    // the ZUS keys are not edited from the card: not among the block's fields, an edit leaves them out
+    assert.ok(!K.BLOK.umowa.pola.some((k) => /^zus_/.test(k)));
+    const z = K.zbierz('umowa', Object.assign(wejscie('umowa', p), { u_stawka: '31,40', zus_ostrzezenie: 'x', zus_termin: '2030-01-01' }), p);
+    assert.ok(!Object.keys(z.po).some((k) => /^zus_/.test(k)));
+  } finally { K.teraz = zegar; }
+});

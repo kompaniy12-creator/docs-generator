@@ -496,6 +496,30 @@
   window.Stawki.ready.then(updatePay);
   applyTyp();
 
+  // ---------------- ZUS registration deadline (zus-termin.js) ----------------
+  // A start date whose registration deadline has passed or is close: the client is warned and must tick that the
+  // deadline is the employer's. The tick holds for the warning it was given for (state + deadline date); when the date
+  // or the state changes it is cleared. Sent as zus_termin / zus_ostrzezenie / zus_potwierdzono (collect()).
+  var ZUS = window.ZusTermin, zusPotw = { czas: '', dla: '' };
+  function zusOdswiez() {
+    var st = ZUS.stan($('u_od').value, new Date()), t = ZUS.tekst(st), klucz = t ? st.stan + '|' + st.termin : '';
+    if (zusPotw.dla !== klucz) zusPotw = { czas: '', dla: '' };
+    $('zusUw').hidden = !t;
+    $('zus_potw').checked = !!zusPotw.czas;
+    if (t) { $('zusTytul').textContent = t.tytul; $('zusTekst').textContent = t.tekst; $('zusKontakt').textContent = t.kontakt; }
+    if (!t || zusPotw.czas) clearErr($('zus_potw'));
+    return t ? st : null; // null: no warning
+  }
+  $('zusPotwTxt').textContent = ZUS.POTWIERDZENIE;
+  $('zus_potw').addEventListener('change', function () {
+    var st = ZUS.stan($('u_od').value, new Date()); // read before zusOdswiez(), which sets the box from zusPotw
+    zusPotw = this.checked && ZUS.tekst(st) ? { czas: new Date().toISOString(), dla: st.stan + '|' + st.termin } : { czas: '', dla: '' };
+    zusOdswiez();
+  });
+  ['input', 'change'].forEach(function (e) { $('u_od').addEventListener(e, zusOdswiez); });
+  setInterval(zusOdswiez, 60000); // a form left open: the state follows the clock
+  zusOdswiez();
+
   $('p_gotowka').addEventListener('change', function () {
     var konto = $('p_konto');
     konto.disabled = this.checked;
@@ -688,6 +712,8 @@
         if ($('u_rodzaj').value === 'okreslony' && mies > 33) { setErr(uDo, 'Umowa na czas określony nie może przekraczać 33 miesięcy'); problems.push(uDo); }
       }
     }
+    // a late or close ZUS registration: the client's acknowledgment is needed to go on
+    if (zusOdswiez() && !zusPotw.czas) { setErr($('zus_potw'), 'Zaznacz, że rozumiesz ostrzeżenie o terminie zgłoszenia do ZUS.'); problems.push($('zus_potw')); }
     var stawka = $('u_stawka');
     // the wage is required: an amount, or the statutory minimum ticked
     if (!stawka.value.trim() && !$('u_minimalna').checked) { setErr(stawka, typ === 'praca' ? 'Podaj wynagrodzenie miesięczne albo zaznacz minimalne wynagrodzenie' : 'Podaj stawkę albo zaznacz minimalną stawkę godzinową'); problems.push(stawka); }
@@ -759,7 +785,7 @@
       });
       var zam = zamowienie('praca');
       sessionStorage.setItem(SZKIC, JSON.stringify({
-        f: f, ch: ch, krok: window.FormKroki ? window.FormKroki.krok() : 1, emailHint: emailHint, emailInny: emailInny, zam: zam ? zam.k : (catEls.praca.querySelector('input[data-z=zamow]').checked ? '' : null), sami: samiPowiadomia('praca'),
+        f: f, ch: ch, zus: zusPotw, krok: window.FormKroki ? window.FormKroki.krok() : 1, emailHint: emailHint, emailInny: emailInny, zam: zam ? zam.k : (catEls.praca.querySelector('input[data-z=zamow]').checked ? '' : null), sami: samiPowiadomia('praca'),
         jak: !!form.querySelector('#rodzinaBlock > .field input[data-jak-prac]:checked'),
         rodz: Array.prototype.map.call($('rodzinaExtra').children, function (el) {
           var m = { _jak: !!el.querySelector('input[data-jak-prac]:checked') };
@@ -796,6 +822,8 @@
       var rd = d.zam && pr.querySelector('.doc-zamow-opts input[value="' + String(d.zam).replace(/[^a-z_]/g, '') + '"]'); if (rd) rd.checked = true;
     } else if (d.sami) pr.querySelector('input[data-z=sami]').checked = true;
     applyTyp(); syncRequired();
+    if (d.zus && typeof d.zus.czas === 'string' && /^(\d{4}-\d{2}-\d{2}T|$)/.test(d.zus.czas) && typeof d.zus.dla === 'string') zusPotw = { czas: d.zus.czas, dla: d.zus.dla };
+    zusOdswiez(); // a tick given for another date or state is dropped here
     przywrocony = Number(d.krok) || 1;
     if (przywrocony > 2) setAi('Przywrócono dane wpisane wcześniej w tej karcie. Pliki dokumentów trzeba dodać ponownie.', 'success');
   }
@@ -816,6 +844,7 @@
   window.FormApi = {
     validate: validate, clearErr: clearErr, setErr: setErr, missingRequiredDocs: missingRequiredDocs, odczytaj: odczytaj, nipValid: nipValid, catEls: catEls, docFiles: docFiles,
     DOC_CATS: DOC_CATS, catRequired: catRequired, catActive: catActive, renderCat: renderCat, bezPobytu: bezPobytu, zamowienie: zamowienie, samiPowiadomia: samiPowiadomia,
+    zus: function () { var st = zusOdswiez(); return { stan: st, tekst: ZUS.tekst(st), potwierdzono: zusPotw.czas }; },
     maPlikiDoOdczytu: function () { return aiSourceFiles().length > 0; }, emailZnany: function () { return !!emailHint && !emailInny; }, przywrocony: function () { return przywrocony; },
   };
 
@@ -839,6 +868,9 @@
     // fields hidden for the chosen contract type are disabled and absent above
     if (data.u_minimalna && data.u_typ === 'zlecenie') data.u_jedn = 'godz';
     if (data.u_typ === 'praca') { data.u_jedn = 'mies'; if (data.u_bezterminowo) data.u_rodzaj = 'nieokreslony'; }
+    // the ZUS deadline warning the client acknowledged (validate() has required the tick); no keys without a warning
+    var zs = zusOdswiez();
+    if (zs && zusPotw.czas) { data.zus_termin = zs.termin; data.zus_ostrzezenie = zs.stan; data.zus_potwierdzono = zusPotw.czas; }
     return data;
   }
 

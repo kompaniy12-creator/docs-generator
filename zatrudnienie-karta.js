@@ -51,6 +51,27 @@
     var m = (d2.getFullYear() - d1.getFullYear()) * 12 + (d2.getMonth() - d1.getMonth());
     return d2.getDate() > d1.getDate() ? m + 1 : m;
   }
+  // the ZUS registration deadline from u_od (zus-termin.js; absent in node unless loaded) and what the client confirmed
+  var ZT = root.ZusTermin || (typeof require === 'function' ? (function () { try { return require('./zus-termin.js'); } catch (e) { return null; } })() : null);
+  var ZUS_OSTRZ = { po_terminie: 'po terminie', krotki_termin: 'krótki termin (mniej niż dzień pracy biura)' };
+  function zusWiersze(p) {
+    var w = [], t = ZT && ZT.termin(str(p.u_od));
+    if (t) {
+      var s = ZT.stan(str(p.u_od), api.teraz()), znak = null;
+      // once Kontrola marks the registration as done (k_zus), the deadline no longer needs attention
+      if (p.k_zus) znak = null;
+      else if (s.stan === 'po_terminie') znak = ['zus-po', 'termin minął'];
+      else if (s.stan === 'krotki_termin') znak = ['do-uz', 'zostało mało czasu'];
+      w.push(['Zgłoszenie do ZUS (7 dni od rozpoczęcia)', 'do ' + plData(t) + (p.k_zus ? ' — zgłoszono (Kontrola)' : ''), false, znak]);
+    }
+    if (etyk(ZUS_OSTRZ, p.zus_ostrzezenie)) {
+      var kiedy = '';
+      if (typeof p.zus_potwierdzono === 'string' && !isNaN(Date.parse(p.zus_potwierdzono))) { var wz = ZT.warszawa(new Date(p.zus_potwierdzono)); kiedy = plData(wz.data) + ' ' + ('0' + Math.floor(wz.min / 60)).slice(-2) + ':' + ('0' + wz.min % 60).slice(-2); }
+      w.push(['Ostrzeżenie ZUS w formularzu', etyk(ZUS_OSTRZ, p.zus_ostrzezenie) + (isDate(p.zus_termin) ? ' (termin ' + plData(p.zus_termin) + ')' : '') +
+        ' — klient potwierdził, że odpowiedzialność za termin ponosi pracodawca' + (kiedy ? ', ' + kiedy : '')]);
+    }
+    return w;
+  }
   function cudzoziemiec(p) {
     var O = root.Obywatelstwo;
     return O ? O.cudzoziemiec(p.p_obywatelstwo) : !!str(p.p_obywatelstwo) && !/^(pol|pl$)/i.test(str(p.p_obywatelstwo));
@@ -166,6 +187,7 @@
         w.push([praca ? 'Stanowisko' : p.u_typ === 'zlecenie' ? 'Zakres czynności' : 'Stanowisko / zakres czynności', str(p.u_stanowisko), true]);
         w.push([praca ? 'Miejsce pracy' : 'Miejsce wykonywania', str(p.u_miejsce), true]);
         w.push(['Od dnia', plData(str(p.u_od)), true]);
+        w = w.concat(zusWiersze(p));
         w.push(['Do dnia', p.u_bezterminowo === true ? 'bezterminowo (czas nieokreślony)' : plData(str(p.u_do)), true]);
         w.push(['Wynagrodzenie', placa(p), true]);
         if (praca) w.push(['Wymiar czasu pracy', str(p.u_wymiar), true]);
@@ -241,6 +263,7 @@
   function wierszHTML(r) {
     var pustaWart = r[1] == null || r[1] === '';
     var v = pustaWart ? (r[2] ? '<span class="pill do-uz">' + KADRY + '</span>' : '<span class="nic">—</span>') : esc(r[1]);
+    if (r[3] && !pustaWart) v += ' <span class="pill ' + esc(r[3][0]) + '">' + esc(r[3][1]) + '</span>'; // [class, text] of a mark
     return '<div class="kv-r"><dt>' + esc(r[0]) + '</dt><dd>' + v + '</dd></div>';
   }
   function poleHTML(k, v, p, idp) {
@@ -372,7 +395,8 @@
   }
 
   var api = { BLOKI: BLOKI, BLOK: BLOK, F: F, ETYKIETY: ETYKIETY, KADRY: KADRY, TYP_LABEL: TYP_LABEL, typ: function (k) { return etyk(TYP_LABEL, k); }, widoczne: widoczne, blokHTML: blokHTML, zbierz: zbierz,
-    peselOk: peselOk, nipOk: nipOk, nrbOk: nrbOk, esc: esc, plData: plData };
+    peselOk: peselOk, nipOk: nipOk, nrbOk: nrbOk, esc: esc, plData: plData,
+    teraz: function () { return new Date(); } }; // the clock of the ZUS deadline mark (tests set a fixed one)
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.ZatrudnienieKarta = api;
 })(typeof window !== 'undefined' ? window : globalThis);
