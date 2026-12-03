@@ -8,7 +8,7 @@
 // POST { action: "test_mail" }  -> { ok } — verifies the SMTP login, sends nothing
 // POST { action: "info", id }
 //   -> { komplet, filename, email_zgloszenie, email_baza, telegram, mail_configured }
-// POST { action: "send", id, email?, mail: bool, telegram: bool }
+// POST { action: "send", id, email?, mail: bool, telegram: bool }   (the send log keeps the mail's Message-ID)
 //   -> { mail: "ok" | "skipped" | "not_configured" | "<error>", telegram: same, status }
 
 import nodemailer from "npm:nodemailer@6.9.14";
@@ -75,6 +75,15 @@ export const jedenAdres = (s: string) => s.length <= 254 && okMail(s) && !/[,;:<
 // may the address just used be kept as the firm's: the client's own, the base has none, not the office's mailbox
 export const doBazy = (to: string, zeZgloszenia: unknown, wBazie: string): boolean =>
   !wBazie && jedenAdres(to) && to.toLowerCase() === String(zeZgloszenia ?? "").trim().toLowerCase() && !/@td-group\.pl$/i.test(to);
+// scans recorded by `zadania` that belong to an older komplet file (they arrived before the current file was generated)
+// or are unreadable; with no generation time the scans are kept (zadania/skany.ts then counts every send as this file's)
+// deno-lint-ignore no-explicit-any
+export function skanyNieaktualne(p: any): boolean {
+  const s = p?.skany_wplynely;
+  if (!s) return false;
+  const sAt = Date.parse(String(s.at ?? "")), kAt = Date.parse(String(p?.komplet?.at ?? ""));
+  return isNaN(sAt) || (!isNaN(kAt) && sAt < kAt);
+}
 // the client's contact data from the client base (by NIP)
 async function clientContact(nip: string): Promise<{ email: string; chat: string }> {
   if (!/^\d{10}$/.test(nip)) return { email: "", chat: "" };
@@ -84,13 +93,23 @@ async function clientContact(nip: string): Promise<{ email: string; chat: string
   } catch (e) { console.error("klienci", e); return { email: "", chat: "" }; }
 }
 
-function messageText(worker: string, firma: string, typ: string) {
+// The request comes first: the client must send the signed scans back as a reply to THIS mail — the daily run of
+// `zadania` finds the reply in kadry@ by its In-Reply-To / References and reminds the client until it arrives.
+export function messageText(worker: string, firma: string, typ: string) {
   const umowa = typ === "praca" ? "umowa o pracę" : "umowa zlecenie";
   return `Dzień dobry,
 
 w załączniku przesyłamy komplet dokumentów do zatrudnienia: ${worker} (${umowa})${firma ? ", " + firma : ""}.
 
-Prosimy o wydrukowanie dokumentów, podpisanie ich przez pracownika oraz osobę reprezentującą firmę i odesłanie skanu podpisanego kompletu w odpowiedzi na tę wiadomość.
+PROSIMY O ODESŁANIE PODPISANYCH SKANÓW W ODPOWIEDZI NA TĘ WIADOMOŚĆ:
+1. Proszę wydrukować wszystkie dokumenty z załącznika.
+2. Dokumenty podpisuje pracownik oraz osoba reprezentująca firmę.
+3. Proszę zeskanować wszystkie strony (PDF albo czytelne zdjęcia).
+4. Proszę kliknąć „Odpowiedz” na tę wiadomość i dołączyć skany jako załączniki.
+
+Dlaczego to ważne: umowa musi być podpisana przed dopuszczeniem pracownika do pracy, a podpisane dokumenty pracodawca przechowuje w dokumentacji pracowniczej.
+
+Dopóki skany do nas nie wpłyną, będziemy co kilka dni przypominać o nich w tym wątku. Jeżeli dokumenty zostały już odesłane inną drogą, prosimy o krótką informację w odpowiedzi.
 
 Pozdrawiamy
 Dział kadr — TD Consulting Group`;
@@ -158,7 +177,7 @@ Deno.serve(async (req) => {
     const filename = String(komplet.filename || "komplet.pdf").replace(/[^A-Za-z0-9_.\-]+/g, "_").slice(0, 120) || "komplet.pdf";
     const text = messageText(row.worker_name ?? "", p.z_nazwa ?? "", p.u_typ ?? "");
 
-    let mail = "skipped", telegram = "skipped";
+    let mail = "skipped", telegram = "skipped", messageId: string | null = null, subject = "";
     const to = String((body.email ?? "").trim() || p.z_email || contact.email || "");
     // one recipient only: a single plain address (no lists, no display names), checked before anything is counted
     if (body.mail && SMTP_PASS && !jedenAdres(to)) return json({ error: "Podaj jeden poprawny adres e-mail klienta (bez przecinków i dodatkowych adresów).", kod: "adres" }, 400, origin);
@@ -171,8 +190,8 @@ Deno.serve(async (req) => {
       else {
         try {
           const tr = nodemailer.createTransport({ host: SMTP_HOST, port: SMTP_PORT, secure: true, auth: { user: SMTP_USER, pass: SMTP_PASS } });
-          const subject = `Dokumenty do podpisu — ${row.worker_name ?? ""}`;
-          await zRejestrem({
+          subject = `Dokumenty do podpisu — ${row.worker_name ?? ""}`;
+          const info = await zRejestrem({
             funkcja: "wyslij-komplet", rodzaj: "komplet", dzial: "kadry.zgloszenia", od: MAIL_FROM, do: to, udw: SMTP_USER, temat: subject, tekst: text,
             zalaczniki: [{ nazwa: filename, typ: "application/pdf", bytes: pdf }],
             nip: String(p.z_nip ?? "").replace(/\D/g, ""), klientNazwa: String(p.z_nazwa ?? ""), zgloszenia: [row.id], kto: me.email,
@@ -180,6 +199,9 @@ Deno.serve(async (req) => {
             from: MAIL_FROM, to, bcc: SMTP_USER, // a copy stays in the office mailbox
             subject, text, attachments: [{ filename, content: pdf, contentType: "application/pdf" }],
           }));
+          // the thread the reminders answer and the client's reply is matched by (zadania/skany.ts)
+          const mid = (info as { messageId?: unknown } | null)?.messageId;
+          messageId = typeof mid === "string" && /^<[^<>\s]{1,290}>$/.test(mid) ? mid : null;
           mail = "ok";
         } catch (e) {
           console.error("smtp", e);
@@ -192,7 +214,8 @@ Deno.serve(async (req) => {
       else {
         const fd = new FormData();
         fd.append("chat_id", contact.chat);
-        fd.append("caption", text.slice(0, 1000));
+        // Telegram allows 1024 characters: whole paragraphs only, the request block always fits
+        fd.append("caption", text.split("\n\n").reduce((c, a) => (c.length + a.length + 2 <= 1000 ? (c ? c + "\n\n" : "") + a : c), ""));
         fd.append("document", new Blob([pdf], { type: "application/pdf" }), filename);
         // the bot token is part of the URL and a network error's text carries the URL: never log it as it is
         try {
@@ -211,12 +234,16 @@ Deno.serve(async (req) => {
       const log = (Array.isArray(p.wyslano) ? p.wyslano : []).concat([{
         at: new Date().toISOString(), by: me.email,
         email: mail === "ok" ? to : null, telegram: telegram === "ok",
+        ...(mail === "ok" ? { message_id: messageId, temat: subject } : {}),
       }]);
+      // a new komplet by e-mail asks for new signatures: a pause of the reminders no longer applies, nor do scans of an
+      // OLDER komplet file; scans that came back for this very file stay (a re-send must not wipe a real arrival)
+      const zmiany: Record<string, unknown> = mail === "ok" ? { wyslano: log, przypomnienia_stop: null, ...(skanyNieaktualne(p) ? { skany_wplynely: null } : {}) } : { wyslano: log };
       // only the send log is merged into the record (zatrudnienie_payload_zmien): a field HR changed in the card while
       // this send was under way is not written back with the value read at the start
       const kto: Record<string, string> = /^[\x21-\x7e]{3,254}$/.test(me.email) ? { "x-portal-kto": me.email } : {};
       await (await db("rpc/zatrudnienie_payload_zmien", {
-        method: "POST", headers: kto, body: JSON.stringify({ p_id: row.id, p_zmiany: { wyslano: log }, p_oczekiwane: {} }),
+        method: "POST", headers: kto, body: JSON.stringify({ p_id: row.id, p_zmiany: zmiany, p_oczekiwane: {} }),
       })).body?.cancel();
       await (await db(`zatrudnienie_zgloszenia?id=eq.${row.id}`, {
         method: "PATCH", headers: kto, body: JSON.stringify({ status: "wyslane" }),

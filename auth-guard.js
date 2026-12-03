@@ -24,7 +24,7 @@
 
   // Speed only, no effect on access: open the connection to the backend and fetch the two shell scripts while the
   // session is being checked. They are still EXECUTED only after the check below, in the same order as before.
-  var SHELL_V = '3';
+  var SHELL_V = '4';
   try {
     [['preconnect', 'https://dpfxwkxpzqqjtmgqwozw.supabase.co', ''], ['preload', 'portal-theme.js?v=' + SHELL_V, 'script'], ['preload', 'portal-shell.js?v=' + SHELL_V, 'script']].forEach(function (x) {
       var l = document.createElement('link');

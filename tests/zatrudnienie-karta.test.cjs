@@ -231,3 +231,61 @@ test('komplet: otwierana tylko ścieżka z history.js; stan: wygenerowano, wysł
   h = K.kompletHTML(Object.assign({}, p, { komplet: Object.assign({}, komplet, { filename: '<img src=x>.pdf' }) }), '');
   assert.doesNotMatch(h, /<img/);
 });
+
+test('skany: czekamy, przypomnienia, wstrzymanie, skany wpłynęły, potwierdzenia z formularza', () => {
+  const stary = K.teraz;
+  K.teraz = () => new Date('2026-12-08T09:00:00Z');
+  try {
+    const komplet = { path: 'umowa-zlecenie/2026-12-03/ab12-cd34.pdf', filename: 'Umowa.pdf', at: '2026-12-03T08:00:00Z' };
+    const MID = '<komplet-1@td-group.pl>';
+    const wys = { at: '2026-12-03T09:00:00Z', by: 'kadry@example.com', email: 'biuro@example.com', telegram: false, message_id: MID, temat: 'Dokumenty do podpisu — Jan Testowy' };
+    let p = Object.assign({}, ZLECENIE, { komplet, wyslano: [wys] });
+    // an older submission: no confirmations, nothing about them
+    let h = K.kompletHTML(p, '', 'wyslane');
+    assert.doesNotMatch(h, /potwierdził/);
+    assert.match(h, /data-kstan="czekamy">czekamy — 5 dni od wysłania/);
+    assert.match(h, /data-kstan="przypomnienia">jeszcze nie wysłano/);
+    assert.match(h, /data-sact="wstrzymaj" data-upr="kadry\.dane\.edycja"/);
+    // reminders of this komplet mail only; a failed one counted apart
+    p = Object.assign({}, p, { przypomnienia_skany: [
+      { at: '2026-12-07T05:30:00Z', n: 1, do: 'biuro@example.com', komplet: MID, wynik: 'ok' },
+      { at: '2026-12-01T05:30:00Z', n: 1, do: 'biuro@example.com', komplet: '<stary@td-group.pl>', wynik: 'ok' },
+      { at: '2026-12-08T05:30:00Z', n: 2, do: 'biuro@example.com', komplet: MID, wynik: 'blad' }] });
+    h = K.kompletHTML(p, '', 'wyslane');
+    assert.match(h, /wysłane: 07\.12\.2026 06:30 <span class="nic">\(nieudane: 1\)/);
+    // paused
+    h = K.kompletHTML(Object.assign({}, p, { przypomnienia_stop: { at: '2026-12-08T08:00:00Z', by: 'kadry@example.com' } }), '', 'wyslane');
+    assert.match(h, /data-kstan="wstrzymane">Wstrzymane 08\.12\.2026 09:00 \(kadry@example\.com\)/);
+    assert.match(h, /data-sact="wznow"/); assert.doesNotMatch(h, /data-sact="wstrzymaj"/);
+    // Telegram only: no reminders, no button
+    h = K.kompletHTML(Object.assign({}, p, { wyslano: [{ at: wys.at, email: 'biuro@example.com', telegram: true }] }), '', 'wyslane');
+    assert.match(h, /nie są wysyłane — komplet nie poszedł e-mailem z portalu/); assert.doesNotMatch(h, /data-sact/);
+    // scans arrived: a link to the message in Poczta (only a uuid), no pause button
+    const sk = { at: '2026-12-08T07:00:00Z', wiadomosc: '33333333-0000-4000-8000-000000000003', zalaczniki: 2 };
+    h = K.kompletHTML(Object.assign({}, p, { skany_wplynely: sk }), '', 'wyslane');
+    assert.match(h, /data-kstan="skany">wpłynęły 08\.12\.2026 08:00 \(załączniki: 2\) — <a href="poczta\.html\?w=33333333-0000-4000-8000-000000000003"/);
+    assert.match(h, /Skany sprawdzone — podpisane, zatrudnij/); assert.doesNotMatch(h, /data-sact|data-kstan="czekamy"/);
+    h = K.kompletHTML(Object.assign({}, p, { skany_wplynely: Object.assign({}, sk, { wiadomosc: '"><script>' }) }), '', 'wyslane');
+    assert.doesNotMatch(h, /poczta\.html|<script/);
+    // not sent yet: no scans rows at all
+    assert.doesNotMatch(K.kompletHTML(Object.assign({}, ZLECENIE, { komplet }), '', 'sprawdzone'), /Skany od klienta|Przypomnienia/);
+    // the client's confirmations from the form, read-only, also before a komplet exists
+    const potw = { potw_skany: '2026-12-02T14:10:00Z', potw_rodo: '2026-12-02T14:10:00Z' };
+    h = K.kompletHTML(Object.assign({}, p, potw), '', 'wyslane');
+    assert.match(h, /Klient potwierdził w formularzu<\/dt><dd data-kstan="potw">odeśle podpisane skany w odpowiedzi na e-mail \(02\.12\.2026 15:10\)<br>zapoznał się z informacją o danych osobowych/);
+    assert.match(K.kompletHTML(Object.assign({}, ZLECENIE, potw), '', 'nowe'), /data-kstan="brak">[^]*data-kstan="potw"/);
+    // who checked the signatures
+    assert.match(K.kompletHTML(Object.assign({}, p, { podpisane_sprawdzil: { at: '2026-12-08T10:00:00Z', by: 'kadry@example.com' } }), '', 'zatrudniony'), /Podpisy sprawdził<\/dt><dd data-kstan="podpisane">kadry@example\.com, 08\.12\.2026 11:00/);
+  } finally { K.teraz = stary; }
+});
+
+test('edycja bloku nigdy nie zapisuje potwierdzeń z formularza ani stanu skanów', () => {
+  const p = Object.assign({}, ZLECENIE, { potw_skany: '2026-12-02T14:10:00Z', potw_rodo: '2026-12-02T14:10:00Z', skany_wplynely: { at: '2026-12-08T07:00:00Z' }, przypomnienia_stop: { at: 'x' } });
+  const chronione = ['potw_skany', 'potw_rodo', 'skany_wplynely', 'przypomnienia_skany', 'przypomnienia_stop', 'podpisane_sprawdzil'];
+  K.BLOKI.filter((b) => b.pola).forEach((b) => {
+    chronione.forEach((k) => assert.ok(!b.pola.includes(k), b.id + ' ma pole ' + k));
+    const z = K.zbierz(b.id, wejscie(b.id, p), p, []);
+    const d = Z.roznica(p, z.po);
+    chronione.forEach((k) => assert.ok(!(k in z.po) && !(k in d.zmiany), b.id + ' zapisuje ' + k));
+  });
+});

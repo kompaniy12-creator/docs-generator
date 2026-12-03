@@ -230,7 +230,7 @@
     '#psTabs .i{display:flex;align-items:center;justify-content:center;height:22px}',
     '.ps-item.on .ps-ico{background:rgba(255,255,255,.18)}',
     '.ps-badge{margin-left:auto;min-width:22px;padding:1px 7px;border-radius:999px;background:#dc2626;color:#fff;font-size:11.5px;font-weight:700;text-align:center}',
-    // checked but not yet sent to the client: amber, next to the red count of new ones
+    // documents not back signed yet (checked, or sent and waiting for the scans): amber, next to the red count of new ones
     '.ps-badge.ps-badge-zolty{background:#f59e0b;color:#3a2600}', '.ps-badge + .ps-badge{margin-left:4px}',
     '.ps-foot{margin-top:auto;padding-top:14px}',
     'button.ps-copy{width:100%;border:none;background:none;font-family:inherit;cursor:pointer;text-align:left}',
@@ -386,7 +386,7 @@
   function link(it, cls) {
     return '<a class="' + cls + '" href="' + it.href + '" data-href="' + it.href + '">' +
       (cls === 'ps-item' ? '<span class="ps-ico">' + ico(it.ico) + '</span>' + esc(it.text) : '<span class="i">' + ico(it.ico) + '</span>' + esc(it.short)) +
-      (it.badge ? '<span class="ps-badge" data-badge hidden title="Nowe zgłoszenia"></span><span class="ps-badge ps-badge-zolty" data-sbadge hidden title="Sprawdzone, dokumenty jeszcze nie wysłane"></span>' : '') + (it.tasks ? '<span class="ps-badge" data-tbadge hidden></span>' : '') + (it.href === 'poczta.html' ? '<span class="ps-badge" data-pbadge hidden></span>' : '') + '</a>';
+      (it.badge ? '<span class="ps-badge" data-badge hidden title="Nowe zgłoszenia"></span><span class="ps-badge ps-badge-zolty" data-sbadge hidden title="Dokumenty jeszcze nie wróciły podpisane: sprawdzone (nie wysłane) i wysłane (czekamy na skany albo skany do sprawdzenia)"></span>' : '') + (it.tasks ? '<span class="ps-badge" data-tbadge hidden></span>' : '') + (it.href === 'poczta.html' ? '<span class="ps-badge" data-pbadge hidden></span>' : '') + '</a>';
   }
   // the user's own order of modules (saved per browser); modules not in the saved list keep their place after it
   var ORDER_KEY = 'tdcg_menu_order';
@@ -427,7 +427,7 @@
       '<a class="ps-top" href="' + CRM_URL + '" target="_blank" rel="noopener" title="CRM — leady, sprawy, klienci (otwiera się w nowej karcie)">' + ico('📇') + ' CRM ↗</a>' +
       (mozeStrone('zadania.html') ? '<a class="ps-top" href="zadania.html" data-top="zadania.html">' + ico('✅') + ' Zadania<span class="ps-badge" data-tbadge hidden></span></a>' : '') +
       ((acc.has('kadry') || acc.has('onboarding')) && mozeStrone('poczta.html') ? '<a class="ps-top" href="poczta.html" data-top="poczta.html">' + ico('✉️') + ' Poczta<span class="ps-badge" data-pbadge hidden></span></a>' : '') +
-      (acc.has('kadry') && mozeStrone('zatrudnienie.html') ? '<a class="ps-top" href="zatrudnienie.html" data-top="zatrudnienie.html" title="Zgłoszenia pracowników: czerwone — nowe, żółte — sprawdzone, dokumenty jeszcze nie wysłane">' + ico('📥') + '<span class="ps-badge" data-badge hidden></span><span class="ps-badge ps-badge-zolty" data-sbadge hidden></span></a>' : '') +
+      (acc.has('kadry') && mozeStrone('zatrudnienie.html') ? '<a class="ps-top" href="zatrudnienie.html" data-top="zatrudnienie.html" title="Zgłoszenia pracowników: czerwone — nowe, żółte — dokumenty jeszcze nie wróciły podpisane (nie wysłane albo czekamy na skany)">' + ico('📥') + '<span class="ps-badge" data-badge hidden></span><span class="ps-badge ps-badge-zolty" data-sbadge hidden></span></a>' : '') +
       (user.admin ? '<a class="ps-top" href="dostep.html" data-top="dostep.html">' + ico('🔑') + ' Dostęp do portalu</a>' : '') +
       '<button type="button" class="ps-top" data-pt-open title="Wygląd — motywy, tło i kolory">' + ico('🎨') + '</button>' +
       '<div class="ps-menu"><button type="button" class="ps-top" id="psGear" aria-haspopup="true" aria-expanded="false" title="Ustawienia">' + ico('⚙️') + ' Ustawienia</button>' +
@@ -597,10 +597,10 @@
       if (r && !r.error) cntSet('b', n);
       show('data-badge', n);
     });
-    // checked, documents not sent yet (status sprawdzone): the amber reminder
+    // documents not back signed yet (status sprawdzone: not sent; wyslane: waiting for the scans or for the HR check): amber
     var s = cached === true ? cntGet('s') : null;
     if (s !== null) show('data-sbadge', s);
-    window.sb.from('zatrudnienie_zgloszenia').select('id', { count: 'exact', head: true }).eq('status', 'sprawdzone').then(function (r) {
+    window.sb.from('zatrudnienie_zgloszenia').select('id', { count: 'exact', head: true }).in('status', ['sprawdzone', 'wyslane']).then(function (r) {
       var n = r && !r.error ? r.count : 0;
       if (r && !r.error) cntSet('s', n);
       show('data-sbadge', n);

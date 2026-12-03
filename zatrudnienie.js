@@ -36,9 +36,9 @@
     document.querySelectorAll('#filters button').forEach(function (x) { x.classList.toggle('active', x === b); x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
     render();
   });
-  // 'Pokaż' in the reminder: the same as the filter 'Sprawdzone'
+  // 'Pokaż' in the reminder: the same as the filter 'Sprawdzone' / 'Wysłane'
   var nw = document.getElementById('niewyslane');
-  if (nw) nw.addEventListener('click', function (e) { if (e.target.closest('[data-pokaz-sprawdzone]')) document.querySelector('#filters [data-f="sprawdzone"]').click(); });
+  if (nw) nw.addEventListener('click', function (e) { if (e.target.closest('[data-pokaz-sprawdzone]')) document.querySelector('#filters [data-f="sprawdzone"]').click(); if (e.target.closest('[data-pokaz-wyslane]')) document.querySelector('#filters [data-f="wyslane"]').click(); });
   var qEl = document.getElementById('q');
   if (qEl) qEl.addEventListener('input', function () { q = qEl.value.toLowerCase().trim(); render(); });
 
@@ -59,10 +59,16 @@
       el.textContent = n[f] || 0;
     });
     // checked but not sent: a reminder above the list (the menu shows the same number in amber)
-    var w = document.getElementById('niewyslane'), ns = n.sprawdzone || 0;
+    // sent: waiting for the client's signed scans, or scans arrived and waiting for the HR check
+    var w = document.getElementById('niewyslane'), ns = n.sprawdzone || 0, czeka = 0, wplynely = 0;
+    rows.forEach(function (r) { if (r.status === 'wyslane') { if ((r.payload || {}).skany_wplynely) wplynely++; else czeka++; } });
     if (w) {
-      w.hidden = !ns;
-      w.innerHTML = ns ? '<b>⚠ Dokumenty nie zostały wysłane: ' + ns + ' ' + (ns === 1 ? 'zgłoszenie sprawdzone' : 'zgłoszenia sprawdzone') + '.</b> Wygeneruj komplet (jeśli go nie ma) i wyślij go klientowi do podpisu. <button type="button" data-pokaz-sprawdzone>Pokaż</button>' : '';
+      var linie = [];
+      if (ns) linie.push('<b>⚠ Dokumenty nie zostały wysłane: ' + ns + ' ' + (ns === 1 ? 'zgłoszenie sprawdzone' : 'zgłoszenia sprawdzone') + '.</b> Wygeneruj komplet (jeśli go nie ma) i wyślij go klientowi do podpisu. <button type="button" data-pokaz-sprawdzone>Pokaż</button>');
+      if (wplynely) linie.push('<b>📎 Skany wpłynęły: ' + wplynely + '.</b> Sprawdź podpisy i kliknij „Skany sprawdzone — podpisane, zatrudnij”. <button type="button" data-pokaz-wyslane>Pokaż</button>');
+      if (czeka) linie.push('Czekamy na podpisane skany od klienta: ' + czeka + '. <button type="button" data-pokaz-wyslane>Pokaż</button>');
+      w.hidden = !linie.length;
+      w.innerHTML = linie.join('<br>');
     }
   }
   function szukane(r) {
@@ -90,12 +96,12 @@
     html += '<div class="zb-lista" data-bloki>' + blokiHTML(r) + '</div>';
     var docs = Array.isArray(p.documents) && p.documents.length ? p.documents : (r.doc_paths || []);
     html += '<section class="zb subgroup" data-blok="dokumenty"><div class="zb-h"><h3>Dokumenty (' + docs.length + ')</h3></div><div class="docs" data-docs></div></section>';
-    html += K.kompletHTML(p, r._edycja);
+    html += K.kompletHTML(p, r._edycja, r.status);
     html += '<div class="actions">';
     html += '<button class="btn-gen" data-act="generuj" data-upr="kadry.komplet">' + esc(generujTekst(r)) + '</button>';
     if (r.status === 'nowe') html += '<button class="btn-rev" data-act="sprawdzone" data-upr="kadry.dane.edycja">✔ Oznacz jako sprawdzone</button>';
     html += '<button class="btn-send" data-act="wyslij" data-upr="kadry.zgloszenia.wyslij">📤 ' + (r.status === 'wyslane' ? 'Wyślij ponownie' : 'Wyślij klientowi do podpisu') + '</button>';
-    if (r.status === 'wyslane' || r.status === 'sprawdzone') html += '<button class="btn-rev" data-act="zatrudniony" data-upr="kadry.dane.edycja">✅ Podpisane — zatrudniony</button>';
+    if (r.status === 'wyslane' || r.status === 'sprawdzone') html += '<button class="btn-rev" data-act="zatrudniony" data-upr="kadry.dane.edycja">✅ Skany sprawdzone — podpisane, zatrudnij</button>';
     html += '<button class="btn-del" data-act="delete" data-upr="kadry.zgloszenia.usun">Usuń</button>';
     html += '</div>';
     return html;
@@ -116,18 +122,19 @@
   // the "Komplet dokumentów" block drawn again (r._edycja: a data change saved in this tab, kept until the page reloads)
   function odswiezKomplet(card, r) {
     var stary = card.querySelector('[data-komplet]'); if (!stary) return;
-    var tmp = document.createElement('div'); tmp.innerHTML = K.kompletHTML(r.payload || {}, r._edycja);
+    var tmp = document.createElement('div'); tmp.innerHTML = K.kompletHTML(r.payload || {}, r._edycja, r.status);
     stary.parentNode.replaceChild(tmp.firstChild, stary);
   }
-  // the komplet is generated in another tab (umowa-zlecenie.html) and the send log is written by wyslij-komplet: only
-  // these two keys are read again for the open cards, the rest of the record (maybe being edited) is left as it is
+  // the komplet is generated in another tab (umowa-zlecenie.html), the send log is written by wyslij-komplet and the
+  // scans' state by the daily run (zadania): only these keys are read again for the open cards, the rest of the record (maybe being edited) is left as it is
   async function dociagnijKomplet(lista) {
     if (!lista.length || !window.sb) return;
-    var res = await window.sb.from(TABLE).select('id, komplet:payload->komplet, wyslano:payload->wyslano').in('id', lista.map(function (r) { return r.id; }));
+    var res = await window.sb.from(TABLE).select('id, komplet:payload->komplet, wyslano:payload->wyslano, skany_wplynely:payload->skany_wplynely, przypomnienia_skany:payload->przypomnienia_skany, przypomnienia_stop:payload->przypomnienia_stop').in('id', lista.map(function (r) { return r.id; }));
     if (res.error || !res.data) return;
     res.data.forEach(function (x) {
       var r = rows.find(function (y) { return y.id === x.id; }); if (!r) return;
-      r.payload = Object.assign({}, r.payload || {}, { komplet: x.komplet || null, wyslano: x.wyslano || [] });
+      r.payload = Object.assign({}, r.payload || {}, { komplet: x.komplet || null, wyslano: x.wyslano || [], skany_wplynely: x.skany_wplynely || null,
+        przypomnienia_skany: x.przypomnienia_skany || [], przypomnienia_stop: x.przypomnienia_stop || null });
       var card = document.getElementById('z-' + r.id); if (card) odswiezKomplet(card, r);
     });
   }
@@ -269,6 +276,7 @@
       head.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
       card.querySelector('.detail').addEventListener('click', function (ev) {
         var b = ev.target.closest('[data-kact]'); if (b && !b.disabled) kompletOtworz(r, b.getAttribute('data-kact'), !!b.closest('.send-box'));
+        var sb = ev.target.closest('[data-sact]'); if (sb && !sb.disabled) przypomnieniaStop(card, r, sb);
       });
       card.querySelectorAll('[data-act]').forEach(function (btn) {
         btn.addEventListener('click', function (ev) { ev.stopPropagation(); onAction(r, btn.getAttribute('data-act'), card); });
@@ -460,6 +468,24 @@
     });
   }
 
+  async function mojEmail() {
+    try { var s = await window.sb.auth.getSession(); return String((s && s.data && s.data.session && s.data.session.user && s.data.session.user.email) || '').toLowerCase(); } catch (e) { return ''; }
+  }
+  // "Wstrzymaj przypomnienia" / "Wznów": one payload key; the daily run (zadania) reads it before every reminder
+  async function przypomnieniaStop(card, r, btn) {
+    if (!uprMoze('kadry.dane.edycja')) return toast(uprKom('kadry.dane.edycja'));
+    var stop = btn.getAttribute('data-sact') === 'wstrzymaj';
+    if (stop && !confirm('Wstrzymać automatyczne przypomnienia do klienta o podpisanych skanach?\n\n' + (r.worker_name || '') + '\nZadanie dla kadr zostaje — skany trzeba nadal odebrać i sprawdzić.')) return;
+    btn.disabled = true;
+    var p = r.payload || {}, przed = p.przypomnienia_stop || null;
+    try {
+      var w = await window.ZatrudnienieZapis.zapisz(window.sb, r.id, { przypomnienia_stop: stop ? { at: new Date().toISOString(), by: await mojEmail() } : null }, { przypomnienia_stop: przed }, {});
+      r.payload = w.payload || Object.assign({}, p, { przypomnienia_stop: stop ? {} : null });
+      odswiezKomplet(card, r);
+      toast(stop ? 'Przypomnienia do klienta wstrzymane.' : 'Przypomnienia do klienta wznowione.');
+    } catch (e) { btn.disabled = false; toast('Błąd: ' + e.message, 5000); }
+  }
+
   async function onAction(r, act, card) {
     if (act === 'generuj') {
       // hand the submission off to the umowa-zlecenie generator, prefilled.
@@ -485,7 +511,11 @@
     }
     if (act === 'wyslij') return openSend(r, card);
     if (act === 'zatrudniony') {
-      if (!confirm('Potwierdzasz, że komplet wrócił podpisany?\n\n' + (r.worker_name || '') + ' przejdzie do rejestru pracowników, a portal zacznie pilnować terminów (ZUS, urząd pracy, dokumenty, koniec umowy).')) return;
+      if (!confirm('Potwierdzasz, że sprawdziłeś(-aś) podpisane skany?\n\n' + (r.worker_name || '') + '\n– skany wszystkich stron kompletu wróciły od klienta,\n– są podpisy pracownika i osoby reprezentującej firmę.\n\nOsoba przejdzie do rejestru pracowników, a portal zacznie pilnować terminów (ZUS, urząd pracy, dokumenty, koniec umowy). Zapiszemy, kto i kiedy sprawdził.')) return;
+      // who checked and when, in the record (the change log keeps it too), before the status moves on
+      var kto = await mojEmail();
+      try { await window.ZatrudnienieZapis.zapisz(window.sb, r.id, { podpisane_sprawdzil: { at: new Date().toISOString(), by: kto } }, {}, {}); }
+      catch (e) { return toast('Błąd: ' + e.message, 5000); }
       var z = await window.sb.from(TABLE).update({ status: 'zatrudniony' }).eq('id', r.id);
       if (z.error) return toast('Błąd: ' + z.error.message);
       rows = rows.filter(function (x) { return x.id !== r.id; });

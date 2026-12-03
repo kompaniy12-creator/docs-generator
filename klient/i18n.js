@@ -3,6 +3,7 @@
    Polish legal terms and names of documents stay Polish on purpose. */
 window.KLIENT_I18N = {
   ru: {
+    "Prosimy wydrukować, podpisać (pracownik i osoba reprezentująca firmę) i odesłać skany wszystkich stron w odpowiedzi na e-mail z kompletem.": "Просим распечатать, подписать (работник и лицо, представляющее фирму) и прислать сканы всех страниц ответом на e-mail с комплектом.",
     "Profil klienta": "Профиль клиента",
     "Zaloguj się adresem e-mail podanym w biurze i swoim hasłem.": "Для входа укажите e-mail, который Вы сообщили бюро, и свой пароль.",
     "Adres e-mail": "Адрес e-mail",
@@ -404,6 +405,7 @@ window.KLIENT_I18N = {
     "W podglądzie biura wzorów się nie przesyła.": "В просмотре бюро шаблоны не отправляются."
   },
   uk: {
+    "Prosimy wydrukować, podpisać (pracownik i osoba reprezentująca firmę) i odesłać skany wszystkich stron w odpowiedzi na e-mail z kompletem.": "Просимо роздрукувати, підписати (працівник і особа, що представляє фірму) та надіслати скани всіх сторінок у відповідь на e-mail з комплектом.",
     "Profil klienta": "Профіль клієнта",
     "Zaloguj się adresem e-mail podanym w biurze i swoim hasłem.": "Для входу вкажіть e-mail, який Ви надали бюро, і свій пароль.",
     "Adres e-mail": "Адреса e-mail",

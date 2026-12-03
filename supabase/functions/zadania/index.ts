@@ -7,6 +7,8 @@
 //        created once (key "klucz"), closed by the system when the reason disappears;
 //        a ZUS / labour-office task ticked by a person also ticks the duty in Kontrola
 //     2. Telegram reminder to every person with tasks due by tomorrow or marked urgent (once a day)
+//        + the signed scans of a sent komplet (skany.ts): replies with scans found in kadry@, reminders to the
+//          client (OFF unless portal_ustawienia skany_przypomnienia.wlaczone), the HR officer's task skany:<id>
 //     3. serious breaches — a statutory deadline missed, an urgent task overdue, any task
 //        3 days overdue — are reported to the owner once per task
 // Portal (JWT):
@@ -17,9 +19,12 @@
 //
 // Telegram texts carry task titles only; system titles name the firm, never the worker.
 
+import nodemailer from "npm:nodemailer@6.9.14";
 import { mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
+import { zRejestrem } from "../_shared/maile.ts";
 import { zadanieZamowienia } from "../powiadom/logic.ts";
 import { OBCE_KLUCZE, osobaZKadr } from "./osoba.ts";
+import { type Mail, skanyKrok, zadanieSkanow } from "./skany.ts";
 // the ZUS deadline exactly as the worker form, the card and Kontrola compute it (copies of the portal files; a test keeps them equal)
 import "./ksieg-terminy.js";
 import "./zus-termin.js";
@@ -33,6 +38,12 @@ const TG = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 const CRON_KEY = Deno.env.get("CRON_KEY") ?? "";
 const PORTAL = "https://docgenerator.td-group.pl";
 const KEY = "zadania";
+// reminders about the scans go out from the office mailbox, as wyslij-komplet sends the komplet (port 465, implicit TLS)
+const SMTP_HOST = Deno.env.get("SMTP_HOST") ?? "smtp.jdm.pl";
+const SMTP_PORT = Number(Deno.env.get("SMTP_PORT") ?? "465");
+const SMTP_USER = Deno.env.get("SMTP_USER") ?? "kadry@td-group.pl";
+const SMTP_PASS = Deno.env.get("SMTP_PASS") ?? "";
+const MAIL_FROM = `TD Consulting Group — Kadry <${SMTP_USER}>`;
 
 // The portal's own pages may read how long each step took (Server-Timing: durations only, no data);
 // the preflight answer is remembered by the browser, so each call is one request instead of two.
@@ -152,7 +163,8 @@ type Zad = {
   id: string; created_by: string; assignee: string; tytul: string; opis: string | null; termin: string | null; pilne: boolean;
   status: string; zrodlo: string; klucz: string | null; przypomniano: string | null; eskalacja: string | null; done_by: string | null;
 };
-type Spec = { klucz: string; tytul: string; opis: string; termin: string; pilne: boolean; link: string };
+// nip: the task goes to the HR person of that firm (osobaZKadr) instead of the default one
+type Spec = { klucz: string; tytul: string; opis: string; termin: string; pilne: boolean; link: string; nip?: string };
 
 async function pageAll<T>(path: string): Promise<T[]> {
   const all: T[] = [];
@@ -218,13 +230,15 @@ function desired(rows: Row[], dzis: string): Spec[] {
     if (!p._import && isDate(p.u_od)) {
       const start = days(p.u_od, dzis);
       if (["nowe", "sprawdzone", "wyslane"].includes(w.status) && start <= 3 && start >= -45) {
-        out.push({ klucz: `umowa:${w.id}`, tytul: `Komplet podpisany przed rozpoczęciem pracy — ${firma} (start ${pl(p.u_od)})`, opis: `${kto} Umowa musi być podpisana przed dopuszczeniem do pracy${foreigner ? " (cudzoziemiec — art. 5 ust. 1 ustawy z 20.03.2025 r.)" : ""}. Po odesłaniu podpisanego kompletu oznacz „Podpisane — zatrudniony”.`, termin: p.u_od, pilne: true, link: "zatrudnienie.html" });
+        out.push({ klucz: `umowa:${w.id}`, tytul: `Komplet podpisany przed rozpoczęciem pracy — ${firma} (start ${pl(p.u_od)})`, opis: `${kto} Umowa musi być podpisana przed dopuszczeniem do pracy${foreigner ? " (cudzoziemiec — art. 5 ust. 1 ustawy z 20.03.2025 r.)" : ""}. Po odesłaniu podpisanego kompletu sprawdź skany i oznacz „Skany sprawdzone — podpisane, zatrudnij”.`, termin: p.u_od, pilne: true, link: "zatrudnienie.html" });
       }
       if (["sprawdzone", "wyslane", "zatrudniony"].includes(w.status) && start <= 0 && start >= -45) {
         if (!p.k_zus) out.push({ klucz: `zus:${w.id}`, tytul: `Zgłoszenie do ZUS — ${firma} (termin ${pl(terminZus(p.u_od))})`, opis: `${kto} 7 dni od rozpoczęcia pracy (art. 36 ust. 4 ustawy o systemie ubezpieczeń społecznych).`, termin: terminZus(p.u_od), pilne: false, link: "kontrola.html" });
         if (foreigner && !p.k_pup) out.push({ klucz: `pup:${w.id}`, tytul: `Powiadomienie urzędu pracy — ${firma} (termin ${pl(addDays(p.u_od, 7))})`, opis: `${kto} Cudzoziemiec: ochrona czasowa lub oświadczenie — 7 dni od rozpoczęcia pracy (art. 5a / art. 70 ustawy z 20.03.2025 r.). Jeśli nie dotyczy, oznacz jako zrobione.`, termin: addDays(p.u_od, 7), pilne: false, link: "kontrola.html" });
       }
     }
+    const sk = zadanieSkanow(w, dzis, czysty);
+    if (sk) out.push(sk);
     if (w.status !== "zatrudniony") continue;
     for (const [k, label] of [["p_karta_do", "Karta pobytu"], ["p_zezwolenie_do", "Zezwolenie / wiza"]] as const) {
       const v = p[k];
@@ -240,12 +254,29 @@ function desired(rows: Row[], dzis: string): Spec[] {
   return out;
 }
 const STATUTORY = /^(zus|pup|umowa|dok):/;
+// waiting for the client is not a breach of the office: these tasks are never escalated to the owner
+const BEZ_ESKALACJI = /^skany:/;
+// one reminder about the scans, a reply in the thread of the komplet mail (no attachment), recorded like every portal mail
+async function wyslijPrzypomnienie(m: Mail): Promise<string | null> {
+  if (!SMTP_PASS) throw Object.assign(new Error("smtp"), { code: "BRAK_HASLA" });
+  const tr = nodemailer.createTransport({ host: SMTP_HOST, port: SMTP_PORT, secure: true, auth: { user: SMTP_USER, pass: SMTP_PASS } });
+  const info = await zRejestrem({
+    funkcja: "zadania", rodzaj: "skany_przypomnienie", dzial: "kadry.zgloszenia", od: MAIL_FROM, do: m.do, udw: SMTP_USER, temat: m.temat, tekst: m.tekst,
+    nip: m.nip, klientNazwa: m.firma, zgloszenia: [m.zgloszenie], kto: "system",
+  }, () => tr.sendMail({ from: MAIL_FROM, to: m.do, bcc: SMTP_USER, subject: m.temat, text: m.tekst, inReplyTo: m.inReplyTo, references: [m.inReplyTo] }));
+  const id = (info as { messageId?: unknown } | null)?.messageId;
+  return typeof id === "string" ? id : null;
+}
 
 async function run(dry: boolean) {
   const dzis = today();
   const set = await effective();
   const rows = await pageAll<Row>("zatrudnienie_zgloszenia?select=id,worker_name,status,created_at,payload&status=neq.archiwum&order=created_at.asc");
   let all = await pageAll<Zad>("portal_zadania?select=id,created_by,assignee,tytul,opis,termin,pilne,status,zrodlo,klucz,przypomniano,eskalacja,done_by&order=created_at.asc");
+  // 0. signed scans: replies found and reminders sent before the tasks are worked out (a failure never stops the run)
+  let skany: unknown = null;
+  try { skany = await skanyKrok({ db, wyslij: wyslijPrzypomnienie, teraz: () => new Date() }, rows, dzis, dry); }
+  catch (e) { console.error("skany:", String((e as Error)?.message ?? e).slice(0, 200)); skany = { blad: true }; }
   const want = desired(rows, dzis);
   const wantKeys = new Set(want.map((s) => s.klucz));
   const byKey = new Map(all.filter((z) => z.klucz).map((z) => [z.klucz!, z]));
@@ -267,22 +298,39 @@ async function run(dry: boolean) {
   }
   // 1b. new system tasks
   const fresh = owner ? want.filter((s) => !byKey.has(s.klucz)) : [];
+  // a task about one firm (nip) goes to that firm's HR person, else to the default one
+  const osoby = new Map<string, string>();
+  const wiersz = async ({ nip, ...s }: Spec) => {
+    let a = owner;
+    if (nip && !dry) { if (!osoby.has(nip)) osoby.set(nip, await osobaZKadr(db, nip).catch(() => "")); a = osoby.get(nip) || owner; }
+    return { ...s, created_by: "system", assignee: a, zrodlo: "system" };
+  };
   if (fresh.length && !dry) {
+    const wiersze = [];
+    for (const s of fresh) wiersze.push(await wiersz(s));
     const ins = await db("portal_zadania?on_conflict=klucz", {
       method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
-      body: JSON.stringify(fresh.map((s) => ({ ...s, created_by: "system", assignee: owner, zrodlo: "system" }))),
+      body: JSON.stringify(wiersze),
     });
     // one bad row must not stop the reminders and the escalation below: try the rows one by one
     if (!ins.ok) {
       await ins.body?.cancel();
       let odrzucone = 0;
-      for (const s of fresh) {
-        const one = await db("portal_zadania?on_conflict=klucz", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=minimal" }, body: JSON.stringify({ ...s, created_by: "system", assignee: owner, zrodlo: "system" }) });
+      for (const w of wiersze) {
+        const one = await db("portal_zadania?on_conflict=klucz", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=minimal" }, body: JSON.stringify(w) });
         if (!one.ok) odrzucone++;
         await one.body?.cancel();
       }
       if (odrzucone) console.error("zadania insert: odrzucone wiersze:", odrzucone);
     }
+  }
+  // 1b''. the scans task keeps its title up to date (number of reminders sent): only an open task, only when it changed
+  let przemianowane = 0;
+  for (const s of want) {
+    const z = byKey.get(s.klucz);
+    if (!z || !/^skany:/.test(s.klucz) || !["nowe", "w_toku"].includes(z.status) || (z.tytul === s.tytul && z.opis === s.opis)) continue;
+    przemianowane++;
+    if (!dry) await (await db(`portal_zadania?id=eq.${z.id}`, { method: "PATCH", body: JSON.stringify({ tytul: s.tytul, opis: s.opis }) })).body?.cancel();
   }
   // 1b'. orders of a work-legalising document that never got their task
   let zamowione = 0;
@@ -323,7 +371,7 @@ async function run(dry: boolean) {
 
   // 3. serious breaches -> the owner, once per task
   const breaches = open.filter((z) => {
-    if (z.eskalacja || !z.termin) return false;
+    if (z.eskalacja || !z.termin || (z.klucz && BEZ_ESKALACJI.test(z.klucz))) return false;
     const late = -days(z.termin, dzis);
     return late >= 3 || (late >= 1 && (z.pilne || (z.klucz ? STATUTORY.test(z.klucz) : false)));
   });
@@ -336,7 +384,7 @@ async function run(dry: boolean) {
       await db(`portal_zadania?id=in.(${breaches.map((z) => z.id).join(",")})`, { method: "PATCH", body: JSON.stringify({ eskalacja: new Date().toISOString() }) });
     }
   }
-  return { open: open.length, nowe: fresh.length, zamowienia: zamowione, zamkniete: stale.length, zsynchronizowane: synced, przypomnienia: reminded, bezTelegrama: noChat, naruszenia: breaches.length, eskalowane: escalated, szef: !!set.szef, odpowiedzialny: owner || null };
+  return { skany, przemianowane, open: open.length, nowe: fresh.length, zamowienia: zamowione, zamkniete: stale.length, zsynchronizowane: synced, przypomnienia: reminded, bezTelegrama: noChat, naruszenia: breaches.length, eskalowane: escalated, szef: !!set.szef, odpowiedzialny: owner || null };
 }
 
 Deno.serve(async (req) => {

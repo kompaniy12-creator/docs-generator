@@ -426,25 +426,86 @@
     return { jest: true, ok: kompletSciezkaOk(k.path), path: String(k.path), nazwa: kompletNazwa(k.filename), kiedy: czasWarszawa(k.at),
       wyslano: tego, wczesniej: stare.length ? stare[stare.length - 1] : null, nieaktualny: !isNaN(ed) && (isNaN(at) || ed > at) };
   }
-  /** The card's "Komplet dokumentów" block. Buttons carry data-kact (podglad / pobierz) and data-upr. */
-  function kompletHTML(p, edycja) {
+  // ---------------- Signed scans (zadania/skany.ts writes skany_wplynely and przypomnienia_skany; the card writes
+  // przypomnienia_stop and podpisane_sprawdzil; the public form writes potw_skany / potw_rodo — read-only here) ----------------
+  var MID = /^<[^<>\s]{1,290}>$/, UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  function czas(v) { return typeof v === 'string' && !isNaN(Date.parse(v)) ? v : ''; }
+  /** -> { wyslano:{at, kiedy, email, watek}|null (the newest e-mail send), dni (whole days since it), skany:{kiedy, wiadomosc, zalaczniki}|null,
+   *       przypomnienia:[{kiedy, ok}] (of the newest komplet mail), wstrzymane:{kiedy, kto}|null, podpisane:{kiedy, kto}|null,
+   *       potw:{skany, rodo} (DD.MM.RRRR GG:MM or ''), czeka (status wyslane, no scans yet) } */
+  function skanyStan(p, status) {
+    p = p || {};
+    // e-mail sends of the current komplet file only (as kompletStan and zadania/skany.ts count them)
+    var kAt = Date.parse((p.komplet && p.komplet.at) || "");
+    var maile = (Array.isArray(p.wyslano) ? p.wyslano : []).filter(function (w) { return w && w.email && czas(w.at) && (isNaN(kAt) || Date.parse(w.at) >= kAt); })
+      .sort(function (a, b) { return Date.parse(a.at) - Date.parse(b.at); });
+    var w = maile.length ? maile[maile.length - 1] : null, watek = w && MID.test(String(w.message_id || '')) ? w.message_id : '';
+    var sk = p.skany_wplynely && typeof p.skany_wplynely === 'object' && czas(p.skany_wplynely.at) ? p.skany_wplynely : null;
+    var st = p.przypomnienia_stop && typeof p.przypomnienia_stop === 'object' ? p.przypomnienia_stop : null;
+    var pod = p.podpisane_sprawdzil && typeof p.podpisane_sprawdzil === 'object' ? p.podpisane_sprawdzil : null;
+    var dni = w ? Math.max(0, Math.floor((api.teraz().getTime() - Date.parse(w.at)) / 86400000)) : null;
+    return {
+      wyslano: w ? { at: w.at, kiedy: czasWarszawa(w.at), email: String(w.email), watek: watek } : null, dni: dni,
+      skany: sk ? { kiedy: czasWarszawa(sk.at), wiadomosc: UUID.test(String(sk.wiadomosc || '')) ? sk.wiadomosc : '', zalaczniki: Number(sk.zalaczniki) || 0 } : null,
+      przypomnienia: (Array.isArray(p.przypomnienia_skany) ? p.przypomnienia_skany : []).filter(function (x) { return x && czas(x.at) && watek && x.komplet === watek; })
+        .map(function (x) { return { kiedy: czasWarszawa(x.at), ok: x.wynik === 'ok' }; }),
+      wstrzymane: st ? { kiedy: czasWarszawa(czas(st.at)), kto: str(st.by) } : null,
+      podpisane: pod ? { kiedy: czasWarszawa(czas(pod.at)), kto: str(pod.by) } : null,
+      potw: { skany: czasWarszawa(czas(p.potw_skany)), rodo: czasWarszawa(czas(p.potw_rodo)) },
+      czeka: status === 'wyslane' && !sk
+    };
+  }
+  function dniTekst(n) { return n === 0 ? 'dziś' : n === 1 ? '1 dzień' : n + ' dni'; }
+  /** The client's confirmations from the form (only when the submission has them). */
+  function potwHTML(s) {
+    if (!s.potw.skany && !s.potw.rodo) return '';
+    return '<div class="kv-r"><dt>Klient potwierdził w formularzu</dt><dd data-kstan="potw">' +
+      [s.potw.skany ? 'odeśle podpisane skany w odpowiedzi na e-mail (' + esc(s.potw.skany) + ')' : '',
+       s.potw.rodo ? 'zapoznał się z informacją o danych osobowych i przekaże ją pracownikowi (' + esc(s.potw.rodo) + ')' : ''].filter(Boolean).join('<br>') + '</dd></div>';
+  }
+  /** Rows of the scans' state inside the komplet block, and the pause / resume button (data-sact, data-upr). */
+  function skanyHTML(p, status) {
+    var s = skanyStan(p, status), h = '', akcje = '';
+    if (s.podpisane) h += '<div class="kv-r"><dt>Podpisy sprawdził</dt><dd data-kstan="podpisane">' + esc(s.podpisane.kto || '—') + ', ' + esc(s.podpisane.kiedy) + '</dd></div>';
+    if (s.skany) {
+      h += '<div class="kv-r"><dt>Skany od klienta</dt><dd data-kstan="skany">wpłynęły ' + esc(s.skany.kiedy) + ' (załączniki: ' + s.skany.zalaczniki + ')' +
+        (s.skany.wiadomosc ? ' — <a href="poczta.html?w=' + esc(s.skany.wiadomosc) + '" target="_blank" rel="noopener">otwórz w Poczcie</a>' : '') +
+        (status === 'wyslane' ? '<br><b>Sprawdź podpisy na wszystkich stronach</b> i kliknij „Skany sprawdzone — podpisane, zatrudnij”.' : '') + '</dd></div>';
+    } else if (s.czeka) {
+      h += '<div class="kv-r"><dt>Skany od klienta</dt><dd data-kstan="czekamy">czekamy' + (s.dni !== null ? ' — ' + dniTekst(s.dni) + ' od wysłania' : '') + '</dd></div>';
+      var ok = s.przypomnienia.filter(function (x) { return x.ok; }), zle = s.przypomnienia.length - ok.length;
+      h += '<div class="kv-r"><dt>Przypomnienia do klienta</dt><dd data-kstan="przypomnienia">' +
+        (!s.wyslano || !s.wyslano.watek ? '<span class="nic">nie są wysyłane — komplet nie poszedł e-mailem z portalu</span>'
+          : (ok.length ? 'wysłane: ' + ok.map(function (x) { return esc(x.kiedy); }).join(', ') : 'jeszcze nie wysłano') + (zle ? ' <span class="nic">(nieudane: ' + zle + ')</span>' : '') +
+            (s.wstrzymane ? '<br><span class="zb-msg" data-kstan="wstrzymane">Wstrzymane ' + esc(s.wstrzymane.kiedy) + (s.wstrzymane.kto ? ' (' + esc(s.wstrzymane.kto) + ')' : '') + '</span>' : '')) + '</dd></div>';
+      if (s.wyslano && s.wyslano.watek) akcje = s.wstrzymane ? '<button type="button" class="mini" data-sact="wznow" data-upr="kadry.dane.edycja">▶ Wznów przypomnienia</button>'
+        : '<button type="button" class="mini" data-sact="wstrzymaj" data-upr="kadry.dane.edycja">⏸ Wstrzymaj przypomnienia</button>';
+    }
+    return { wiersze: h + potwHTML(s), akcje: akcje };
+  }
+
+  /** The card's "Komplet dokumentów" block. Buttons carry data-kact (podglad / pobierz) or data-sact (wstrzymaj / wznow) and data-upr.
+   *  status: the submission's status (the scans' state is shown while it is wyslane). */
+  function kompletHTML(p, edycja, status) {
     var s = kompletStan(p, edycja), h = '<section class="zb subgroup zb-komplet" data-komplet><div class="zb-h"><h3>Komplet dokumentów</h3></div>';
-    if (!s.jest) return h + '<p class="zb-uw" data-kstan="brak">Nie wygenerowano. Kliknij „Generuj komplet” poniżej — gotowy plik pojawi się tutaj.</p></section>';
-    if (!s.ok) return h + '<p class="zb-uw"><span class="zb-msg" data-kstan="zla">Zapisany komplet ma nieprawidłową ścieżkę pliku — wygeneruj komplet ponownie.</span></p></section>';
+    // without a usable komplet only the client's confirmations from the form are shown
+    var sk = skanyHTML(p, status), pw = potwHTML(skanyStan(p, status)), potw = pw ? '<dl class="kv">' + pw + '</dl>' : '';
+    if (!s.jest) return h + '<p class="zb-uw" data-kstan="brak">Nie wygenerowano. Kliknij „Generuj komplet” poniżej — gotowy plik pojawi się tutaj.</p>' + potw + '</section>';
+    if (!s.ok) return h + '<p class="zb-uw"><span class="zb-msg" data-kstan="zla">Zapisany komplet ma nieprawidłową ścieżkę pliku — wygeneruj komplet ponownie.</span></p>' + potw + '</section>';
     h += '<dl class="kv"><div class="kv-r"><dt>Plik</dt><dd>' + esc(s.nazwa) + '</dd></div>' +
       '<div class="kv-r"><dt>Wygenerowano</dt><dd>' + (s.kiedy ? esc(s.kiedy) : '<span class="nic">data nieznana</span>') + '</dd></div>' +
       '<div class="kv-r"><dt>Wysłano klientowi</dt><dd data-kstan="' + (s.wyslano.length ? 'wyslany' : 'niewyslany') + '">' +
         (s.wyslano.length ? s.wyslano.map(function (w) { return esc(w.kiedy) + ' — ' + esc(w.komu); }).join('<br>')
           : 'jeszcze nie' + (s.wczesniej ? ' <span class="nic">(poprzedni komplet: ' + esc(s.wczesniej.kiedy) + ' — ' + esc(s.wczesniej.komu) + ')</span>' : '')) +
-      '</dd></div></dl>';
+      '</dd></div>' + sk.wiersze + '</dl>';
     if (s.nieaktualny) h += '<p class="zb-uw"><span class="zb-msg" data-kstan="nieaktualny">Dane zgłoszenia zmieniono po wygenerowaniu tego kompletu — wygeneruj go ponownie przed wysłaniem.</span></p>';
     return h + '<div class="zb-akcje"><button type="button" class="mini" data-kact="podglad" data-upr="kadry.komplet">👁 Podgląd</button>' +
-      '<button type="button" class="mini" data-kact="pobierz" data-upr="kadry.komplet">⬇ Pobierz</button></div></section>';
+      '<button type="button" class="mini" data-kact="pobierz" data-upr="kadry.komplet">⬇ Pobierz</button>' + sk.akcje + '</div></section>';
   }
 
   var api = { BLOKI: BLOKI, BLOK: BLOK, F: F, ETYKIETY: ETYKIETY, KADRY: KADRY, TYP_LABEL: TYP_LABEL, typ: function (k) { return etyk(TYP_LABEL, k); }, widoczne: widoczne, blokHTML: blokHTML, zbierz: zbierz,
     peselOk: peselOk, nipOk: nipOk, nrbOk: nrbOk, esc: esc, plData: plData,
-    kompletSciezkaOk: kompletSciezkaOk, kompletNazwa: kompletNazwa, kompletStan: kompletStan, kompletHTML: kompletHTML, czasWarszawa: czasWarszawa,
+    kompletSciezkaOk: kompletSciezkaOk, kompletNazwa: kompletNazwa, kompletStan: kompletStan, kompletHTML: kompletHTML, czasWarszawa: czasWarszawa, skanyStan: skanyStan, skanyHTML: skanyHTML,
     teraz: function () { return new Date(); } }; // the clock of the ZUS deadline mark (tests set a fixed one)
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.ZatrudnienieKarta = api;

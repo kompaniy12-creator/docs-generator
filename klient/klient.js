@@ -172,7 +172,9 @@
       : pillHtml('p-grey', T('przygotowany przez biuro — jeszcze nie wysłany do podpisu'));
   }
   function kompletOpis(k, nazwa) {
-    return [nazwa, k.przygotowano && T('wygenerowany {d}', { d: pl(k.przygotowano) }), k.stan === 'przygotowany' && k.wyslano && T('poprzednia wersja wysłana {d}', { d: pl(k.wyslano) })].filter(Boolean).join(' · ');
+    return [nazwa, k.przygotowano && T('wygenerowany {d}', { d: pl(k.przygotowano) }), k.stan === 'przygotowany' && k.wyslano && T('poprzednia wersja wysłana {d}', { d: pl(k.wyslano) }),
+      // sent for signing: what the office waits for (the same request as the komplet mail; the office reminds until the scans arrive)
+      k.stan === 'wyslany' && T('Prosimy wydrukować, podpisać (pracownik i osoba reprezentująca firmę) i odesłać skany wszystkich stron w odpowiedzi na e-mail z kompletem.')].filter(Boolean).join(' · ');
   }
   function kompletBtns(k, kto, sam) { return btn('data-pv="' + esc(k.id) + '" data-pvn="' + esc(kto) + '" data-pvo="' + esc(kompletOpis(k, k.nazwa)) + '"', T('Podgląd')) + (sam ? '' : btn('data-get="komplet:' + esc(k.id) + '"', T('Pobierz') + ' (PDF)')); }
   // PDF.js 4.10.38 from the portal's own copy (checked against the npm sha512): no third-party script in the client profile
