@@ -65,7 +65,7 @@
   .site-footer{margin-top:48px;padding-top:20px;border-top:1px solid #e5e5e5;text-align:center;font-size:13px}
   .site-footer a{color:#666;text-decoration:none}
   .site-footer a:hover{color:var(--brand-navy);text-decoration:underline}
-  #rodzinaFields[hidden],#meldunekFields[hidden],[data-typ][hidden],#tplBox[hidden],label.check[hidden],#krsFresh[hidden],#krsRep[hidden]{display:none !important}
+  #rodzinaFields[hidden],#meldunekFields[hidden],[data-typ][hidden],#tplBox[hidden],#tplPick[hidden],#tplUwagi[hidden],#tplBox [hidden],label.check[hidden],#krsFresh[hidden],#krsRep[hidden]{display:none !important}
   #tplFields button{border:1px solid #d4dbe6;background:#f6f8fb;border-radius:6px;padding:3px 8px;font:inherit;font-size:12px;cursor:pointer;color:#1B3F7F}
 </style>
 </head>
@@ -206,6 +206,10 @@
           <input id="p_telefon" name="p_telefon" type="text" inputmode="tel" />
         </div>
       </div>
+      <div class="field">
+        <label for="p_email">E-mail pracownika <span class="opt">(opcjonalnie — do wzorów klienta)</span></label>
+        <input id="p_email" name="p_email" type="email" autocomplete="off" />
+      </div>
       <div class="row three">
         <div class="field">
           <label for="p_konto">Numer konta bankowego</label>
@@ -324,22 +328,49 @@
         <input id="u_wymiar" name="u_wymiar" type="text" value="pełny etat" />
       </div>
       <p class="hint" id="tplStatus" style="margin:10px 0 8px">Wzór umowy: standardowy TD.</p>
-      <button type="button" id="tplToggle" class="add-btn" style="margin:0" data-upr="kadry.komplet.szablony">Wzór umowy klienta…</button>
+      <div id="tplPick" hidden>
+        <div class="field">
+          <label for="tplWybor">Wzór umowy firmy <span class="opt">(dobierany do stanowiska)</span></label>
+          <select id="tplWybor"></select>
+        </div>
+        <div class="checks" id="tplZal"></div>
+        <p class="status error" id="tplUwagi" hidden style="margin:8px 0"></p>
+      </div>
+      <button type="button" id="tplToggle" class="add-btn" style="margin:0" data-upr="kadry.komplet.szablony">Wzory firmy…</button>
       <div id="tplBox" hidden style="margin-top:12px">
-        <p class="hint" style="margin:0 0 8px">Wklej lub wczytaj umowę klienta i wstaw pola <code>{{…}}</code> tam, gdzie mają trafić dane. Zapisany wzór jest używany dla tej firmy (NIP) i wybranego rodzaju umowy zamiast wzoru standardowego. Formatowanie: <code># Tytuł</code>, <code>## Nagłówek</code>, <code>1. punkt</code>, <code>[podpisy]</code> (obie strony), <code>[podpis]</code> (sam zleceniobiorca / pracownik).</p>
+        <p class="hint" style="margin:0 0 8px">Wzory firmy (NIP) dla wybranego rodzaju umowy: umowy dla stanowisk i załączniki dodawane do każdego kompletu tej firmy. Wczytaj plik DOCX klienta — nagłówki, punkty, pogrubienia i podpisy zostaną zachowane, a typowe puste miejsca (imię i nazwisko, PESEL, dokument, adres, numer, data, telefon, e-mail) zamienione na pola <code>{{…}}</code>. Sprawdź je przed zapisaniem.
+          Formatowanie: <code># Tytuł</code>, <code>## Nagłówek</code>, <code>### Nagłówek z lewej</code>, <code>^ wyśrodkowany</code>, <code>1. punkt</code>, <code>- wypunktowanie</code>, <code>**pogrubienie**</code>, <code>[podpisy: Zleceniodawca | Zleceniobiorca]</code>, <code>[podpis prawy: podpis zleceniobiorcy]</code>, <code>[nowa strona]</code>, <code>{{do_wpisania}}</code> (miejsce celowo puste).</p>
+        <div class="row">
+          <div class="field"><label for="tplEdit">Wzór do edycji</label><select id="tplEdit"><option value="">— nowy wzór —</option></select></div>
+          <div class="field"><label for="tplRodzaj">Rodzaj</label><select id="tplRodzaj"><option value="umowa">Umowa (dla stanowiska)</option><option value="zalacznik">Załącznik do każdej umowy firmy</option></select></div>
+        </div>
+        <div class="row three">
+          <div class="field"><label for="tplNazwa">Nazwa</label><input id="tplNazwa" type="text" maxlength="120" placeholder="np. Kierowca" /></div>
+          <div class="field"><label for="tplSlowa">Inne nazwy stanowiska <span class="opt">(po przecinku)</span></label><input id="tplSlowa" type="text" placeholder="np. kierowca kat. B, dostawca" /></div>
+          <div class="field"><label for="tplStawka">Stawka wpisana we wzorze <span class="opt">(zł / „minimalna”)</span></label><input id="tplStawka" type="text" placeholder="np. 31,40" /></div>
+        </div>
+        <div class="checks" style="margin:0 0 8px">
+          <label class="check" id="tplDomyslnyL"><input type="checkbox" id="tplDomyslny" /><span class="ct"><span>Domyślny wzór firmy</span><small>Gdy stanowisko nie pasuje do żadnej nazwy.</small></span></label>
+          <label class="check" id="tplZaznaczonyL" hidden><input type="checkbox" id="tplZaznaczony" checked /><span class="ct"><span>Dodawany do kompletu domyślnie</span></span></label>
+          <label class="check" id="tplZastRodoL" hidden><input type="checkbox" id="tplZastRodo" /><span class="ct"><span>Zastępuje standardową klauzulę RODO</span></span></label>
+        </div>
         <div id="tplFields" style="display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px">
           <button type="button">firma</button><button type="button">firma_adres</button><button type="button">firma_nip</button><button type="button">firma_regon</button><button type="button">firma_krs</button><button type="button">reprezentant</button>
-          <button type="button">imie_nazwisko</button><button type="button">adres</button><button type="button">pesel</button><button type="button">data_urodzenia</button><button type="button">dokument</button><button type="button">obywatelstwo</button><button type="button">konto</button>
+          <button type="button">imie_nazwisko</button><button type="button">adres</button><button type="button">adres_ul</button><button type="button">pesel</button><button type="button">data_urodzenia</button><button type="button">dokument</button><button type="button">obywatelstwo</button><button type="button">telefon</button><button type="button">email</button><button type="button">konto</button>
           <button type="button">stanowisko</button><button type="button">miejsce_pracy</button><button type="button">wymiar</button><button type="button">wynagrodzenie</button><button type="button">stawka</button><button type="button">jednostka</button><button type="button">termin_wyplaty</button><button type="button">forma_wyplaty</button><button type="button">godziny</button>
-          <button type="button">rodzaj_umowy</button><button type="button">okres</button><button type="button">data_od</button><button type="button">data_do</button><button type="button">data_zawarcia</button><button type="button">numer</button><button type="button">miejscowosc</button>
+          <button type="button">rodzaj_umowy</button><button type="button">okres</button><button type="button">data_od</button><button type="button">data_do</button><button type="button">data_zawarcia</button><button type="button">numer</button><button type="button">miejscowosc</button><button type="button">do_wpisania</button>
         </div>
-        <textarea id="tplText" rows="16" style="width:100%;font-family:ui-monospace,Menlo,monospace;font-size:12.5px" placeholder="Treść umowy klienta z polami {{imie_nazwisko}}, {{stawka}} …"></textarea>
+        <textarea id="tplText" rows="16" style="width:100%;font-family:ui-monospace,Menlo,monospace;font-size:12.5px" placeholder="Treść wzoru z polami {{imie_nazwisko}}, {{pesel}} …"></textarea>
+        <p class="hint" id="tplSprawdz"></p>
         <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center">
           <button type="button" id="tplStd" class="add-btn" style="margin:0">Wstaw wzór standardowy</button>
           <label class="add-btn" style="margin:0;cursor:pointer">Wczytaj z pliku (DOCX / TXT)<input type="file" id="tplFile" accept=".docx,.txt" hidden /></label>
-          <button type="button" id="tplSave" class="add-btn" style="margin:0" data-upr="kadry.komplet.szablony">💾 Zapisz wzór tej firmy</button>
-          <button type="button" id="tplDel" class="add-btn" style="margin:0;color:#b91c1c" data-upr="kadry.komplet.szablony">Usuń wzór firmy</button>
+          <button type="button" id="tplZPliku" class="add-btn" style="margin:0" hidden>Wczytaj plik klienta</button>
+          <button type="button" id="tplOryginal" class="add-btn" style="margin:0" hidden>Plik oryginalny (DOCX)</button>
+          <button type="button" id="tplSave" class="add-btn" style="margin:0" data-upr="kadry.komplet.szablony">💾 Zapisz wzór</button>
+          <button type="button" id="tplDel" class="add-btn" style="margin:0;color:#b91c1c" data-upr="kadry.komplet.szablony">Usuń wzór</button>
         </div>
+        <p class="hint" id="tplMsg" role="status"></p>
       </div>
     </fieldset>
 
@@ -360,7 +391,7 @@
     <fieldset>
       <legend>Dokumenty w komplecie</legend>
       <div class="checks" id="docChecks">
-        <label class="check"><input type="checkbox" name="doc_umowa" checked /><span class="ct"><span data-typ-text data-zlecenie="Umowa zlecenie (treść umowy)" data-praca="Umowa o pracę (treść umowy)">Umowa zlecenie (treść umowy)</span><small>Wg wzoru klienta, a gdy go nie ma — wzoru standardowego. Warunki z sekcji „Umowa — warunki”.</small></span></label>
+        <label class="check"><input type="checkbox" name="doc_umowa" checked /><span class="ct"><span data-typ-text data-zlecenie="Umowa zlecenie (treść umowy)" data-praca="Umowa o pracę (treść umowy)">Umowa zlecenie (treść umowy)</span><small>Wg wzoru firmy dobranego do stanowiska (z jej załącznikami), a gdy go nie ma — wzoru standardowego. Warunki z sekcji „Umowa — warunki”.</small></span></label>
         <label class="check"><input type="checkbox" name="doc_kwest" checked /><span class="ct"><span data-typ-text data-zlecenie="Kwestionariusz osobowy" data-praca="Kwestionariusz osobowy dla pracownika (wzór MRPiPS)">Kwestionariusz osobowy</span></span></label>
         <label class="check"><input type="checkbox" name="doc_kwest_kand" /><span class="ct"><span>Kwestionariusz osobowy dla osoby ubiegającej się o zatrudnienie (wzór MRPiPS)</span><small>Etap rekrutacji — akta osobowe część A.</small></span></label>
         <label class="check"><input type="checkbox" name="doc_wybor" checked /><span class="ct"><span>Oświadczenie o wyborze umowy zlecenia + informacja o różnicach</span><small>W wersji dwujęzycznej — z tłumaczeniem na język obywatelstwa.</small></span></label>
@@ -420,9 +451,10 @@
 <script src="workers.js?v=2"></script>
 <script src="wfirma.js"></script>
 <script src="zatrudnienie-zapis.js?v=1"></script>
-<script src="umowa-zlecenie.js?v=5"></script>
+<script src="klient-wzory.js?v=1"></script>
+<script src="umowa-zlecenie.js?v=6"></script>
 <script src="komplet-dokumenty.js?v=1"></script>
-<script src="podpisy-wyslij.js?v=2"></script>
+<script src="podpisy-wyslij.js?v=3"></script>
 <script>window.AUTOSAVE = { key: 'umowa-zlecenie', form: '#form' };</script>
 <script src="autosave.js"></script>
 </body>

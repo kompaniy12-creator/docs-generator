@@ -169,81 +169,268 @@ function renderRodzinaExtra() {
 document.getElementById('rodzinaAdd').addEventListener('click', () => { addRodzinaExtra(); syncRodzinaExtra(); });
 rodzinaStore.addEventListener('change', renderRodzinaExtra); // autosave / history restore
 
-// ---------------- Contract template of the client firm ----------------
-// A firm (by NIP) may have its own contract template per contract type, stored in
-// umowa_szablony; without one the standard contract (UMOWA_STANDARD) is used.
-const umowaTpl = { custom: '', key: '' };
+// ---------------- Templates of the client firm (klient_wzory) ----------------
+// A firm (by NIP) may have several named contract templates per contract type ("Kierowca", "Kucharz"…) and
+// attachments added to every komplet of that firm or ticked by hand ("Załącznik nr 2 – Klauzula RODO").
+// The contract is picked from the position (u_stanowisko) and can be changed in the list; without a firm
+// template the standard contract (UMOWA_STANDARD) is used. Markup and checks: klient-wzory.js.
+// Table klient_wzory (migration klient_wzory.sql); the original DOCX stays in the private bucket klient-wzory.
+const KW = window.KlientWzory;
+const umowaTpl = { custom: '', key: '', wszystkie: [], wybor: '', reczny: false, zal: {}, pending: null, blad: '' };
 const tplStatus = document.getElementById('tplStatus');
 const tplBox = document.getElementById('tplBox');
 const tplText = document.getElementById('tplText');
+const tplWybor = document.getElementById('tplWybor');
+const tplZal = document.getElementById('tplZal');
+const tplUwagi = document.getElementById('tplUwagi');
+const tplEdit = document.getElementById('tplEdit');
+const tplMsg = document.getElementById('tplMsg');
+const tplSprawdz = document.getElementById('tplSprawdz');
+const tplF = (id) => document.getElementById(id);
 const zNip = document.getElementById('z_nip');
+const uStan = document.getElementById('u_stanowisko');
 function tplNip() { return zNip.value.replace(/\D/g, ''); }
 function tplTyp() { return uTyp.value === 'praca' ? 'praca' : 'zlecenie'; }
-function tplShow(msg) { tplStatus.textContent = msg; }
+function tplShow(msg) { tplMsg.textContent = msg; }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 // Uprawnienia szczegółowe (portal-shell.js: PortalUpr): is the function switched on for this account, and the
 // sentence shown when it is not
 function uprMoze(k) { return !window.PortalUpr || window.PortalUpr.moze(k); }
 function uprKom(k) { return window.PortalUpr ? window.PortalUpr.komunikat(k) : 'Ta funkcja jest wyłączona dla Twojego konta.'; }
+const aktywne = (rodzaj) => umowaTpl.wszystkie.filter((w) => w.status === 'aktywny' && w.rodzaj === rodzaj);
+const wybranyWzor = () => aktywne('umowa').filter((w) => w.id === umowaTpl.wybor)[0] || null;
+const wybraneZal = () => aktywne('zalacznik').filter((w) => umowaTpl.zal[w.id]);
 // the submit handler awaits .pending, so an auto-generated packet never races the lookup
 function loadUmowaTpl() { umowaTpl.pending = fetchUmowaTpl(); return umowaTpl.pending; }
 async function fetchUmowaTpl() {
   const nip = tplNip(), typ = tplTyp(), key = nip + '|' + typ;
-  umowaTpl.key = key; umowaTpl.custom = '';
-  if (nip.length !== 10) { tplShow('Wzór umowy: standardowy TD (podaj NIP firmy, aby użyć wzoru klienta).'); tplText.value = ''; return; }
-  if (!window.sb) return;
-  const r = await window.sb.from('umowa_szablony').select('tresc,updated_at').eq('nip', nip).eq('typ', typ).maybeSingle();
-  if (umowaTpl.key !== key) return; // NIP / type changed while loading
-  if (r.error) { tplShow('Nie udało się sprawdzić wzoru klienta: ' + r.error.message); return; }
-  if (r.data) {
-    umowaTpl.custom = r.data.tresc; tplText.value = r.data.tresc;
-    tplShow('Wzór umowy: wzór klienta (NIP ' + nip + '), zapisany ' + new Date(r.data.updated_at).toLocaleDateString('pl-PL') + '.');
-  } else { tplText.value = ''; tplShow('Wzór umowy: standardowy TD — ta firma nie ma własnego wzoru.'); }
+  if (umowaTpl.key !== key) { umowaTpl.reczny = false; umowaTpl.zal = {}; }
+  // nothing of the previous firm stays in use while this one loads or when the lookup fails
+  umowaTpl.key = key; umowaTpl.wszystkie = []; umowaTpl.custom = ''; umowaTpl.blad = '';
+  if (nip.length === 10 && window.sb) {
+    const r = await window.sb.from('klient_wzory')
+      .select('id,rodzaj,nazwa,slowa,tresc,domyslny,zaznaczony,zastepuje,stawka,kolejnosc,zrodlo,status,plik_path,plik_nazwa,updated_at')
+      .eq('nip', nip).eq('typ', typ).neq('status', 'archiwalny').order('kolejnosc').order('nazwa');
+    if (umowaTpl.key !== key) return; // NIP / type changed while loading
+    if (r.error) umowaTpl.blad = r.error.message;
+    umowaTpl.wszystkie = r.error ? [] : r.data || [];
+    aktywne('zalacznik').forEach((w) => { if (!(w.id in umowaTpl.zal)) umowaTpl.zal[w.id] = w.zaznaczony !== false; });
+  }
+  if (!umowaTpl.reczny || !wybranyWzor()) { umowaTpl.reczny = false; wybierzAuto(); }
+  renderTplPick(); renderTplEdit();
 }
+// the firm's template for the position typed in the form (name / keywords, without case and diacritics)
+function wybierzAuto() {
+  const w = KW.dopasuj(aktywne('umowa'), uStan.value);
+  umowaTpl.wybor = w ? w.id : '';
+}
+function tplOpis() {
+  const nip = tplNip();
+  if (nip.length !== 10) return 'Wzór umowy: standardowy TD (podaj NIP firmy, aby użyć wzorów klienta).';
+  if (umowaTpl.blad) return 'Nie udało się sprawdzić wzorów klienta: ' + umowaTpl.blad + ' — bez ponownego wczytania (zmień NIP lub odśwież stronę) zostanie użyty wzór standardowy TD.';
+  const umowy = aktywne('umowa'), w = wybranyWzor(), stan = uStan.value.trim();
+  const czeka = umowaTpl.wszystkie.filter((x) => x.status === 'do_przygotowania').length;
+  let s;
+  if (!umowaTpl.wszystkie.length) s = 'Wzór umowy: standardowy TD — ta firma nie ma własnych wzorów.';
+  else if (w) {
+    const jak = umowaTpl.reczny ? 'wybrany ręcznie' : KW.normalizuj(stan) && KW.dopasuj([Object.assign({}, w, { domyslny: false })], stan) ? 'dobrany do stanowiska „' + stan + '”' : 'domyślny wzór firmy';
+    s = 'Wzór umowy: „' + w.nazwa + '” (wzór firmy, ' + jak + ').';
+  } else if (umowy.length) s = 'Wzór umowy: standardowy TD — ' + (stan ? 'stanowisko „' + stan + '” nie pasuje do żadnego wzoru firmy' : 'brak stanowiska') + '; wybierz wzór z listy, jeśli trzeba.';
+  else s = 'Wzór umowy: standardowy TD.';
+  const zal = wybraneZal();
+  if (zal.length) s += ' Załączniki firmy: ' + zal.map((z) => '„' + z.nazwa + '”').join(', ') + '.';
+  if (czeka) s += ' Wzory od klienta do przygotowania: ' + czeka + '.';
+  return s;
+}
+function renderTplPick() {
+  const umowy = aktywne('umowa'), zal = aktywne('zalacznik');
+  umowaTpl.custom = wybranyWzor() ? wybranyWzor().tresc : '';
+  tplStatus.textContent = tplOpis();
+  tplF('tplPick').hidden = !umowy.length && !zal.length;
+  tplWybor.innerHTML = '<option value="">Standardowy wzór TD</option>' + umowy.map((w) => '<option value="' + esc(w.id) + '">' + esc(w.nazwa) + (w.domyslny ? ' (domyślny)' : '') + '</option>').join('');
+  tplWybor.value = umowaTpl.wybor;
+  tplZal.innerHTML = zal.map((w) => '<label class="check"><input type="checkbox" data-zal="' + esc(w.id) + '"' + (umowaTpl.zal[w.id] ? ' checked' : '') + ' /><span class="ct"><span>' + esc(w.nazwa) + '</span>'
+    + ((w.zastepuje || []).indexOf('rodo') >= 0 ? '<small>Zastępuje standardową klauzulę RODO z kompletu.</small>' : '') + '</span></label>').join('');
+  syncZastepuje(); renderUwagi();
+}
+tplWybor.addEventListener('change', () => { umowaTpl.wybor = tplWybor.value; umowaTpl.reczny = true; renderTplPick(); });
+tplZal.addEventListener('change', (e) => { const id = e.target.getAttribute('data-zal'); if (id) { umowaTpl.zal[id] = e.target.checked; renderTplPick(); } });
+uStan.addEventListener('change', () => { if (!umowaTpl.reczny) { wybierzAuto(); renderTplPick(); } });
 zNip.addEventListener('change', loadUmowaTpl);
 uTyp.addEventListener('change', loadUmowaTpl);
+// a firm attachment may replace a standard document of the komplet (its own RODO clause): that document is
+// unticked while the attachment is ticked — unless the person changed the box by hand
+const zastTouched = {};
+let zastBylo = new Set();
+document.getElementById('docChecks').addEventListener('change', (e) => {
+  if (e.target.name) zastTouched[e.target.name] = true;
+  if (e.target.name === 'doc_umowa') syncZastepuje();
+});
+function syncZastepuje() {
+  const teraz = new Set(), um = document.querySelector('[name="doc_umowa"]');
+  // the attachments are printed after the contract only (docUmowa)
+  if (um && um.checked) wybraneZal().forEach((w) => (w.zastepuje || []).forEach((k) => teraz.add(k)));
+  new Set([...teraz, ...zastBylo]).forEach((k) => {
+    const el = DOC_FIELD[k] && document.querySelector('[name="' + DOC_FIELD[k] + '"]');
+    if (el && !zastTouched[DOC_FIELD[k]]) el.checked = !teraz.has(k);
+  });
+  zastBylo = teraz;
+}
+// what is wrong with the chosen templates for these data: unknown {{fields}}, blanks nobody fills, the wage
+function uwagiWzoru(d) {
+  const out = [], u = d.umowa;
+  [wybranyWzor()].concat(wybraneZal()).filter(Boolean).forEach((w) => {
+    const s = KW.sprawdz(w.tresc);
+    if (s.nieznane.length) out.push('„' + w.nazwa + '”: nieznane pola ' + s.nieznane.map((k) => '{{' + k + '}}').join(', ') + ' (zostaną kropki).');
+    if (s.luki.length) out.push('„' + w.nazwa + '”: ' + s.luki.length + ' niewypełnione miejsce(a) do wpisania ręcznie, np. „' + s.luki[0] + '”.');
+  });
+  if (umowaTpl.blad && tplNip().length === 10) out.push('Nie udało się sprawdzić wzorów tej firmy (' + umowaTpl.blad + ') — zostanie użyty wzór standardowy TD.');
+  const w = wybranyWzor();
+  if (w && d.docs.umowa) {
+    const k = KW.konfliktStawki(w.stawka, u.stawka, u.minimalna); if (k) out.push('„' + w.nazwa + '”: ' + k);
+    // the wage written in the template is what the worker gets: it must not be below the hourly minimum either
+    if (w.stawka && w.stawka !== 'minimalna') {
+      const m = placaPonizejMinimum(Object.assign({}, d, { umowa: Object.assign({}, u, { stawka: w.stawka, jedn: 'godz', minimalna: false }) }));
+      if (m) out.push('„' + w.nazwa + '”: stawka wpisana we wzorze — ' + m.charAt(0).toLowerCase() + m.slice(1));
+    }
+  }
+  return out;
+}
+function renderUwagi() {
+  const uw = tplNip().length === 10 ? uwagiWzoru(collectData()) : [];
+  tplUwagi.hidden = !uw.length;
+  tplUwagi.textContent = uw.length ? 'Uwaga: ' + uw.join(' ') : '';
+}
+['u_stawka', 'u_minimalna'].forEach((id) => document.getElementById(id).addEventListener('change', renderUwagi));
+
+// ---- editor (staff with kadry.komplet.szablony) ----
+let tplPlik = null; // DOCX read in this session, uploaded with the next save
 document.getElementById('tplToggle').addEventListener('click', () => { tplBox.hidden = !tplBox.hidden; });
+function renderTplEdit() {
+  const id = tplEdit.value;
+  tplEdit.innerHTML = '<option value="">— nowy wzór —</option>' + umowaTpl.wszystkie.map((w) => '<option value="' + esc(w.id) + '">'
+    + esc((w.rodzaj === 'zalacznik' ? 'Załącznik: ' : 'Umowa: ') + w.nazwa) + (w.status === 'do_przygotowania' ? ' — od klienta, do przygotowania' : '') + '</option>').join('');
+  tplEdit.value = umowaTpl.wszystkie.some((w) => w.id === id) ? id : '';
+  if (tplEdit.value !== id) wczytajDoEdycji();
+}
+function edytowany() { return umowaTpl.wszystkie.filter((w) => w.id === tplEdit.value)[0] || null; }
+function wczytajDoEdycji() {
+  const w = edytowany() || { rodzaj: 'umowa', nazwa: '', slowa: [], tresc: '', domyslny: false, zaznaczony: true, zastepuje: [], stawka: '' };
+  tplF('tplNazwa').value = w.nazwa; tplF('tplRodzaj').value = w.rodzaj; tplF('tplSlowa').value = (w.slowa || []).join(', ');
+  tplF('tplStawka').value = w.stawka || ''; tplF('tplDomyslny').checked = !!w.domyslny; tplF('tplZaznaczony').checked = w.zaznaczony !== false;
+  tplF('tplZastRodo').checked = (w.zastepuje || []).indexOf('rodo') >= 0; tplText.value = w.tresc || '';
+  tplF('tplOryginal').hidden = !w.plik_path;
+  tplF('tplZPliku').hidden = !(w.plik_path && !w.tresc);
+  tplPlik = null; syncRodzaj(); sprawdzEdytor();
+  tplShow(w.status === 'do_przygotowania' ? 'Wzór przesłany przez klienta: wczytaj jego plik, sprawdź pola {{…}} i zapisz — dopiero wtedy będzie używany.' : '');
+}
+function syncRodzaj() {
+  const zal = tplF('tplRodzaj').value === 'zalacznik';
+  tplF('tplDomyslnyL').hidden = zal; tplF('tplZaznaczonyL').hidden = !zal; tplF('tplZastRodoL').hidden = !zal;
+}
+tplEdit.addEventListener('change', wczytajDoEdycji);
+tplF('tplRodzaj').addEventListener('change', syncRodzaj);
+function sprawdzEdytor() {
+  const t = tplText.value, s = KW.sprawdz(t), pola = (t.match(/\{\{\s*[^}]*?\s*\}\}/g) || []).length;
+  tplSprawdz.textContent = !t.trim() ? '' : 'Pola {{…}}: ' + pola
+    + (s.nieznane.length ? ' · nieznane: ' + s.nieznane.map((k) => '{{' + k + '}}').join(', ') : '')
+    + (s.luki.length ? ' · niewypełnione miejsca: ' + s.luki.length + ' (np. „' + s.luki[0] + '”) — wstaw pole albo {{do_wpisania}}' : ' · brak pustych miejsc');
+}
+tplText.addEventListener('input', sprawdzEdytor);
 document.getElementById('tplStd').addEventListener('click', () => {
   if (tplText.value.trim() && !confirm('Zastąpić treść w edytorze wzorem standardowym?')) return;
-  tplText.value = UMOWA_STANDARD[tplTyp()];
+  tplText.value = UMOWA_STANDARD[tplTyp()]; sprawdzEdytor();
 });
+// DOCX -> markup (headings, points, bold, signatures kept) -> fields proposed for the usual blanks
+async function wczytajDocx(buf, nazwaPliku) {
+  const zla = KW.docxZaDuzy(buf);
+  if (zla) throw new Error(zla);
+  await libScript(LIB_DOCX[0], LIB_DOCX[1], LIB_DOCX[2]);
+  const html = (await window.mammoth.convertToHtml({ arrayBuffer: buf }, KW.mammothOpcje(window.mammoth))).value;
+  const p = KW.zaproponujPola(KW.htmlNaWzor(html));
+  tplText.value = p.tekst;
+  if (!tplF('tplNazwa').value.trim()) tplF('tplNazwa').value = KW.nazwaZPliku(nazwaPliku);
+  if (/^#\s*za[łl][aą]cznik/i.test(p.tekst)) { tplF('tplRodzaj').value = 'zalacznik'; syncRodzaj(); }
+  const st = KW.wykryjStawke(p.tekst);
+  if (st) tplF('tplStawka').value = st;
+  sprawdzEdytor();
+  tplShow('Wczytano „' + nazwaPliku + '”. ' + (p.zmiany.length ? 'Wstawione pola: ' + p.zmiany.map((z) => z.pole + (z.ile > 1 ? ' ×' + z.ile : '')).join(', ') + '.' : 'Nie rozpoznano żadnego pustego miejsca.')
+    + ' Sprawdź treść, nazwę i stawkę, potem zapisz wzór.');
+}
 document.getElementById('tplFile').addEventListener('change', async (e) => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;
   try {
-    if (/\.docx$/i.test(f.name)) {
-      await libScript(LIB_DOCX[0], LIB_DOCX[1], LIB_DOCX[2]);
-      tplText.value = (await window.mammoth.extractRawText({ arrayBuffer: await f.arrayBuffer() })).value.replace(/\n{3,}/g, '\n\n').trim();
-    } else tplText.value = (await f.text()).trim();
-    tplShow('Wczytano treść z pliku — wstaw pola {{…}} w miejscach danych i zapisz wzór.');
+    if (/\.docx$/i.test(f.name)) { await wczytajDocx(await f.arrayBuffer(), f.name); tplPlik = f; }
+    else { tplText.value = (await f.text()).trim(); sprawdzEdytor(); tplShow('Wczytano treść z pliku — wstaw pola {{…}} w miejscach danych i zapisz wzór.'); }
   } catch (err) { tplShow('Nie udało się wczytać pliku: ' + (err.message || err)); }
+});
+// a client's upload waiting for preparation: its stored DOCX goes through the same import
+document.getElementById('tplZPliku').addEventListener('click', async () => {
+  const w = edytowany(); if (!w || !w.plik_path) return;
+  try {
+    const r = await window.sb.storage.from('klient-wzory').download(w.plik_path);
+    if (r.error) throw r.error;
+    await wczytajDocx(await r.data.arrayBuffer(), w.plik_nazwa || 'wzor.docx');
+  } catch (err) { tplShow('Nie udało się wczytać pliku klienta: ' + (err.message || err)); }
+});
+document.getElementById('tplOryginal').addEventListener('click', async () => {
+  const w = edytowany(); if (!w || !w.plik_path) return;
+  const r = await window.sb.storage.from('klient-wzory').createSignedUrl(w.plik_path, 300, { download: w.plik_nazwa || true });
+  if (r.error) return tplShow('Nie udało się pobrać pliku: ' + r.error.message);
+  window.open(r.data.signedUrl, '_blank', 'noopener');
 });
 document.getElementById('tplFields').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
   const ins = '{{' + b.textContent + '}}', a = tplText.selectionStart, z = tplText.selectionEnd;
   tplText.value = tplText.value.slice(0, a) + ins + tplText.value.slice(z);
   tplText.focus(); tplText.selectionStart = tplText.selectionEnd = a + ins.length;
+  sprawdzEdytor();
 });
 document.getElementById('tplSave').addEventListener('click', async () => {
-  const nip = tplNip(), tresc = tplText.value.trim();
+  const nip = tplNip(), typ = tplTyp(), tresc = tplText.value.trim(), nazwa = tplF('tplNazwa').value.trim(), rodzaj = tplF('tplRodzaj').value;
   if (nip.length !== 10) return tplShow('Podaj 10-cyfrowy NIP firmy, aby zapisać jej wzór.');
+  if (!nazwa) return tplShow('Podaj nazwę wzoru, np. stanowisko („Kierowca”) albo „Załącznik nr 2 – Klauzula RODO”.');
   if (!tresc) return tplShow('Wzór jest pusty.');
   if (!uprMoze('kadry.komplet.szablony')) return tplShow(uprKom('kadry.komplet.szablony'));
-  const u = await window.sb.auth.getUser();
-  const r = await window.sb.from('umowa_szablony').upsert({
-    nip, typ: tplTyp(), tresc, updated_at: new Date().toISOString(),
-    updated_by: u && u.data && u.data.user ? u.data.user.id : null,
-  });
-  if (r.error) return tplShow('Błąd zapisu: ' + r.error.message);
+  const s = KW.sprawdz(tresc);
+  if (s.nieznane.length && !confirm('Wzór ma nieznane pola: ' + s.nieznane.map((k) => '{{' + k + '}}').join(', ') + '. Zapisać mimo to?')) return;
+  const stary = edytowany(), id = stary ? stary.id : crypto.randomUUID();
+  const row = {
+    nazwa, rodzaj, tresc, status: 'aktywny', stawka: tplF('tplStawka').value.trim() || null,
+    slowa: tplF('tplSlowa').value.split(',').map((x) => x.trim()).filter(Boolean),
+    domyslny: rodzaj === 'umowa' && tplF('tplDomyslny').checked, zaznaczony: tplF('tplZaznaczony').checked,
+    zastepuje: rodzaj === 'zalacznik' && tplF('tplZastRodo').checked ? ['rodo'] : [],
+  };
+  // one default contract per firm and type
+  if (row.domyslny) {
+    const r0 = await window.sb.from('klient_wzory').update({ domyslny: false }).eq('nip', nip).eq('typ', typ).eq('domyslny', true).neq('id', id);
+    if (r0.error) return tplShow('Błąd zapisu: ' + r0.error.message);
+  }
+  const r = stary ? await window.sb.from('klient_wzory').update(row).eq('id', id)
+    : await window.sb.from('klient_wzory').insert(Object.assign({ id, nip, typ, zrodlo: 'biuro' }, row));
+  if (r.error) return tplShow('Błąd zapisu: ' + (/duplicate|unique/i.test(r.error.message) ? 'ta firma ma już wzór o tej nazwie.' : r.error.message));
+  let uwaga = '';
+  if (tplPlik) { // the client's own file, kept so anybody can compare the template with it
+    const path = nip + '/' + id + '.docx';
+    const up = await window.sb.storage.from('klient-wzory').upload(path, tplPlik, { upsert: true, contentType: tplPlik.type || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+    const r2 = up.error ? up : await window.sb.from('klient_wzory').update({ plik_path: path, plik_nazwa: tplPlik.name }).eq('id', id);
+    if (r2.error) uwaga = ' (Plik DOCX nie został zachowany: ' + r2.error.message + ')';
+  }
+  tplPlik = null;
   await loadUmowaTpl();
+  tplEdit.value = id; wczytajDoEdycji();
+  tplShow('Zapisano wzór „' + nazwa + '”.' + uwaga);
 });
 document.getElementById('tplDel').addEventListener('click', async () => {
-  const nip = tplNip();
-  if (nip.length !== 10 || !umowaTpl.custom) return tplShow('Ta firma nie ma zapisanego wzoru.');
+  const w = edytowany();
+  if (!w) return tplShow('Wybierz zapisany wzór z listy.');
   if (!uprMoze('kadry.komplet.szablony')) return tplShow(uprKom('kadry.komplet.szablony'));
-  if (!confirm('Usunąć wzór klienta (NIP ' + nip + ') i wrócić do wzoru standardowego?')) return;
-  const r = await window.sb.from('umowa_szablony').delete().eq('nip', nip).eq('typ', tplTyp());
+  if (!confirm('Usunąć wzór „' + w.nazwa + '” z listy tej firmy? (Zostaje w archiwum bazy.)')) return;
+  const r = await window.sb.from('klient_wzory').update({ status: 'archiwalny', domyslny: false }).eq('id', w.id);
   if (r.error) return tplShow('Błąd: ' + r.error.message);
-  await loadUmowaTpl();
+  tplEdit.value = ''; await loadUmowaTpl(); wczytajDoEdycji();
+  tplShow('Wzór „' + w.nazwa + '” usunięty z listy.');
 });
 loadUmowaTpl();
 
@@ -451,6 +638,9 @@ function collectData() {
       wyplata: get('u_wyplata'), numer: get('u_numer'), bezterminowo: chk('u_bezterminowo'), minimalna: chk('u_minimalna'), godziny: get('u_godziny'), godzinyZmienne: chk('u_godziny_zmienne'),
     },
     umowaTpl: umowaTpl.custom || '',
+    // the firm's attachments ticked for this komplet; they follow the contract, each from a new page
+    umowaZal: wybraneZal().map((w) => ({ nazwa: w.nazwa, tresc: w.tresc })),
+    umowaWzor: wybranyWzor() ? { id: wybranyWzor().id, nazwa: wybranyWzor().nazwa, stawka: wybranyWzor().stawka || '' } : null,
     z: {
       nazwa: get('z_nazwa'),
       miasto: get('z_miasto'),
@@ -469,6 +659,7 @@ function collectData() {
       dowod: get('p_dowod'),
       nip: get('p_nip'),
       telefon: get('p_telefon'),
+      email: get('p_email'),
       konto: get('p_konto'),
       us: get('p_us'),
       nfz: get('p_nfz'),
@@ -628,6 +819,48 @@ function para(C, text, opt) {
   });
   drawRows(C, blocks, lh, (b, line, i) => {
     b.face.draw(C.page, line, { x: b.col.x + indent + (i === 0 ? 0 : hang), y: C.y, size, color });
+  });
+  if (opt.after != null) C.y -= opt.after * C.k;
+}
+// words of **bold** / plain runs, wrapped into lines of { parts: [{ face, text, x }], w }; a word glued to the next
+// run (no space between, "**Kierowca**,") stays on one line
+function wrapRuns(segs, col, size, w0, w1) {
+  const words = [];
+  let spacja = true;
+  segs.forEach((s) => String(s.text).split(/(\s+)/).forEach((p) => {
+    if (!p) return;
+    if (/^\s+$/.test(p)) { spacja = true; return; }
+    const part = { face: s.face, text: p, w: s.face.widthOfTextAtSize(p, size) };
+    if (spacja || !words.length) words.push({ parts: [part], sp: spacja && words.length > 0 });
+    else words[words.length - 1].parts.push(part);
+    spacja = false;
+  }));
+  const spW = col.font.widthOfTextAtSize(' ', size), lines = [{ parts: [], w: 0 }];
+  words.forEach((wd) => {
+    let line = lines[lines.length - 1];
+    const ww = wd.parts.reduce((a, p) => a + p.w, 0), sp = line.parts.length && wd.sp ? spW : 0;
+    if (line.parts.length && line.w + sp + ww > (lines.length === 1 ? w0 : w1)) { line = { parts: [], w: 0 }; lines.push(line); }
+    let x = line.w + (line.parts.length && wd.sp ? spW : 0);
+    wd.parts.forEach((p) => { line.parts.push({ face: p.face, text: p.text, x }); x += p.w; });
+    line.w = x;
+  });
+  return lines;
+}
+// paragraph with **bold** parts (client templates); the translation column is plain text
+function richPara(C, text, opt) {
+  opt = opt || {};
+  const size = (opt.size || SIZE) * C.k, lh = (opt.lh || LH) * C.k;
+  const indent = (opt.indent || 0) * C.k, hang = (opt.hang || 0) * C.k;
+  const tpl = Array.isArray(text) ? text[0] : text, args = Array.isArray(text) ? text.slice(1) : [];
+  const blocks = C.cols.map((col, i) => {
+    const segs = i === 0
+      ? window.KlientWzory.pogrubienia(tpl).map((r) => ({ face: r.b ? col.bold : col.font, text: fillArgs(col, r.t, args) }))
+      : [{ face: col.font, text: fillArgs(col, col.t(window.KlientWzory.bezPogrubien(tpl)), args) }];
+    return { col, lines: wrapRuns(segs, col, size, col.w - indent, col.w - indent - hang) };
+  });
+  drawRows(C, blocks, lh, (b, line, i) => {
+    const x0 = b.col.x + indent + (i === 0 ? 0 : hang) + (opt.center ? (b.col.w - indent - line.w) / 2 : 0);
+    line.parts.forEach((p) => p.face.draw(C.page, p.text, { x: x0 + p.x, y: C.y, size, color: rgb(0, 0, 0) }));
   });
   if (opt.after != null) C.y -= opt.after * C.k;
 }
@@ -840,6 +1073,8 @@ function umowaValues(d) {
     firma_nip: d.z.nip, firma_regon: d.z.regon, firma_krs: d.z.krs, reprezentant: d.z.reprezentant,
     imie_nazwisko: fullName(d.p), pesel: d.p.pesel, data_urodzenia: isoToPLDots(d.p.dataur),
     obywatelstwo: d.p.obywatelstwo, dokument: d.p.dowod, adres: addrOneLine(d.adres), konto: d.p.konto,
+    adres_ul: addrOneLine(d.adres && Object.assign({}, d.adres, { ulica: ulicaZPrzedrostkiem(d.adres.ulica) })),
+    telefon: d.p.telefon, email: d.p.email, do_wpisania: '',
     stanowisko: u.stanowisko && { tr: u.stanowisko }, miejsce_pracy: u.miejsce,
     wymiar: u.wymiar && { tr: u.wymiar }, stawka: u.stawka, jednostka: { tr: UMOWA_JEDN[u.jedn] || UMOWA_JEDN.godz },
     wynagrodzenie: u.minimalna ? { tr: UMOWA_MIN[d.typ] }
@@ -854,28 +1089,49 @@ function umowaValues(d) {
       : { tr: d.typ === 'praca' ? 'na okres od dnia {0} do dnia {1}' : 'na czas od dnia {0} do dnia {1}', args: [od || DOTS, dd || DOTS] },
   };
 }
+// "Kwiatowa 5" -> "ul. Kwiatowa 5" for templates that say "zamieszkały przy {{adres_ul}}"; "al. …", "os. …" stay
+function ulicaZPrzedrostkiem(u) {
+  u = (u || '').trim();
+  return !u || /^(ul|al|pl|os|aleja|aleje|plac|osiedle|rondo|skwer|bulwar)\b\.?/i.test(u) ? u : 'ul. ' + u;
+}
+// {{placeholder}} -> {n} with the value as an argument (an empty value prints as dots to fill in by hand)
+function wzorArgs(body, vals) {
+  const args = [];
+  const t = body.replace(/\{\{\s*([a-z_]+)\s*\}\}/gi, (x, k) => {
+    const v = Object.prototype.hasOwnProperty.call(vals, k.toLowerCase()) ? vals[k.toLowerCase()] : null;
+    args.push(v == null || v === '' ? DOTS : v);
+    return '{' + (args.length - 1) + '}';
+  });
+  return args.length ? [t].concat(args) : t;
+}
 function docUmowa(C, d) {
   newPage(C);
   const vals = umowaValues(d);
-  const tpl = d.umowaTpl || UMOWA_STANDARD[d.typ];
+  rysujWzor(C, d, d.umowaTpl || UMOWA_STANDARD[d.typ], vals);
+  // the firm's attachments (klient_wzory, rodzaj "zalacznik"), each from a new page
+  (d.umowaZal || []).forEach((z) => { newPage(C); rysujWzor(C, d, z.tresc, vals); });
+}
+// one template (markup: klient-wzory.js) into the PDF; the TD standard contracts use # / ## / points / [podpisy] / [podpis] only
+function rysujWzor(C, d, tpl, vals) {
+  const pl = C.cols[0].font;
   tpl.split(/\r?\n/).forEach((raw) => {
-    const line = raw.trim();
-    if (!line) { gap(C, 5); return; }
-    if (/^\[podpisy\]$/i.test(line)) { twoSignatures(C, ROLE[d.typ].strona1, ROLE[d.typ].strona2); return; }
-    if (/^\[podpis\]$/i.test(line)) { signature(C, ROLE[d.typ].podpis, { align: 'left', top: 24, lineLen: 200 }); return; }
-    let m, kind = 'p', body = line;
-    if ((m = line.match(/^##\s+(.*)$/))) { kind = 'h'; body = m[1]; }
-    else if ((m = line.match(/^#\s+(.*)$/))) { kind = 't'; body = m[1]; }
-    const args = [];
-    const t = body.replace(/\{\{\s*([a-z_]+)\s*\}\}/gi, (x, k) => {
-      const v = vals[k.toLowerCase()];
-      args.push(v == null || v === '' ? DOTS : v);
-      return '{' + (args.length - 1) + '}';
-    });
-    const text = args.length ? [t].concat(args) : t;
-    if (kind === 't') title(C, text);
-    else if (kind === 'h') { gap(C, 4); center(C, text, { bold: true, after: 4 }); }
-    else para(C, text, { hang: /^(\d+[.)]|[-–•])\s/.test(body) ? 14 : 0, after: 3 });
+    const L = window.KlientWzory.parsujLinie(raw);
+    const plain = (t) => wzorArgs(window.KlientWzory.bezPogrubien(t), vals);
+    const tekst = (t) => wzorArgs(t, vals);
+    const rich = (t, opt) => (window.KlientWzory.maPogrubienie(t) ? richPara : (opt.center ? center : para))(C, tekst(t), opt);
+    switch (L.typ) {
+      case 'odstep': gap(C, 5); break;
+      case 'podpisy': twoSignatures(C, L.lewy || ROLE[d.typ].strona1, L.prawy || ROLE[d.typ].strona2); break;
+      case 'podpis': signature(C, L.podpis || ROLE[d.typ].podpis, { align: L.prawy ? 'right' : 'left', top: 24, lineLen: 200 }); break;
+      case 'strona': if (C.y < C.H - C.margin) newPage(C); break;
+      case 'tytul': title(C, plain(L.tekst)); break;
+      case 'naglowek': gap(C, 4); center(C, plain(L.tekst), { bold: true, after: 4 }); break;
+      case 'naglowek3': gap(C, 3); para(C, plain(L.tekst), { bold: true, after: 3 }); break;
+      case 'srodek': rich(L.tekst, { center: true, after: 3 }); break;
+      case 'kropka': rich('• ' + L.tekst, { indent: 14 + 14 * L.poziom, hang: pl.widthOfTextAtSize('• ', SIZE), after: 2 }); break;
+      case 'punkt': rich(L.tekst, { indent: 14 * L.poziom, hang: 14, after: 3 }); break;
+      default: rich(L.tekst, { indent: 14 * L.poziom, after: 3 });
+    }
   });
 }
 
@@ -1674,6 +1930,9 @@ form.addEventListener('submit', async (e) => {
   if (!anyDocSelected(data)) { showStatus('Zaznacz przynajmniej jeden dokument do wygenerowania.', 'error'); return; }
   const zaMalo = placaPonizejMinimum(data);
   if (zaMalo && !confirm(zaMalo + '\n\nWygenerować dokumenty mimo to?')) { showStatus(zaMalo, 'error'); document.getElementById('u_stawka').focus(); return; }
+  // the firm's template: unknown fields, blanks nobody fills, a wage different from the one written in it
+  const uwagiTpl = data.docs.umowa ? uwagiWzoru(data) : [];
+  if (uwagiTpl.length && !confirm('Wzór umowy klienta:\n– ' + uwagiTpl.join('\n– ') + '\n\nWygenerować dokumenty mimo to?')) { showStatus(uwagiTpl.join(' '), 'error'); return; }
 
   submitBtn.disabled = true;
   const orig = submitBtn.textContent;

@@ -177,7 +177,7 @@ async function inneModuly(nip: string): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
   const gdzie: Array<[string, string]> = [["zamknięcia miesiąca", `ksieg_zamkniecia?nip=eq.${nip}`], ["akta osobowe", `akta_dokumenty?nip=eq.${nip}`], ["konto klienta", `klient_konta?nip=eq.${nip}`],
     ["pakiety do podpisu", `podpisy_pakiety?nip=eq.${nip}`], ["sprawdzenia VAT", `vat_sprawdzenia?nip=eq.${nip}`], ["poczta", `poczta_wiadomosci?klient_nip=eq.${nip}`], ["wysłane przypomnienia", `portal_powiadomienia?nip=eq.${nip}`],
-    ["szablony umów", `umowa_szablony?nip=eq.${nip}`], ["pracownicy (zgłoszenia)", `zatrudnienie_zgloszenia?payload->>z_nip=eq.${nip}`]];
+    ["szablony umów", `umowa_szablony?nip=eq.${nip}`], ["wzory klienta", `klient_wzory?nip=eq.${nip}`], ["pracownicy (zgłoszenia)", `zatrudnienie_zgloszenia?payload->>z_nip=eq.${nip}`]];
   await Promise.all(gdzie.map(async ([nazwa, sciezka]) => {
     try {
       const r = await db(sciezka + "&select=*&limit=1", { method: "HEAD", headers: { Prefer: "count=exact" } });

@@ -57,6 +57,9 @@
     if (!docs.length) { alert('Zaznacz przynajmniej jeden dokument.'); return; }
     var zaMalo = typeof placaPonizejMinimum === 'function' ? placaPonizejMinimum(data) : '';
     if (zaMalo && !confirm(zaMalo + '\n\nWysłać dokumenty do podpisu mimo to?')) return;
+    // the firm's template (umowa-zlecenie.js): unknown fields, blanks, a wage other than the one written in it
+    var uwagiTpl = typeof uwagiWzoru === 'function' && data.docs.umowa ? uwagiWzoru(data) : [];
+    if (uwagiTpl.length && !confirm('Wzór umowy klienta:\n– ' + uwagiTpl.join('\n– ') + '\n\nWysłać dokumenty do podpisu mimo to?')) return;
     var nip = (data.z.nip || '').replace(/\D/g, '');
     $('pwKto').innerHTML = '<b>' + esc((data.p.imiona + ' ' + data.p.nazwisko).trim()) + '</b> · ' + esc(data.z.nazwa) + ' · NIP ' + esc(nip || '—') +
       (zgloszenieId ? '' : '<br>Komplet nie pochodzi ze zgłoszenia pracownika — po podpisaniu dokumenty trafią do akt „do sprawdzenia” i trzeba je będzie przypisać ręcznie.');
