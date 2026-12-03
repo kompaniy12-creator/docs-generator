@@ -689,7 +689,9 @@
       }
     }
     var stawka = $('u_stawka');
-    if (stawka.value && !(num('u_stawka') > 0)) { setErr(stawka, 'Podaj kwotę, np. 4806 lub 31,40'); problems.push(stawka); }
+    // the wage is required: an amount, or the statutory minimum ticked
+    if (!stawka.value.trim() && !$('u_minimalna').checked) { setErr(stawka, typ === 'praca' ? 'Podaj wynagrodzenie miesięczne albo zaznacz minimalne wynagrodzenie' : 'Podaj stawkę albo zaznacz minimalną stawkę godzinową'); problems.push(stawka); }
+    else if (stawka.value && !(num('u_stawka') > 0)) { setErr(stawka, 'Podaj kwotę, np. 4806 lub 31,40'); problems.push(stawka); }
     else if (typ === 'praca' && payProblem()) { setErr(stawka, payProblem()); problems.push(stawka); }
     var godz = $('u_godziny');
     if (typ === 'zlecenie') {

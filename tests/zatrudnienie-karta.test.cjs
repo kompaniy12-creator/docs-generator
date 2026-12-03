@@ -82,6 +82,8 @@ test('edycja bez zmian nie wysyła niczego — klucze i formaty jak z formularza
     if (b.tylkoPodglad) continue;
     const rodz = b.rodzina ? (p.r_dodatkowi || []).concat([{}]) : null;
     const z = K.zbierz(b.id, wejscie(b.id, p), p, rodz);
+    // a submission sent without a wage cannot be saved from Umowa until the wage is filled in (required since 2026-12-03)
+    if (b.id === 'umowa' && !p.u_stawka && p.u_minimalna !== true) { assert.ok(z.bledy.u_stawka, 'brak stawki'); continue; }
     assert.deepEqual(z.bledy, {}, b.id);
     assert.deepEqual(Z.roznica(p, z.po).zmiany, {}, b.id + ' ' + p.u_typ);
   }
@@ -100,6 +102,8 @@ test('umowa: bezterminowo, minimalne, typ umowy — jak collect() formularza; wa
   assert.ok(K.zbierz('umowa', { u_typ: 'praca', u_rodzaj: 'probny', u_od: '2026-12-01', u_do: '2027-06-30' }, ZLECENIE).bledy.u_do);
   assert.ok(K.zbierz('umowa', { u_typ: 'zlecenie', u_od: '2026-13-45' }, ZLECENIE).bledy.u_od);
   assert.ok(K.zbierz('umowa', { u_typ: 'zlecenie', u_godziny: '16h' }, ZLECENIE).bledy.u_godziny);
+  assert.ok(K.zbierz('umowa', { u_typ: 'zlecenie', u_stawka: '' }, ZLECENIE).bledy.u_stawka, 'stawka wymagana');
+  assert.ok(!K.zbierz('umowa', { u_typ: 'zlecenie', u_stawka: '', u_minimalna: true }, ZLECENIE).bledy.u_stawka, 'albo minimalna');
 });
 
 test('pracownik, firma, kontakt: PESEL, NIP, konto, e-mail, kod', () => {

@@ -325,7 +325,8 @@
           if (po.u_rodzaj === 'okreslony' && mies > 33) blad('u_do', 'Umowa na czas określony nie może przekraczać 33 miesięcy.');
         }
       }
-      if (po.u_stawka) {
+      if (!po.u_stawka && po.u_minimalna !== true) blad('u_stawka', 'Podaj wynagrodzenie albo zaznacz minimalne wynagrodzenie.');
+      else if (po.u_stawka) {
         var s = kwota(po.u_stawka);
         if (!/^\d[\d\s]*([.,]\d{1,2})?$/.test(po.u_stawka) || !(s > 0)) blad('u_stawka', 'Podaj kwotę większą od zera, np. 4806 lub 31,40.');
       }
