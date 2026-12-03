@@ -263,7 +263,8 @@ uTyp.addEventListener('change', loadUmowaTpl);
 const zastTouched = {};
 let zastBylo = new Set();
 document.getElementById('docChecks').addEventListener('change', (e) => {
-  if (e.target.name) zastTouched[e.target.name] = true;
+  // only a real click counts as the person's choice: the draft restore (autosave.js) fires change events too
+  if (e.isTrusted && e.target.name) zastTouched[e.target.name] = true;
   if (e.target.name === 'doc_umowa') syncZastepuje();
 });
 function syncZastepuje() {
