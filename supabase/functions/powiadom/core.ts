@@ -29,10 +29,11 @@ async function isAdmin(req: Request) {
   const u = await r.json();
   return u?.app_metadata?.portal === true && u?.app_metadata?.portal_admin === true;
 }
+// x-portal-funkcja: the database's record of changes in submissions (zatrudnienie_zmiany) names the function
 function db(path: string, init: RequestInit = {}) {
   return fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
     ...init,
-    headers: { apikey: SERVICE, Authorization: `Bearer ${SERVICE}`, "Content-Type": "application/json", ...(init.headers ?? {}) },
+    headers: { apikey: SERVICE, Authorization: `Bearer ${SERVICE}`, "Content-Type": "application/json", "x-portal-funkcja": "powiadom", ...(init.headers ?? {}) },
   });
 }
 // deno-lint-ignore no-explicit-any

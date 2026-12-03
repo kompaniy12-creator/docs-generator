@@ -1,0 +1,377 @@
+/* Zgłoszenia pracowników — the data of one submission shown in blocks that follow the public form
+   (Umowa, Firma, Pracownik, Adres, Kontakt i wypłata, Terminy, Rodzina, Legalizacja) and edited one block at a time.
+   Pure functions: the HTML of a block (view or edit) and, for a save, the edited values put into the same keys and
+   value formats the public form stores (formularz-pracownika.js collect()), so the komplet generator, Kontrola,
+   Rejestr and the scans read them as before. The page (zatrudnienie.js) reads the inputs and saves through
+   zatrudnienie-zapis.js. Node tests: tests/zatrudnienie-karta.test.cjs. Fictional data only. */
+(function (root) {
+  'use strict';
+  var KADRY = 'do uzupełnienia przez dział kadr';
+  function esc(s) { return (s == null ? '' : String(s)).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function pusty(v) { return v === undefined || v === null || v === '' || v === false; }
+  function str(v) { return v == null || v === false ? '' : String(v).trim(); }
+  function isDate(v) { return /^\d{4}-\d{2}-\d{2}$/.test(v || '') && !isNaN(new Date(v + 'T00:00:00')); }
+  function plData(v) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v.split('-').reverse().join('.') : v; }
+  function cyfry(v) { return str(v).replace(/\D/g, ''); }
+  // the same checks as the public form (formularz-pracownika.js) and narzedzia-ksiegowe.js
+  function peselOk(v) {
+    if (!/^\d{11}$/.test(v)) return false;
+    var w = [1, 3, 7, 9, 1, 3, 7, 9, 1, 3], s = 0;
+    for (var i = 0; i < 10; i++) s += w[i] * Number(v[i]);
+    return (10 - s % 10) % 10 === Number(v[10]);
+  }
+  function peselData(v) { // PESEL -> RRRR-MM-DD (month carries the century)
+    if (!/^\d{11}$/.test(v)) return null;
+    var mm = Number(v.slice(2, 4)), wiek = [1900, 2000, 2100, 2200, 1800][Math.floor(mm / 20)];
+    return (wiek + Number(v.slice(0, 2))) + '-' + String(mm % 20).padStart(2, '0') + '-' + v.slice(4, 6);
+  }
+  function nipOk(n) {
+    if (!/^\d{10}$/.test(n)) return false;
+    var w = [6, 5, 7, 2, 3, 4, 5, 6, 7], s = 0;
+    for (var i = 0; i < 9; i++) s += w[i] * Number(n[i]);
+    return s % 11 !== 10 && s % 11 === Number(n[9]);
+  }
+  function mod97(num) { var r = 0; for (var i = 0; i < num.length; i++) r = (r * 10 + Number(num[i])) % 97; return r; }
+  function nrbOk(nrb) { return /^\d{26}$/.test(nrb) && mod97(nrb.slice(2) + '2521' + nrb.slice(0, 2)) === 1; }
+  // the phone as the public form stores it (formularz-pracownika.js telNorm): '+48 500 000 000' or '+380…'; '' = not a number
+  function telNorm(v) {
+    var d = str(v).replace(/[\s().-]/g, ''), pl = d.replace(/^(\+48|0048)/, '');
+    if (/^48\d{9}$/.test(pl)) pl = pl.slice(2);
+    if (/^[1-9]\d{8}$/.test(pl)) return '+48 ' + pl.slice(0, 3) + ' ' + pl.slice(3, 6) + ' ' + pl.slice(6);
+    var m = d.replace(/^00/, '+');
+    return /^\+[1-9]\d{7,14}$/.test(m) ? m : '';
+  }
+  // a label from a fixed list by a value from the public form: only the list's own keys (never 'constructor' and the like)
+  function etyk(lista, k) { return typeof k === 'string' && Object.prototype.hasOwnProperty.call(lista, k) ? lista[k] : ''; }
+  function emailOk(v) { return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v); }
+  function kwota(v) { return parseFloat(str(v).replace(/\s/g, '').replace(',', '.')); }
+  function monthsBetween(a, b) { // whole months from a to b (b inclusive), as the public form counts
+    var d1 = new Date(a), d2 = new Date(b);
+    d2.setDate(d2.getDate() + 1);
+    var m = (d2.getFullYear() - d1.getFullYear()) * 12 + (d2.getMonth() - d1.getMonth());
+    return d2.getDate() > d1.getDate() ? m + 1 : m;
+  }
+  function cudzoziemiec(p) {
+    var O = root.Obywatelstwo;
+    return O ? O.cudzoziemiec(p.p_obywatelstwo) : !!str(p.p_obywatelstwo) && !/^(pol|pl$)/i.test(str(p.p_obywatelstwo));
+  }
+
+  var TYP_LABEL = { zlecenie: 'umowa zlecenie', praca: 'umowa o pracę' };
+  var RODZAJ_LABEL = { probny: 'na okres próbny', okreslony: 'na czas określony', nieokreslony: 'na czas nieokreślony' };
+  // the office's price list by key (the same list as supabase/functions/powiadom/logic.ts), never what the form sent
+  var ZAMOW = {
+    powiadomienie: { nazwa: 'Powiadomienie urzędu pracy o powierzeniu pracy obywatelowi Ukrainy', cena: 100, urzad: 0 },
+    oswiadczenie: { nazwa: 'Oświadczenie o powierzeniu pracy cudzoziemcowi (Armenia, Białoruś, Mołdawia, Ukraina)', cena: 150, urzad: 400 },
+    zezwolenie_a: { nazwa: 'Zezwolenie na pracę (wniosek do wojewody)', cena: 250, urzad: 400, uw: ', a przy pracy do 3 miesięcy 200 zł' },
+  };
+  var TERMINY = [
+    { k: 'p_karta_do', bt: 'p_karta_bezterm', l: 'Karta pobytu' },
+    { k: 'p_paszport_do', bt: 'p_paszport_bezterm', l: 'Paszport' },
+    { k: 'p_zezwolenie_do', bt: 'p_zezwolenie_bezterm', l: 'Zezwolenie / wiza' },
+    { k: 'p_badania_do', bt: 'p_badania_bezterm', l: 'Badania lekarskie' },
+  ];
+  var ADRES = ['ulica', 'nrdom', 'nrmiesz', 'kod', 'miejscowosc', 'gmina', 'powiat', 'wojewodztwo'];
+  var ADRES_L = { ulica: 'Ulica', nrdom: 'Nr domu', nrmiesz: 'Nr mieszkania', kod: 'Kod pocztowy', miejscowosc: 'Miejscowość', gmina: 'Gmina', powiat: 'Powiat', wojewodztwo: 'Województwo' };
+  var CZLONEK = [['imienazwisko', 'Imię i nazwisko', 'text'], ['pesel', 'PESEL', 'pesel'], ['dataur', 'Data urodzenia', 'date'], ['pokrew', 'Pokrewieństwo', 'text'], ['adres', 'Adres zamieszkania', 'text']];
+
+  // ---------------- Fields: label, input type, options (the same values as the public form) ----------------
+  // t: text | date | select | check | kwota | godz | email | tel | nip | pesel | kod | konto
+  // typ: shown only for this contract type; zal: emptied and locked while that box is ticked; pok: 'key:0' / 'key:1'
+  // shown only while that box is unticked / ticked
+  var F = {
+    u_typ: { l: 'Rodzaj umowy', t: 'select', o: [['zlecenie', 'umowa zlecenie'], ['praca', 'umowa o pracę']] },
+    u_rodzaj: { l: 'Rodzaj umowy o pracę', t: 'select', o: [['probny', 'okres próbny (do 3 mies.)'], ['okreslony', 'czas określony (do 33 mies.)']], typ: 'praca', zal: 'u_bezterminowo' },
+    u_stanowisko: { l: 'Stanowisko / zakres czynności', t: 'text' },
+    u_miejsce: { l: 'Miejsce pracy', t: 'text' },
+    u_od: { l: 'Od dnia', t: 'date' },
+    u_do: { l: 'Do dnia', t: 'date', zal: 'u_bezterminowo' },
+    u_bezterminowo: { l: 'Bezterminowo (na czas nieokreślony)', t: 'check' },
+    u_stawka: { l: 'Wynagrodzenie (zł brutto)', t: 'kwota', zal: 'u_minimalna', ph: 'np. 31,40 lub 4806' },
+    u_minimalna: { l: 'Minimalne wynagrodzenie / stawka ustawowa', t: 'check' },
+    u_jedn: { l: 'Stawka', t: 'select', o: [['godz', 'za godzinę'], ['mies', 'miesięcznie']], typ: 'zlecenie', zal: 'u_minimalna' },
+    u_wymiar: { l: 'Wymiar czasu pracy', t: 'select', o: [['pełny etat', 'pełny etat'], ['3/4 etatu', '3/4 etatu'], ['1/2 etatu', '1/2 etatu'], ['1/4 etatu', '1/4 etatu']], typ: 'praca' },
+    u_godziny: { l: 'Godzin w miesiącu', t: 'godz', typ: 'zlecenie', zal: 'u_godziny_zmienne', ph: 'np. 160' },
+    u_godziny_zmienne: { l: 'Godziny zmienne — klient przesyła co miesiąc', t: 'check', typ: 'zlecenie' },
+    z_nazwa: { l: 'Nazwa firmy', t: 'text' },
+    z_nip: { l: 'NIP', t: 'nip' },
+    z_regon: { l: 'REGON', t: 'text' },
+    z_ulica: { l: 'Ulica i nr', t: 'text' },
+    z_kod: { l: 'Kod pocztowy', t: 'kod' },
+    z_miasto: { l: 'Miejscowość', t: 'text' },
+    z_email: { l: 'E-mail firmy', t: 'email' },
+    p_imiona: { l: 'Imię (imiona)', t: 'text' },
+    p_nazwisko: { l: 'Nazwisko', t: 'text' },
+    p_obywatelstwo: { l: 'Obywatelstwo', t: 'text' },
+    p_dataur: { l: 'Data urodzenia', t: 'date' },
+    p_miejsceur: { l: 'Miejsce urodzenia', t: 'text' },
+    p_pesel: { l: 'PESEL', t: 'pesel', zal: 'p_nopesel' },
+    p_nopesel: { l: 'Brak numeru PESEL (cudzoziemiec)', t: 'check' },
+    p_doc_typ: { l: 'Dokument tożsamości', t: 'select', o: [['dowód osobisty', 'Dowód osobisty'], ['paszport', 'Paszport'], ['karta pobytu', 'Karta pobytu']] },
+    p_dowod: { l: 'Seria i numer dokumentu', t: 'text' },
+    m_same: { l: 'Adres zameldowania taki sam jak zamieszkania', t: 'check' },
+    p_telefon: { l: 'Telefon', t: 'tel' },
+    p_email: { l: 'E-mail pracownika', t: 'email' },
+    p_gotowka: { l: 'Wynagrodzenie gotówką (bez konta)', t: 'check' },
+    p_konto: { l: 'Numer konta', t: 'konto', zal: 'p_gotowka', ph: 'PL00 0000 0000 0000 0000 0000 0000' },
+    p_nfz: { l: 'Oddział NFZ', t: 'text' },
+    p_us: { l: 'Urząd skarbowy', t: 'text' },
+    p_nip: { l: 'NIP pracownika', t: 'nip' },
+    r_has: { l: 'Zgłaszam członka rodziny do ubezpieczenia (NFZ)', t: 'check' },
+  };
+  ADRES.forEach(function (a) {
+    F['a_' + a] = { l: ADRES_L[a], t: a === 'kod' ? 'kod' : 'text' };
+    F['m_' + a] = { l: ADRES_L[a] + ' (zameldowanie)', t: a === 'kod' ? 'kod' : 'text', pok: 'm_same:0' };
+  });
+  TERMINY.forEach(function (d) { F[d.k] = { l: d.l + ' — ważne do', t: 'date', zal: d.bt }; F[d.bt] = { l: d.l + ' — bezterminowo', t: 'check' }; });
+  CZLONEK.forEach(function (c) { F['r_' + c[0]] = { l: c[1] + ' (osoba 1)', t: c[2], pok: 'r_has:1' }; });
+
+  // labels for the "changed meanwhile" question of zatrudnienie-zapis.js
+  var ETYKIETY = { r_dodatkowi: 'Kolejni członkowie rodziny' };
+  Object.keys(F).forEach(function (k) { ETYKIETY[k] = F[k].l; });
+
+  // ---------------- What each block shows ----------------
+  function adres(p, x) {
+    var ul = [str(p[x + 'ulica']), str(p[x + 'nrdom']) + (str(p[x + 'nrmiesz']) ? '/' + str(p[x + 'nrmiesz']) : '')].join(' ').trim();
+    return [ul, (str(p[x + 'kod']) + ' ' + str(p[x + 'miejscowosc'])).trim()].filter(Boolean).join(', ');
+  }
+  function region(p, x) {
+    return [['gm.', 'gmina'], ['pow.', 'powiat'], ['woj.', 'wojewodztwo']].filter(function (g) { return str(p[x + g[1]]); })
+      .map(function (g) { return g[0] + ' ' + str(p[x + g[1]]); }).join(', ');
+  }
+  function placa(p) {
+    var praca = p.u_typ === 'praca';
+    if (p.u_minimalna === true) return 'minimalne ustawowe — ' + (praca ? 'wynagrodzenie miesięczne' : 'stawka godzinowa');
+    if (!str(p.u_stawka)) return '';
+    return str(p.u_stawka) + ' zł brutto ' + (praca || p.u_jedn === 'mies' ? 'miesięcznie' : 'za godzinę');
+  }
+  function grupujKonto(v) { var d = cyfry(v); return d.length === 26 ? d.slice(0, 2) + ' ' + d.slice(2).replace(/(\d{4})(?=\d)/g, '$1 ') : str(v); }
+  function termin(p, d) { return p[d.bt] === true ? 'bezterminowo' : isDate(p[d.k]) ? plData(p[d.k]) : str(p[d.k]); }
+  function czlonkowie(p) {
+    if (p.r_has !== true) return [];
+    var pierwszy = { imienazwisko: p.r_imienazwisko, pesel: p.r_pesel, dataur: p.r_dataur, pokrew: p.r_pokrew, adres: p.r_adres };
+    return [pierwszy].concat(Array.isArray(p.r_dodatkowi) ? p.r_dodatkowi : []).map(function (m) { return m || {}; });
+  }
+  function zamowienie(p) {
+    if (!p.zamow_praca) return null;
+    return Object.prototype.hasOwnProperty.call(ZAMOW, p.zamow_praca.k) ? ZAMOW[p.zamow_praca.k] : { nieznane: true };
+  }
+
+  // each row: [label, value text, required?]; an empty required value is marked for the HR office
+  var BLOKI = [
+    { id: 'umowa', tytul: 'Umowa — warunki zatrudnienia', glowny: true,
+      pola: ['u_typ', 'u_rodzaj', 'u_stanowisko', 'u_miejsce', 'u_od', 'u_do', 'u_bezterminowo', 'u_stawka', 'u_minimalna', 'u_jedn', 'u_wymiar', 'u_godziny', 'u_godziny_zmienne'],
+      wiersze: function (p) {
+        var praca = p.u_typ === 'praca', w = [];
+        w.push(['Rodzaj umowy', p.u_typ ? (etyk(TYP_LABEL, p.u_typ) || str(p.u_typ)) + (praca && etyk(RODZAJ_LABEL, p.u_rodzaj) ? ' — ' + etyk(RODZAJ_LABEL, p.u_rodzaj) : '') : '', true]);
+        w.push([praca ? 'Stanowisko' : p.u_typ === 'zlecenie' ? 'Zakres czynności' : 'Stanowisko / zakres czynności', str(p.u_stanowisko), true]);
+        w.push([praca ? 'Miejsce pracy' : 'Miejsce wykonywania', str(p.u_miejsce), true]);
+        w.push(['Od dnia', plData(str(p.u_od)), true]);
+        w.push(['Do dnia', p.u_bezterminowo === true ? 'bezterminowo (czas nieokreślony)' : plData(str(p.u_do)), true]);
+        w.push(['Wynagrodzenie', placa(p), true]);
+        if (praca) w.push(['Wymiar czasu pracy', str(p.u_wymiar), true]);
+        else w.push(['Liczba godzin', p.u_godziny_zmienne === true ? 'zmienna — klient przesyła liczbę godzin co miesiąc' : str(p.u_godziny) ? str(p.u_godziny) + ' godz. miesięcznie' : '', true]);
+        return w;
+      } },
+    { id: 'firma', tytul: 'Firma (pracodawca / zleceniodawca)',
+      pola: ['z_nazwa', 'z_nip', 'z_regon', 'z_ulica', 'z_kod', 'z_miasto', 'z_email'],
+      wiersze: function (p) {
+        var w = [['Nazwa', str(p.z_nazwa), true], ['NIP', str(p.z_nip), true], ['Adres', [str(p.z_ulica), (str(p.z_kod) + ' ' + str(p.z_miasto)).trim()].filter(Boolean).join(', '), true], ['E-mail', str(p.z_email), false]];
+        if (str(p.z_regon)) w.push(['REGON', str(p.z_regon)]);
+        return w;
+      } },
+    { id: 'pracownik', tytul: 'Pracownik',
+      pola: ['p_imiona', 'p_nazwisko', 'p_obywatelstwo', 'p_dataur', 'p_miejsceur', 'p_pesel', 'p_nopesel', 'p_doc_typ', 'p_dowod'],
+      wiersze: function (p) {
+        return [['Imię i nazwisko', (str(p.p_imiona) + ' ' + str(p.p_nazwisko)).trim(), true], ['Obywatelstwo', str(p.p_obywatelstwo), true],
+          ['Data urodzenia', plData(str(p.p_dataur)), true], ['Miejsce urodzenia', str(p.p_miejsceur), true],
+          ['PESEL', p.p_nopesel === true ? 'brak (zaznaczono w formularzu)' : str(p.p_pesel), true],
+          ['Dokument tożsamości', [str(p.p_doc_typ), str(p.p_dowod)].filter(Boolean).join(' '), true]];
+      } },
+    { id: 'adres', tytul: 'Adres',
+      pola: ADRES.map(function (a) { return 'a_' + a; }).concat(['m_same'], ADRES.map(function (a) { return 'm_' + a; })),
+      wiersze: function (p) {
+        var w = [['Adres zamieszkania', adres(p, 'a_'), true]];
+        if (region(p, 'a_')) w.push(['Gmina, powiat, województwo', region(p, 'a_')]);
+        if (p.m_same === false) {
+          w.push(['Adres zameldowania', adres(p, 'm_'), true]);
+          if (region(p, 'm_')) w.push(['Zameldowanie: gmina, powiat, woj.', region(p, 'm_')]);
+        } else w.push(['Adres zameldowania', 'taki sam jak zamieszkania']);
+        return w;
+      } },
+    { id: 'kontakt', tytul: 'Kontakt i wypłata',
+      pola: ['p_telefon', 'p_email', 'p_gotowka', 'p_konto', 'p_nfz', 'p_us', 'p_nip'],
+      wiersze: function (p) {
+        return [['Telefon', str(p.p_telefon) || 'nie podano'], ['E-mail', str(p.p_email), true],
+          ['Wypłata', p.p_gotowka === true ? 'gotówką (wniosek o wypłatę w gotówce w komplecie)' : str(p.p_konto) ? 'na konto ' + grupujKonto(p.p_konto) : '', true],
+          ['Oddział NFZ', str(p.p_nfz), true], ['Urząd skarbowy', str(p.p_us), true], ['NIP pracownika', str(p.p_nip)]];
+      } },
+    { id: 'terminy', tytul: 'Terminy ważności dokumentów',
+      pola: [].concat.apply([], TERMINY.map(function (d) { return [d.k, d.bt]; })),
+      // a foreigner's documents, the medical check of an employee, or anything already written there
+      kiedy: function (p) { return cudzoziemiec(p) || p.u_typ === 'praca' || TERMINY.some(function (d) { return !pusty(p[d.k]) || p[d.bt] === true; }); },
+      wiersze: function (p) {
+        var c = cudzoziemiec(p);
+        return TERMINY.map(function (d) { return [d.l, termin(p, d), c && d.k === 'p_paszport_do']; });
+      } },
+    { id: 'rodzina', tytul: 'Członkowie rodziny do ubezpieczenia',
+      pola: ['r_has'].concat(CZLONEK.map(function (c) { return 'r_' + c[0]; })), rodzina: true,
+      wiersze: function (p) {
+        var m = czlonkowie(p);
+        if (!m.length) return [['Zgłoszenie', 'nie zgłoszono']];
+        return m.map(function (x, i) {
+          return ['Osoba ' + (i + 1), [str(x.imienazwisko), str(x.pokrew), str(x.pesel) ? 'PESEL ' + str(x.pesel) : '', isDate(x.dataur) ? 'ur. ' + plData(x.dataur) : '', str(x.adres)].filter(Boolean).join(' · '), true];
+        });
+      } },
+    { id: 'legalizacja', tytul: 'Legalizacja pracy i zamówienie', tylkoPodglad: true,
+      kiedy: function (p) { return cudzoziemiec(p) || !!p.zamow_praca || p.praca_sami === true; },
+      wiersze: function (p) {
+        var z = zamowienie(p), w = [];
+        if (cudzoziemiec(p)) w.push(['Cudzoziemiec', 'tak — potrzebny dokument legalizujący pracę (zob. Dokumenty)']);
+        if (z && z.nieznane) w.push(['Zamówienie w biurze', 'nierozpoznana pozycja — skontaktuj się z klientem']);
+        else if (z) w.push(['Zamówienie w biurze', z.nazwa + ' — ' + z.cena + ' zł · opłata urzędowa: ' + (z.urzad ? z.urzad + ' zł' + (z.uw || '') + ' (firma płaci osobno)' : 'bezpłatnie')]);
+        else w.push(['Zamówienie w biurze', 'nie']);
+        if (p.praca_sami === true) w.push(['Powiadomienie urzędu pracy', 'obywatel Ukrainy — klient sam złoży powiadomienie w ciągu 7 dni od rozpoczęcia pracy']);
+        return w;
+      } },
+  ];
+  var BLOK = {}; BLOKI.forEach(function (b) { BLOK[b.id] = b; });
+  function widoczne(p) { return BLOKI.filter(function (b) { return !b.kiedy || b.kiedy(p); }); }
+
+  // ---------------- HTML ----------------
+  function wierszHTML(r) {
+    var pustaWart = r[1] == null || r[1] === '';
+    var v = pustaWart ? (r[2] ? '<span class="pill do-uz">' + KADRY + '</span>' : '<span class="nic">—</span>') : esc(r[1]);
+    return '<div class="kv-r"><dt>' + esc(r[0]) + '</dt><dd>' + v + '</dd></div>';
+  }
+  function poleHTML(k, v, p, idp) {
+    var f = F[k], id = idp + k, at = ' data-k="' + k + '"';
+    var wr = ' class="kv-r kv-f' + (f.t === 'check' ? ' kv-c' : '') + '"' + (f.typ ? ' data-typ="' + f.typ + '"' : '') + (f.zal ? ' data-zal="' + f.zal + '"' : '') + (f.pok ? ' data-pok="' + f.pok + '"' : '');
+    if (f.t === 'check') return '<div' + wr + '><label><input type="checkbox" id="' + id + '"' + at + (v === true ? ' checked' : '') + ' /> ' + esc(f.l) + '</label><span class="zb-err" data-err="' + k + '"></span></div>';
+    var ctl;
+    if (f.t === 'select') {
+      var opts = f.o.slice();
+      if (!pusty(v) && !opts.some(function (o) { return o[0] === v; })) opts.unshift([v, v + ' (z formularza)']); // keep an unknown value as it is
+      if (pusty(v) && k !== 'u_rodzaj' && k !== 'u_jedn') opts.unshift(['', '— wybierz —']);
+      ctl = '<select id="' + id + '"' + at + '>' + opts.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (o[0] === (pusty(v) ? (k === 'u_rodzaj' ? 'okreslony' : '') : v) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select>';
+    } else {
+      var typ = f.t === 'date' ? 'date' : f.t === 'email' ? 'email' : f.t === 'tel' ? 'tel' : 'text';
+      var im = { kwota: 'decimal', godz: 'numeric', nip: 'numeric', pesel: 'numeric', tel: 'tel' }[f.t];
+      var mx = { godz: 3, pesel: 11, kod: 6, nip: 13 }[f.t];
+      ctl = '<input type="' + typ + '" id="' + id + '"' + at + ' value="' + esc(str(v)) + '"' + (im ? ' inputmode="' + im + '"' : '') + (mx ? ' maxlength="' + mx + '"' : '') + (f.ph ? ' placeholder="' + esc(f.ph) + '"' : '') + ' autocomplete="off" />';
+    }
+    return '<div' + wr + '><dt><label for="' + id + '">' + esc(f.l) + '</label></dt><dd>' + ctl + '<span class="zb-err" data-err="' + k + '"></span></dd></div>';
+  }
+  function czlonekHTML(m, i, idp) {
+    return '<div class="kv-sub" data-rx="' + i + '" data-pok="r_has:1"><div class="kv-subt">Osoba ' + (i + 2) + '</div><dl class="kv">' + CZLONEK.map(function (c) {
+      var id = idp + 'rx' + i + '_' + c[0];
+      return '<div class="kv-r kv-f"><dt><label for="' + id + '">' + esc(c[1]) + '</label></dt><dd><input type="' + (c[2] === 'date' ? 'date' : 'text') + '" id="' + id + '" data-rf="' + c[0] + '" value="' + esc(str(m[c[0]])) + '"' + (c[2] === 'pesel' ? ' inputmode="numeric" maxlength="11"' : '') + ' autocomplete="off" /><span class="zb-err" data-err="rx' + i + '_' + c[0] + '"></span></dd></div>';
+    }).join('') + '</dl></div>';
+  }
+  /** One block: view, or edit with inputs (edycja). idp: a prefix that keeps the input ids unique on the page. */
+  function blokHTML(b, p, edycja, idp) {
+    p = p || {}; idp = (idp || 'zb') + '_' + b.id + '_';
+    if (b.tylkoPodglad) edycja = false;
+    var h = '<section class="zb subgroup' + (b.glowny ? ' zb-glowny' : '') + (edycja ? ' zb-edycja' : '') + '" data-blok="' + b.id + '"><div class="zb-h"><h3>' + esc(b.tytul) + '</h3>';
+    if (!b.tylkoPodglad && !edycja) h += '<button type="button" class="mini zb-ed" data-bact="edytuj" data-upr="kadry.dane.edycja" aria-label="Edytuj: ' + esc(b.tytul) + '">Edytuj</button>';
+    h += '</div>';
+    if (!edycja) return h + '<dl class="kv">' + b.wiersze(p).map(wierszHTML).join('') + '</dl></section>';
+    h += '<dl class="kv">' + b.pola.map(function (k) { return poleHTML(k, p[k], p, idp); }).join('') + '</dl>';
+    if (b.rodzina) {
+      // one empty place for another person; the public form takes up to 8 (MAX_RODZINA)
+      var extra = Array.isArray(p.r_dodatkowi) ? p.r_dodatkowi : [];
+      h += '<div data-rodz>' + extra.concat(extra.length < 7 ? [{}] : []).map(function (m, i) { return czlonekHTML(m || {}, i, idp); }).join('') + '</div>' +
+        '<p class="zb-uw" data-pok="r_has:1">Puste pola kolejnej osoby są pomijane.</p>';
+    }
+    return h + '<div class="zb-akcje"><button type="button" class="mini zb-zap" data-bact="zapisz">Zapisz</button><button type="button" class="mini zb-anul" data-bact="anuluj">Anuluj</button>' +
+      '<span class="zb-msg" data-bmsg role="status" aria-live="polite"></span></div></section>';
+  }
+
+  // ---------------- Saving: the values put back into the form's keys and formats ----------------
+  /** w: {key: value read from the block's inputs (checkbox = boolean, a locked or hidden field is missing)}
+   *  rodz: for the family block, the extra members as read ({imienazwisko, pesel, …} each).
+   *  -> { po: {key: value to save}, bledy: {key: Polish message} } — po is compared with the payload by
+   *  ZatrudnienieZapis.roznica, so only what really changed is sent. */
+  function zbierz(blokId, w, p, rodz) {
+    var b = BLOK[blokId], po = {}, bledy = {};
+    p = p || {};
+    if (!b || b.tylkoPodglad) return { po: po, bledy: { _: 'Tego bloku nie zmienia się tutaj.' } };
+    b.pola.forEach(function (k) {
+      if (!Object.prototype.hasOwnProperty.call(w, k)) return; // hidden for this contract type: left as it is
+      var v = w[k];
+      po[k] = F[k].t === 'check' ? v === true : str(v);
+    });
+    function blad(k, t) { if (!bledy[k]) bledy[k] = t; }
+    function data(k) { if (po[k] && !isDate(po[k])) blad(k, 'Podaj poprawną datę.'); }
+    function kod(k) { if (po[k] && !/^\d{2}-\d{3}$/.test(po[k])) blad(k, 'Format 00-000.'); }
+    function mail(k) { if (po[k] && !emailOk(po[k])) blad(k, 'Nieprawidłowy e-mail.'); }
+    function nip(k) { if (k in po) { po[k] = cyfry(po[k]); if (po[k] && !nipOk(po[k])) blad(k, 'Nieprawidłowy NIP (10 cyfr, cyfra kontrolna).'); } }
+    function wymagane(k) { if (k in po && !po[k]) blad(k, 'Pole wymagane.'); }
+
+    if (blokId === 'umowa') {
+      var typ = po.u_typ || p.u_typ, bez = po.u_bezterminowo === true;
+      if (!typ) blad('u_typ', 'Wybierz rodzaj umowy.');
+      // the same rules as the form's collect(): an open-ended contract has no end date, the statutory minimum no amount
+      if (bez) { po.u_do = ''; if (typ === 'praca') po.u_rodzaj = 'nieokreslony'; }
+      else if (typ === 'praca' && (!po.u_rodzaj || po.u_rodzaj === 'nieokreslony')) po.u_rodzaj = 'okreslony';
+      if (po.u_minimalna === true) { po.u_stawka = ''; if (typ === 'zlecenie') po.u_jedn = 'godz'; }
+      if (typ === 'praca') po.u_jedn = 'mies';
+      if (po.u_godziny_zmienne === true) po.u_godziny = '';
+      data('u_od'); data('u_do');
+      if (isDate(po.u_od) && isDate(po.u_do)) {
+        if (po.u_do < po.u_od) blad('u_do', 'Data zakończenia jest wcześniejsza niż data rozpoczęcia.');
+        else if (typ === 'praca') {
+          var mies = monthsBetween(po.u_od, po.u_do);
+          if (po.u_rodzaj === 'probny' && mies > 3) blad('u_do', 'Okres próbny nie może przekraczać 3 miesięcy.');
+          if (po.u_rodzaj === 'okreslony' && mies > 33) blad('u_do', 'Umowa na czas określony nie może przekraczać 33 miesięcy.');
+        }
+      }
+      if (po.u_stawka) {
+        var s = kwota(po.u_stawka);
+        if (!/^\d[\d\s]*([.,]\d{1,2})?$/.test(po.u_stawka) || !(s > 0)) blad('u_stawka', 'Podaj kwotę większą od zera, np. 4806 lub 31,40.');
+      }
+      if (po.u_godziny && !/^\d{1,3}$/.test(po.u_godziny)) blad('u_godziny', 'Podaj liczbę godzin (np. 160).');
+    }
+    if (blokId === 'firma') { wymagane('z_nazwa'); nip('z_nip'); kod('z_kod'); mail('z_email'); }
+    if (blokId === 'pracownik') {
+      wymagane('p_imiona'); wymagane('p_nazwisko'); data('p_dataur');
+      if (po.p_nopesel === true) po.p_pesel = '';
+      if ('p_pesel' in po) po.p_pesel = po.p_pesel.replace(/\s/g, '');
+      if (po.p_pesel) {
+        if (!peselOk(po.p_pesel)) blad('p_pesel', 'Nieprawidłowy PESEL (suma kontrolna).');
+        else if (isDate(po.p_dataur) && peselData(po.p_pesel) !== po.p_dataur) blad('p_dataur', 'Data urodzenia nie zgadza się z PESEL (' + plData(peselData(po.p_pesel)) + ').');
+      }
+    }
+    if (blokId === 'adres') { kod('a_kod'); kod('m_kod'); }
+    if (blokId === 'kontakt') {
+      mail('p_email'); nip('p_nip');
+      if (po.p_gotowka === true) po.p_konto = '';
+      if (po.p_konto) { var nrb = po.p_konto.replace(/\s/g, '').replace(/^PL/i, ''); if (!/^\d{26}$/.test(nrb)) blad('p_konto', 'Numer konta musi mieć 26 cyfr.'); else if (!nrbOk(nrb)) blad('p_konto', 'Numer konta ma błędną cyfrę kontrolną — sprawdź cyfry.'); }
+      // a number kept from an import in another form is left as it is; a typed one must be a phone number
+      if (po.p_telefon) { var tn = telNorm(po.p_telefon); if (tn) po.p_telefon = tn; else if (po.p_telefon !== str(p.p_telefon)) blad('p_telefon', 'Podaj numer: 9 cyfr (polski) albo zagraniczny z kierunkowym, np. +380 50 123 45 67.'); }
+    }
+    if (blokId === 'terminy') TERMINY.forEach(function (d) { if (po[d.bt] === true) po[d.k] = ''; data(d.k); });
+    if (blokId === 'rodzina') {
+      data('r_dataur');
+      if (po.r_pesel) { po.r_pesel = po.r_pesel.replace(/\s/g, ''); if (!peselOk(po.r_pesel)) blad('r_pesel', 'Nieprawidłowy PESEL.'); }
+      if (Array.isArray(rodz)) {
+        var stare = Array.isArray(p.r_dodatkowi) ? p.r_dodatkowi : [];
+        var nowe = !po.r_has ? [] : rodz.map(function (m, i) {
+          var x = {}; CZLONEK.forEach(function (c) { x[c[0]] = str(m[c[0]]); });
+          if (x.pesel) { x.pesel = x.pesel.replace(/\s/g, ''); if (!peselOk(x.pesel)) blad('rx' + i + '_pesel', 'Nieprawidłowy PESEL.'); }
+          if (x.dataur && !isDate(x.dataur)) blad('rx' + i + '_dataur', 'Podaj poprawną datę.');
+          return x;
+        }).filter(function (x) { return x.imienazwisko || x.pesel || x.dataur; }); // as the form's extraRodzina()
+        // the same members in another key order are no change
+        var tak = function (a) { return JSON.stringify(a.map(function (m) { var x = {}; CZLONEK.forEach(function (c) { x[c[0]] = str((m || {})[c[0]]); }); return x; })); };
+        po.r_dodatkowi = tak(nowe) === tak(stare) ? stare : nowe;
+        // unticked: the form sends no extra members; the first member's fields stay as they were
+      }
+    }
+    return { po: po, bledy: bledy };
+  }
+
+  var api = { BLOKI: BLOKI, BLOK: BLOK, F: F, ETYKIETY: ETYKIETY, KADRY: KADRY, TYP_LABEL: TYP_LABEL, typ: function (k) { return etyk(TYP_LABEL, k); }, widoczne: widoczne, blokHTML: blokHTML, zbierz: zbierz,
+    peselOk: peselOk, nipOk: nipOk, nrbOk: nrbOk, esc: esc, plData: plData };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  root.ZatrudnienieKarta = api;
+})(typeof window !== 'undefined' ? window : globalThis);

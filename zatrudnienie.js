@@ -14,9 +14,10 @@
   // opened from Kontrola / Rejestr for one submission (zatrudnienie.html#z=<id>): that card opens by itself
   var otworz = (/[#&]z=([0-9a-f-]{36})/i.exec(location.hash) || [])[1] || '';
 
-  function toast(msg) {
+  var toastT = null;
+  function toast(msg, ms) {
     toastEl.textContent = msg; toastEl.classList.add('show');
-    setTimeout(function () { toastEl.classList.remove('show'); }, 2600);
+    clearTimeout(toastT); toastT = setTimeout(function () { toastEl.classList.remove('show'); }, ms || 2600);
   }
   function esc(s) { return (s == null ? '' : String(s)).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   // DD.MM.RRRR GG:MM (no seconds); a payload date "RRRR-MM-DD" is shown as DD.MM.RRRR
@@ -61,77 +62,143 @@
     return [r.worker_name, p.z_nazwa, p.z_nip, p.p_pesel, p.p_nazwisko].some(function (v) { return v && String(v).toLowerCase().indexOf(q) !== -1; });
   }
 
-  // human-friendly labels for payload keys
-  var LABELS = {
-    u_typ: 'Rodzaj umowy', u_stanowisko: 'Stanowisko', u_miejsce: 'Miejsce pracy', u_od: 'Od dnia', u_do: 'Do dnia', u_stawka: 'Wynagrodzenie (zł)', u_godziny: 'Godzin / mies.', u_wymiar: 'Wymiar',
-    z_nazwa: 'Firma', z_email: 'E-mail firmy', z_nip: 'NIP', z_miasto: 'Miejscowość', z_ulica: 'Ulica i nr',
-    p_imiona: 'Imię', p_nazwisko: 'Nazwisko', p_pesel: 'PESEL', p_dataur: 'Data ur.',
-    p_miejsceur: 'Miejsce ur.', p_obywatelstwo: 'Obywatelstwo', p_doc_typ: 'Dokument',
-    p_dowod: 'Seria i nr', p_telefon: 'Telefon', p_email: 'E-mail', p_nfz: 'NFZ',
-    p_us: 'Urząd skarbowy', p_nip: 'NIP', p_konto: 'Konto',
-    p_karta_do: 'Karta pobytu do', p_paszport_do: 'Paszport do', p_zezwolenie_do: 'Zezwolenie / wiza do', p_badania_do: 'Badania lekarskie do',
-    m_ulica: 'Ulica', m_nrdom: 'Nr domu', m_nrmiesz: 'Nr mieszk.', m_kod: 'Kod', m_miejscowosc: 'Miejscowość', m_gmina: 'Gmina', m_powiat: 'Powiat', m_wojewodztwo: 'Województwo',
-    a_ulica: 'Ulica', a_nrdom: 'Nr domu', a_nrmiesz: 'Nr mieszk.', a_kod: 'Kod', a_miejscowosc: 'Miejscowość',
-    a_gmina: 'Gmina', a_powiat: 'Powiat', a_wojewodztwo: 'Województwo',
-  };
-  var TYP_LABEL = { zlecenie: 'umowa zlecenie', praca: 'umowa o pracę' };
-  var ZAMOW = {
-    powiadomienie: { nazwa: 'Powiadomienie urzędu pracy o powierzeniu pracy obywatelowi Ukrainy', cena: 100, urzad: 0 },
-    oswiadczenie: { nazwa: 'Oświadczenie o powierzeniu pracy cudzoziemcowi (Armenia, Białoruś, Mołdawia, Ukraina)', cena: 150, urzad: 400 },
-    zezwolenie_a: { nazwa: 'Zezwolenie na pracę (wniosek do wojewody)', cena: 250, urzad: 400, uw: ', a przy pracy do 3 miesięcy 200 zł' },
-  };
-  var GROUPS = [
-    { title: 'Pracodawca', keys: ['u_typ', 'u_stanowisko', 'u_miejsce', 'u_od', 'u_do', 'u_stawka', 'u_wymiar', 'u_godziny', 'z_nazwa', 'z_email', 'z_nip', 'z_miasto', 'z_ulica'] },
-    { title: 'Dane osobowe', keys: ['p_imiona', 'p_nazwisko', 'p_pesel', 'p_dataur', 'p_miejsceur', 'p_obywatelstwo', 'p_doc_typ', 'p_dowod'] },
-    { title: 'Adres', keys: ['a_ulica', 'a_nrdom', 'a_nrmiesz', 'a_kod', 'a_miejscowosc', 'a_gmina', 'a_powiat', 'a_wojewodztwo'] },
-    { title: 'Adres zameldowania (inny niż zamieszkania)', keys: ['m_ulica', 'm_nrdom', 'm_nrmiesz', 'm_kod', 'm_miejscowosc', 'm_gmina', 'm_powiat', 'm_wojewodztwo'] },
-    { title: 'Terminy ważności dokumentów', keys: ['p_karta_do', 'p_paszport_do', 'p_zezwolenie_do', 'p_badania_do'] },
-    { title: 'Do zatrudnienia', keys: ['p_telefon', 'p_email', 'p_nfz', 'p_us', 'p_nip', 'p_konto'] },
-  ];
+  // the submission's data in blocks that follow the public form; each block is edited on its own (zatrudnienie-karta.js)
+  var K = window.ZatrudnienieKarta;
+  function idp(r) { return 'z' + String(r.id).replace(/[^0-9a-z]/gi, '').slice(0, 12); }
+  function blokiHTML(r) {
+    var p = r.payload || {};
+    return K.widoczne(p).map(function (b) { return K.blokHTML(b, p, false, idp(r)); }).join('');
+  }
+  function generujTekst(r) { return '🧾 Generuj komplet (' + (K.typ((r.payload || {}).u_typ) || 'umowa zlecenie') + ')'; }
+  function podpisKarty(r) {
+    var emp = (r.payload && r.payload.z_nazwa) ? r.payload.z_nazwa : '';
+    return fmtDate(r.created_at) + ' · ' + (r.doc_paths ? r.doc_paths.length : 0) + ' dok.' + (emp ? ' · → ' + emp : '');
+  }
 
   function detailHTML(r) {
     var p = r.payload || {};
-    var html = '';
-    GROUPS.forEach(function (g) {
-      // a group with nothing filled in is left out
-      if (!g.keys.some(function (k) { return p[k] != null && p[k] !== ''; })) return;
-      html += '<div class="sec">' + g.title + '</div><div class="grid">';
-      g.keys.forEach(function (k) {
-        if (p[k] == null || p[k] === '') return;
-        html += '<div><b>' + esc(LABELS[k] || k) + ':</b> ' + esc(k === 'u_typ' ? (TYP_LABEL[p[k]] || p[k]) : plData(p[k])) + '</div>';
-      });
-      html += '</div>';
-    });
-    if (p.r_has === true) {
-      var rodz = [{ imienazwisko: p.r_imienazwisko, pesel: p.r_pesel, dataur: p.r_dataur, pokrew: p.r_pokrew, adres: p.r_adres }].concat(Array.isArray(p.r_dodatkowi) ? p.r_dodatkowi : []);
-      html += '<div class="sec">Członkowie rodziny do ubezpieczenia zdrowotnego (' + rodz.length + ')</div>';
-      rodz.forEach(function (m) {
-        m = m || {};
-        html += '<div class="grid"><div>' + [m.imienazwisko, m.pokrew, m.pesel ? 'PESEL ' + m.pesel : '', m.dataur ? 'ur. ' + plData(m.dataur) : '', m.adres].filter(Boolean).map(esc).join(' · ') + '</div></div>';
-      });
-    }
-    if (p.p_nopesel === true) html += '<div class="grid"><div><b>PESEL:</b> brak (zaznaczono w formularzu)</div></div>';
-    if (p.u_bezterminowo === true) html += '<div class="grid"><div><b>Okres:</b> bezterminowo (czas nieokreślony)</div></div>';
-    if (p.u_minimalna === true) html += '<div class="grid"><div><b>Wynagrodzenie:</b> minimalne ustawowe (' + (p.u_typ === 'praca' ? 'miesięczne' : 'stawka godzinowa') + ')</div></div>';
-    if (p.u_stawka) html += '<div class="grid"><div><b>Stawka:</b> ' + (p.u_jedn === 'mies' ? 'miesięczna' : 'godzinowa') + '</div></div>';
-    if (p.u_godziny_zmienne === true) html += '<div class="grid"><div><b>Godziny:</b> zmienne — klient przesyła co miesiąc</div></div>';
-    // name and amounts of an ordered document come from the office's price list by its key, never from
-    // what the public form sent (the same list as supabase/functions/powiadom/logic.ts)
-    var zam = p.zamow_praca && Object.prototype.hasOwnProperty.call(ZAMOW, p.zamow_praca.k) ? ZAMOW[p.zamow_praca.k] : null;
-    if (zam) html += '<div class="grid"><div><b>Zamówienie w biurze:</b> ' + esc(zam.nazwa) + ' — ' + zam.cena + ' zł · opłata urzędowa: ' + (zam.urzad ? zam.urzad + ' zł' + (zam.uw || '') + ' (firma płaci osobno)' : 'bezpłatnie') + '</div></div>';
-    else if (p.zamow_praca) html += '<div class="grid"><div><b>Zamówienie w biurze:</b> nierozpoznana pozycja — skontaktuj się z klientem</div></div>';
-    if (p.praca_sami === true) html += '<div class="grid"><div><b>Dokument legalizujący pracę:</b> obywatel Ukrainy — klient sam złoży powiadomienie urzędu pracy w ciągu 7 dni od rozpoczęcia pracy</div></div>';
-    if (p.p_gotowka === true) html += '<div class="grid"><div><b>Wynagrodzenie:</b> gotówką (wniosek w komplecie)</div></div>';
+    var html = '<div class="zb-lista" data-bloki>' + blokiHTML(r) + '</div>';
     var docs = Array.isArray(p.documents) && p.documents.length ? p.documents : (r.doc_paths || []);
-    html += '<div class="sec">Dokumenty (' + docs.length + ')</div><div class="docs" data-docs></div>';
+    html += '<section class="zb subgroup" data-blok="dokumenty"><div class="zb-h"><h3>Dokumenty (' + docs.length + ')</h3></div><div class="docs" data-docs></div></section>';
     html += '<div class="actions">';
-    html += '<button class="btn-gen" data-act="generuj" data-upr="kadry.komplet">🧾 Generuj komplet (' + esc(TYP_LABEL[p.u_typ] || 'umowa zlecenie') + ')</button>';
+    html += '<button class="btn-gen" data-act="generuj" data-upr="kadry.komplet">' + esc(generujTekst(r)) + '</button>';
     if (r.status === 'nowe') html += '<button class="btn-rev" data-act="sprawdzone" data-upr="kadry.dane.edycja">✔ Oznacz jako sprawdzone</button>';
     html += '<button class="btn-send" data-act="wyslij" data-upr="kadry.zgloszenia.wyslij">📤 ' + (r.status === 'wyslane' ? 'Wyślij ponownie' : 'Wyślij klientowi do podpisu') + '</button>';
     if (r.status === 'wyslane' || r.status === 'sprawdzone') html += '<button class="btn-rev" data-act="zatrudniony" data-upr="kadry.dane.edycja">✅ Podpisane — zatrudniony</button>';
     html += '<button class="btn-del" data-act="delete" data-upr="kadry.zgloszenia.usun">Usuń</button>';
     html += '</div>';
     return html;
+  }
+
+  // ---------------- Editing one block ----------------
+  // the blocks of a card drawn again from r.payload; a block being edited elsewhere in the card keeps what is typed
+  function odswiezKarte(card, r) {
+    var box = card.querySelector('[data-bloki]'), zostaw = {};
+    box.querySelectorAll('.zb-edycja').forEach(function (n) { zostaw[n.getAttribute('data-blok')] = n; });
+    var p = r.payload || {};
+    box.innerHTML = K.widoczne(p).map(function (b) { return zostaw[b.id] ? '<i data-zostaw="' + b.id + '"></i>' : K.blokHTML(b, p, false, idp(r)); }).join('');
+    box.querySelectorAll('[data-zostaw]').forEach(function (i) { i.parentNode.replaceChild(zostaw[i.getAttribute('data-zostaw')], i); });
+    card.querySelector('.who strong').textContent = r.worker_name || '(bez nazwy)';
+    card.querySelector('.who small').textContent = podpisKarty(r);
+    var g = card.querySelector('[data-act="generuj"]'); if (g) g.textContent = generujTekst(r);
+  }
+  function blokNa(card, r, id, edycja) {
+    var stary = card.querySelector('[data-bloki] [data-blok="' + id + '"]'); if (!stary) return null;
+    var tmp = document.createElement('div');
+    tmp.innerHTML = K.blokHTML(K.BLOK[id], r.payload || {}, edycja, idp(r));
+    var nowy = tmp.firstChild;
+    stary.parentNode.replaceChild(nowy, stary);
+    if (edycja) zaleznosci(nowy);
+    return nowy;
+  }
+  // as on the public form: fields of the other contract type hidden, a ticked box locks its field, family / registered
+  // address fields only when they apply
+  function zaleznosci(sec) {
+    var typEl = sec.querySelector('[data-k="u_typ"]'), typ = typEl ? typEl.value : '';
+    sec.querySelectorAll('[data-typ]').forEach(function (el) { el.hidden = el.getAttribute('data-typ') !== typ; });
+    sec.querySelectorAll('[data-zal]').forEach(function (row) {
+      var cb = sec.querySelector('[data-k="' + row.getAttribute('data-zal') + '"]'), ctl = row.querySelector('[data-k]');
+      if (!cb || !ctl) return;
+      ctl.disabled = cb.checked && !cb.closest('[hidden]');
+      if (ctl.disabled && ctl.tagName === 'INPUT') ctl.value = '';
+    });
+    sec.querySelectorAll('[data-pok]').forEach(function (el) {
+      var w = el.getAttribute('data-pok').split(':'), cb = sec.querySelector('[data-k="' + w[0] + '"]');
+      if (cb) el.hidden = w[1] === '1' ? !cb.checked : cb.checked;
+    });
+    var st = sec.querySelector('label[for$="u_stawka"]');
+    if (st) st.textContent = typ === 'praca' ? 'Wynagrodzenie miesięczne (zł brutto)' : 'Wynagrodzenie (zł brutto)';
+  }
+  function odczytaj(sec) {
+    var w = {}, rodz = null;
+    sec.querySelectorAll('[data-k]').forEach(function (el) {
+      if (el.closest('[hidden]')) return; // another contract type / not applicable: left as it is
+      w[el.getAttribute('data-k')] = el.type === 'checkbox' ? el.checked : (el.disabled ? '' : el.value);
+    });
+    if (sec.querySelector('[data-rodz]')) {
+      rodz = Array.prototype.map.call(sec.querySelectorAll('[data-rx]'), function (x) {
+        var m = {}; x.querySelectorAll('[data-rf]').forEach(function (i) { m[i.getAttribute('data-rf')] = i.value; }); return m;
+      });
+    }
+    return { w: w, rodz: rodz };
+  }
+  function komunikat(sec, t) { var m = sec.querySelector('[data-bmsg]'); if (m) m.textContent = t || ''; }
+  function pokazBledy(sec, bledy) {
+    sec.querySelectorAll('[data-err]').forEach(function (e) {
+      var t = bledy[e.getAttribute('data-err')] || '';
+      e.textContent = t;
+      var row = e.closest('.kv-r'); if (row) row.classList.toggle('bad', !!t);
+    });
+    var pierwszy = sec.querySelector('.kv-r.bad [data-k], .kv-r.bad [data-rf]');
+    if (pierwszy) pierwszy.focus();
+  }
+  async function zapiszBlok(card, r, sec) {
+    var id = sec.getAttribute('data-blok');
+    if (!uprMoze('kadry.dane.edycja')) return komunikat(sec, uprKom('kadry.dane.edycja'));
+    var o = odczytaj(sec), z = K.zbierz(id, o.w, r.payload || {}, o.rodz);
+    pokazBledy(sec, z.bledy);
+    var nb = Object.keys(z.bledy).length;
+    if (nb) return komunikat(sec, nb === 1 ? 'Popraw zaznaczone pole.' : 'Popraw zaznaczone pola (' + nb + ').');
+    var d = window.ZatrudnienieZapis.roznica(r.payload || {}, z.po);
+    if (!Object.keys(d.zmiany).length) { blokNa(card, r, id, false); return toast('Bez zmian.'); }
+    var przyciski = sec.querySelectorAll('[data-bact]');
+    przyciski.forEach(function (b) { b.disabled = true; });
+    komunikat(sec, 'Zapisuję…');
+    try {
+      var w = await window.ZatrudnienieZapis.zapisz(window.sb, r.id, d.zmiany, d.oczekiwane, { etykiety: K.ETYKIETY });
+      r.payload = w.payload || Object.assign({}, r.payload, d.zmiany);
+      // the name in the list follows the worker's name
+      var p = r.payload, imie = ((p.p_imiona || '') + ' ' + (p.p_nazwisko || '')).trim();
+      if (imie && imie !== r.worker_name && ('p_imiona' in d.zmiany || 'p_nazwisko' in d.zmiany)) {
+        var u = await window.sb.from(TABLE).update({ worker_name: imie }).eq('id', r.id);
+        if (!u.error) r.worker_name = imie;
+      }
+      blokNa(card, r, id, false);
+      odswiezKarte(card, r);
+      var ed = card.querySelector('[data-blok="' + id + '"] [data-bact="edytuj"]'); if (ed) ed.focus();
+      toast(p.komplet ? 'Zapisano. Komplet wygenerowano przed tą zmianą — wygeneruj go ponownie.' : 'Zapisano.', p.komplet ? 5000 : 0);
+    } catch (err) {
+      if (err.kod === 'konflikt') {
+        // somebody changed the record meanwhile and the person kept that: show what is there now
+        var cur = await window.sb.from(TABLE).select('payload').eq('id', r.id).single();
+        if (!cur.error && cur.data) r.payload = cur.data.payload || {};
+        blokNa(card, r, id, false);
+        odswiezKarte(card, r);
+        return toast(err.message, 6000);
+      }
+      przyciski.forEach(function (b) { b.disabled = false; });
+      komunikat(sec, err.message); // no right to change, record gone, network
+    }
+  }
+  function onBlok(card, r, btn) {
+    var sec = btn.closest('[data-blok]'), id = sec.getAttribute('data-blok'), act = btn.getAttribute('data-bact');
+    if (act === 'edytuj') {
+      if (!uprMoze('kadry.dane.edycja')) return toast(uprKom('kadry.dane.edycja'));
+      var nowy = blokNa(card, r, id, true);
+      var f = nowy && nowy.querySelector('[data-k]:not([disabled])'); if (f) f.focus();
+    } else if (act === 'anuluj') {
+      var v = blokNa(card, r, id, false), e = v && v.querySelector('[data-bact="edytuj"]'); if (e) e.focus();
+    } else if (act === 'zapisz') zapiszBlok(card, r, sec);
   }
 
   function render() {
@@ -147,12 +214,10 @@
       card.className = 'card';
       card.id = 'z-' + r.id;
       var st = r.status || 'nowe';
-      var emp = (r.payload && r.payload.z_nazwa) ? r.payload.z_nazwa : '';
       card.innerHTML =
         '<div class="card-head" role="button" tabindex="0" aria-expanded="false">' +
           '<div class="who"><strong>' + esc(r.worker_name || '(bez nazwy)') + '</strong>' +
-            '<small>' + fmtDate(r.created_at) + ' · ' + (r.doc_paths ? r.doc_paths.length : 0) + ' dok.' +
-            (emp ? ' · → ' + esc(emp) : '') + '</small></div>' +
+            '<small>' + esc(podpisKarty(r)) + '</small></div>' +
           '<span class="badge b-' + st + '">' + esc(STATUS_LABEL[st] || st) + '</span>' +
           '<span class="chev">›</span>' +
         '</div>' +
@@ -169,6 +234,17 @@
       head.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
       card.querySelectorAll('[data-act]').forEach(function (btn) {
         btn.addEventListener('click', function (ev) { ev.stopPropagation(); onAction(r, btn.getAttribute('data-act'), card); });
+      });
+      // Edytuj / Zapisz / Anuluj of the data blocks; a change of a ticked box shows or locks the fields it concerns
+      card.querySelector('[data-bloki]').addEventListener('click', function (ev) {
+        var b = ev.target.closest('[data-bact]'); if (b && !b.disabled) onBlok(card, r, b);
+      });
+      card.querySelector('[data-bloki]').addEventListener('change', function (ev) {
+        var sec = ev.target.closest('.zb-edycja'); if (sec) zaleznosci(sec);
+      });
+      card.querySelector('[data-bloki]').addEventListener('input', function (ev) {
+        var row = ev.target.closest('.kv-r.bad'); if (!row) return;
+        row.classList.remove('bad'); row.querySelectorAll('[data-err]').forEach(function (e) { e.textContent = ''; });
       });
       listEl.appendChild(card);
       if (otwarte[r.id] && !(otworz && r.id === otworz)) { delete otwarte[r.id]; toggle(); }

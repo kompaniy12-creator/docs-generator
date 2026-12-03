@@ -52,10 +52,11 @@ type Stoper = ReturnType<typeof stoper>;
 function json(body: unknown, status: number, origin: string | null) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...cors(origin) } });
 }
+// x-portal-funkcja: the database's record of changes in submissions (zatrudnienie_zmiany) names the function
 function db(path: string, init: RequestInit = {}) {
   return fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
     ...init,
-    headers: { apikey: SERVICE, Authorization: `Bearer ${SERVICE}`, "Content-Type": "application/json", ...(init.headers ?? {}) },
+    headers: { apikey: SERVICE, Authorization: `Bearer ${SERVICE}`, "Content-Type": "application/json", "x-portal-funkcja": "zadania", ...(init.headers ?? {}) },
   });
 }
 function isCron(req: Request) {

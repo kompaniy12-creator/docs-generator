@@ -1,0 +1,156 @@
+// node --test tests/zatrudnienie-karta.test.cjs
+// The card of a worker submission (zatrudnienie-karta.js): blocks shown, required terms marked for the HR office,
+// and an edit put back into the same keys and value formats the public form stores. Fictional people only.
+const test = require('node:test'), assert = require('node:assert/strict');
+const K = require('../zatrudnienie-karta.js');
+const Z = require('../zatrudnienie-zapis.js');
+
+// fictional identifiers with correct check digits
+function pesel(base10) { const w = [1, 3, 7, 9, 1, 3, 7, 9, 1, 3]; let s = 0; for (let i = 0; i < 10; i++) s += w[i] * +base10[i]; return base10 + ((10 - s % 10) % 10); }
+function nrb(bban24) { const m = (n) => { let r = 0; for (const c of n) r = (r * 10 + +c) % 97; return r; }; return String(98 - m(bban24 + '252100')).padStart(2, '0') + bban24; }
+const PESEL = pesel('9001011234'); // 1990-01-01
+const KONTO = nrb('109010140000071219812874');
+
+// the key set of a real submission (umowa zlecenie, wage left for the HR office), with made-up values
+const ZLECENIE = {
+  a_gmina: 'Testowo', a_kod: '00-001', a_miejscowosc: 'Testowo', a_nrdom: '12', a_nrmiesz: '3', a_powiat: 'testowski', a_ulica: 'Przykładowa', a_wojewodztwo: 'mazowieckie',
+  documents: [{ path: 'x/paszport/1.jpg', label: 'Paszport', name: 'skan.jpg' }],
+  m_same: true, p_dataur: '1990-01-01', p_doc_typ: 'dowód osobisty', p_dowod: 'ABC123456', p_email: 'jan.testowy@example.com', p_gotowka: false,
+  p_imiona: 'Jan', p_miejsceur: 'Testowo', p_nazwisko: 'Testowy', p_nfz: 'Mazowiecki OW NFZ', p_obywatelstwo: 'polskie', p_pesel: PESEL,
+  p_telefon: '+48 500 000 000', p_us: 'US Testowo', u_do: '2027-05-31', u_godziny_zmienne: true, u_jedn: 'godz', u_miejsce: 'Testowo, ul. Fikcyjna 1',
+  u_od: '2026-12-08', u_stanowisko: 'magazyn', u_typ: 'zlecenie', u_stawka: '', u_minimalna: false, u_bezterminowo: false, u_godziny: '',
+  z_email: 'biuro@example.com', z_kod: '00-950', z_miasto: 'Testowo', z_nazwa: 'Przykładowa Sp. z o.o.', z_nip: '5260001246', z_regon: '000000000', z_ulica: 'ul. Fikcyjna 1',
+  p_nopesel: false, praca_sami: false, r_has: false, r_dodatkowi: [], zamow_praca: null,
+};
+// what the page reads from a block's inputs that show the payload unchanged (fields of the other contract type hidden)
+function wejscie(blokId, p) {
+  const b = K.BLOK[blokId], w = {};
+  b.pola.forEach((k) => {
+    const f = K.F[k];
+    if (f.typ && f.typ !== p.u_typ) return;
+    if (f.pok) { const [cb, on] = f.pok.split(':'); if ((on === '1') !== (p[cb] === true)) return; }
+    w[k] = f.t === 'check' ? p[k] === true : (f.zal && p[f.zal] === true ? '' : (p[k] == null ? (k === 'u_rodzaj' ? 'okreslony' : '') : p[k]));
+  });
+  return w;
+}
+
+test('widok: bloki w kolejności formularza; puste warunki umowy oznaczone dla działu kadr, nie ukryte', () => {
+  assert.deepEqual(K.widoczne(ZLECENIE).map((b) => b.id), ['umowa', 'firma', 'pracownik', 'adres', 'kontakt', 'rodzina']);
+  const h = K.blokHTML(K.BLOK.umowa, ZLECENIE, false, 't');
+  assert.match(h, /Wynagrodzenie<\/dt><dd><span class="pill do-uz">do uzupełnienia przez dział kadr<\/span>/);
+  assert.match(h, /Liczba godzin<\/dt><dd>zmienna — klient przesyła liczbę godzin co miesiąc/);
+  assert.match(h, /Zakres czynności<\/dt><dd>magazyn/);
+  assert.match(h, /Do dnia<\/dt><dd>31\.05\.2027/);
+  assert.match(h, /data-upr="kadry\.dane\.edycja"/);
+  assert.match(K.blokHTML(K.BLOK.adres, ZLECENIE, false, 't'), /Adres zameldowania<\/dt><dd>taki sam jak zamieszkania/);
+  const kontakt = K.blokHTML(K.BLOK.kontakt, Object.assign({}, ZLECENIE, { p_konto: KONTO }), false, 't');
+  assert.match(kontakt, new RegExp('na konto ' + KONTO.slice(0, 2) + ' ' + KONTO.slice(2, 6)));
+});
+
+test('widok: cudzoziemiec z terminami, umowa o pracę, minimalne, gotówka, brak PESEL, zamówienie', () => {
+  const p = Object.assign({}, ZLECENIE, { p_obywatelstwo: 'ukraińskie', p_nopesel: true, p_pesel: '', p_karta_do: '2027-03-31', p_paszport_bezterm: true,
+    u_typ: 'praca', u_rodzaj: 'okreslony', u_wymiar: '1/2 etatu', u_minimalna: true, u_jedn: 'mies', p_gotowka: true, zamow_praca: { k: 'oswiadczenie' } });
+  assert.deepEqual(K.widoczne(p).map((b) => b.id), ['umowa', 'firma', 'pracownik', 'adres', 'kontakt', 'terminy', 'rodzina', 'legalizacja']);
+  const u = K.blokHTML(K.BLOK.umowa, p, false, 't');
+  assert.match(u, /umowa o pracę — na czas określony/);
+  assert.match(u, /minimalne ustawowe — wynagrodzenie miesięczne/);
+  assert.match(u, /Wymiar czasu pracy<\/dt><dd>1\/2 etatu/);
+  assert.match(K.blokHTML(K.BLOK.pracownik, p, false, 't'), /PESEL<\/dt><dd>brak/);
+  const t = K.blokHTML(K.BLOK.terminy, p, false, 't');
+  assert.match(t, /Karta pobytu<\/dt><dd>31\.03\.2027/);
+  assert.match(t, /Paszport<\/dt><dd>bezterminowo/);
+  assert.match(K.blokHTML(K.BLOK.kontakt, p, false, 't'), /gotówką/);
+  const l = K.blokHTML(K.BLOK.legalizacja, p, false, 't');
+  assert.match(l, /Oświadczenie o powierzeniu pracy cudzoziemcowi.*150 zł/);
+  assert.doesNotMatch(l, /data-bact="edytuj"/); // the order is not changed here
+});
+
+test('wartości zawsze ucieczkowane — w widoku i w polach edycji', () => {
+  const zly = '<img src=x onerror=alert(1)>"';
+  const p = Object.assign({}, ZLECENIE, { u_stanowisko: zly, p_imiona: zly, u_typ: zly });
+  for (const b of K.BLOKI) for (const ed of [false, true]) {
+    const h = K.blokHTML(b, p, ed, 't');
+    assert.doesNotMatch(h, /<img/, b.id + (ed ? ' edycja' : ''));
+  }
+});
+
+test('edycja bez zmian nie wysyła niczego — klucze i formaty jak z formularza', () => {
+  const praca = Object.assign({}, ZLECENIE, { u_typ: 'praca', u_rodzaj: 'probny', u_wymiar: 'pełny etat', u_jedn: 'mies', u_stawka: '4806', u_do: '2027-03-07',
+    p_obywatelstwo: 'ukraińskie', p_karta_do: '2027-01-01', m_same: false, m_ulica: 'Inna', m_kod: '00-002', p_konto: KONTO,
+    r_has: true, r_imienazwisko: 'Anna Testowa', r_pesel: pesel('1521011234'), r_dodatkowi: [{ pesel: '', dataur: '2019-05-05', imienazwisko: 'Ola Testowa', pokrew: 'dziecko', adres: '' }] });
+  for (const p of [ZLECENIE, praca]) for (const b of K.widoczne(p)) {
+    if (b.tylkoPodglad) continue;
+    const rodz = b.rodzina ? (p.r_dodatkowi || []).concat([{}]) : null;
+    const z = K.zbierz(b.id, wejscie(b.id, p), p, rodz);
+    assert.deepEqual(z.bledy, {}, b.id);
+    assert.deepEqual(Z.roznica(p, z.po).zmiany, {}, b.id + ' ' + p.u_typ);
+  }
+});
+
+test('umowa: bezterminowo, minimalne, typ umowy — jak collect() formularza; walidacja kwoty i dat', () => {
+  let z = K.zbierz('umowa', Object.assign(wejscie('umowa', ZLECENIE), { u_stawka: '31,40', u_godziny_zmienne: false, u_godziny: '160' }), ZLECENIE);
+  assert.deepEqual(Z.roznica(ZLECENIE, z.po).zmiany, { u_stawka: '31,40', u_godziny_zmienne: false, u_godziny: '160' });
+  z = K.zbierz('umowa', Object.assign(wejscie('umowa', ZLECENIE), { u_bezterminowo: true, u_minimalna: true, u_stawka: '', u_jedn: '' }), ZLECENIE);
+  assert.equal(z.po.u_do, ''); assert.equal(z.po.u_jedn, 'godz'); assert.equal(z.po.u_stawka, '');
+  // switching to umowa o pracę: the form's values for that type
+  z = K.zbierz('umowa', { u_typ: 'praca', u_rodzaj: '', u_bezterminowo: true, u_stawka: '5000', u_wymiar: 'pełny etat', u_od: '2026-12-08', u_do: '' }, ZLECENIE);
+  assert.equal(z.po.u_rodzaj, 'nieokreslony'); assert.equal(z.po.u_jedn, 'mies');
+  for (const zla of ['-5', '0', 'abc', '12,345']) assert.ok(K.zbierz('umowa', { u_typ: 'zlecenie', u_stawka: zla }, ZLECENIE).bledy.u_stawka, zla);
+  assert.ok(K.zbierz('umowa', { u_typ: 'zlecenie', u_od: '2027-01-10', u_do: '2027-01-01' }, ZLECENIE).bledy.u_do);
+  assert.ok(K.zbierz('umowa', { u_typ: 'praca', u_rodzaj: 'probny', u_od: '2026-12-01', u_do: '2027-06-30' }, ZLECENIE).bledy.u_do);
+  assert.ok(K.zbierz('umowa', { u_typ: 'zlecenie', u_od: '2026-13-45' }, ZLECENIE).bledy.u_od);
+  assert.ok(K.zbierz('umowa', { u_typ: 'zlecenie', u_godziny: '16h' }, ZLECENIE).bledy.u_godziny);
+});
+
+test('pracownik, firma, kontakt: PESEL, NIP, konto, e-mail, kod', () => {
+  assert.ok(K.zbierz('pracownik', Object.assign(wejscie('pracownik', ZLECENIE), { p_pesel: '90010112345' }), ZLECENIE).bledy.p_pesel);
+  assert.match(K.zbierz('pracownik', Object.assign(wejscie('pracownik', ZLECENIE), { p_dataur: '1991-01-01' }), ZLECENIE).bledy.p_dataur, /nie zgadza się z PESEL \(01\.01\.1990\)/);
+  const bez = K.zbierz('pracownik', Object.assign(wejscie('pracownik', ZLECENIE), { p_nopesel: true, p_pesel: '' }), ZLECENIE);
+  assert.deepEqual(Z.roznica(ZLECENIE, bez.po).zmiany, { p_nopesel: true, p_pesel: '' });
+  assert.ok(K.zbierz('pracownik', Object.assign(wejscie('pracownik', ZLECENIE), { p_nazwisko: ' ' }), ZLECENIE).bledy.p_nazwisko);
+  const f = K.zbierz('firma', Object.assign(wejscie('firma', ZLECENIE), { z_nip: '526-000-12-46' }), ZLECENIE);
+  assert.equal(f.po.z_nip, '5260001246'); assert.deepEqual(f.bledy, {});
+  assert.ok(K.zbierz('firma', Object.assign(wejscie('firma', ZLECENIE), { z_nip: '5260001247', z_email: 'zly@', z_kod: '00950' }), ZLECENIE).bledy.z_nip);
+  const k = K.zbierz('kontakt', Object.assign(wejscie('kontakt', ZLECENIE), { p_konto: 'PL' + KONTO.slice(0, 25) + ((+KONTO[25] + 1) % 10) }), ZLECENIE);
+  assert.match(k.bledy.p_konto, /cyfrę kontrolną/);
+  assert.deepEqual(K.zbierz('kontakt', Object.assign(wejscie('kontakt', ZLECENIE), { p_konto: 'PL ' + KONTO }), ZLECENIE).bledy, {});
+  assert.equal(K.zbierz('kontakt', Object.assign(wejscie('kontakt', ZLECENIE), { p_gotowka: true, p_konto: '' }), ZLECENIE).po.p_konto, '');
+  assert.ok(K.zbierz('adres', Object.assign(wejscie('adres', ZLECENIE), { a_kod: '1234' }), ZLECENIE).bledy.a_kod);
+});
+
+test('terminy i rodzina: bezterminowo czyści datę; kolejni członkowie jak w formularzu; nie zmienia się dokumentów ani statusu', () => {
+  const t = K.zbierz('terminy', Object.assign(wejscie('terminy', ZLECENIE), { p_karta_bezterm: true, p_karta_do: '' }), ZLECENIE);
+  assert.deepEqual(Z.roznica(ZLECENIE, t.po).zmiany, { p_karta_bezterm: true });
+  const r = K.zbierz('rodzina', Object.assign(wejscie('rodzina', ZLECENIE), { r_has: true, r_imienazwisko: 'Anna Testowa' }), ZLECENIE, [{ imienazwisko: 'Ola Testowa', pesel: '', dataur: '2019-05-05', pokrew: 'dziecko', adres: '' }, {}]);
+  assert.deepEqual(r.po.r_dodatkowi, [{ imienazwisko: 'Ola Testowa', pesel: '', dataur: '2019-05-05', pokrew: 'dziecko', adres: '' }]);
+  assert.ok(K.zbierz('rodzina', { r_has: true }, ZLECENIE, [{ pesel: '123' }]).bledy.rx0_pesel);
+  // keys no block may write
+  const wszystkie = [].concat(...K.BLOKI.filter((b) => b.pola).map((b) => b.pola));
+  for (const k of ['documents', 'status', 'wyslano', 'komplet', '_powiadomiono', 'zamow_praca', 'praca_sami', 'k_zus', 'k_pup']) assert.ok(!wszystkie.includes(k), k);
+  assert.ok(K.zbierz('legalizacja', { zamow_praca: 'x' }, ZLECENIE).bledy._);
+  // extra keys typed into the inputs object are ignored
+  assert.ok(!('komplet' in K.zbierz('firma', Object.assign(wejscie('firma', ZLECENIE), { komplet: 'x' }), ZLECENIE).po));
+});
+
+test('dane z formularza publicznego: członkowie rodziny i nazwy z prototypu nie psują widoku', () => {
+  const zly = '<svg onload=alert(1)>';
+  const p = Object.assign({}, ZLECENIE, { r_has: true, r_imienazwisko: zly, r_dodatkowi: [{ imienazwisko: zly, adres: zly }, null, 'x', 5], u_typ: 'constructor', u_rodzaj: '__proto__' });
+  for (const ed of [false, true]) assert.doesNotMatch(K.blokHTML(K.BLOK.rodzina, p, ed, 't'), /<svg/);
+  const h = K.blokHTML(K.BLOK.umowa, p, false, 't');
+  assert.doesNotMatch(h, /function|native code/);
+  assert.match(h, /Rodzaj umowy<\/dt><dd>constructor</);
+  assert.equal(K.typ('toString'), '');
+  assert.equal(K.typ('praca'), 'umowa o pracę');
+});
+
+test('telefon zapisany jak w formularzu (telNorm); stary numer z importu zostaje', () => {
+  const w = (tel) => K.zbierz('kontakt', Object.assign(wejscie('kontakt', ZLECENIE), { p_telefon: tel }), ZLECENIE);
+  assert.equal(w('500000000').po.p_telefon, '+48 500 000 000');
+  assert.equal(w('0048 500-000-000').po.p_telefon, '+48 500 000 000');
+  assert.equal(w('00380501234567').po.p_telefon, '+380501234567');
+  assert.ok(w('12').bledy.p_telefon);
+  const stary = Object.assign({}, ZLECENIE, { p_telefon: 'tel. 500 000 000 wew. 2' });
+  const s = K.zbierz('kontakt', Object.assign(wejscie('kontakt', stary), { p_nfz: 'Śląski OW NFZ' }), stary);
+  assert.deepEqual(s.bledy, {});
+  assert.deepEqual(Z.roznica(stary, s.po).zmiany, { p_nfz: 'Śląski OW NFZ' });
+});

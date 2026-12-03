@@ -54,10 +54,11 @@ async function portalUser(req: Request): Promise<{ email: string; admin: boolean
   const kadry = u?.app_metadata?.portal_admin === true || !Array.isArray(secs) || secs.includes("kadry");
   return u?.app_metadata?.portal === true && kadry ? { email: u.email ?? "", admin: u.app_metadata.portal_admin === true, wyl: wylaczone(u.app_metadata) } : null;
 }
+// x-portal-funkcja: the database's record of changes in submissions (zatrudnienie_zmiany) names the function
 function db(path: string, init: RequestInit = {}) {
   return fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
     ...init,
-    headers: { apikey: SERVICE, Authorization: `Bearer ${SERVICE}`, "Content-Type": "application/json", ...(init.headers ?? {}) },
+    headers: { apikey: SERVICE, Authorization: `Bearer ${SERVICE}`, "Content-Type": "application/json", "x-portal-funkcja": "wyslij-komplet", ...(init.headers ?? {}) },
   });
 }
 
@@ -211,9 +212,15 @@ Deno.serve(async (req) => {
         at: new Date().toISOString(), by: me.email,
         email: mail === "ok" ? to : null, telegram: telegram === "ok",
       }]);
-      await db(`zatrudnienie_zgloszenia?id=eq.${row.id}`, {
-        method: "PATCH", body: JSON.stringify({ status: "wyslane", payload: { ...p, wyslano: log } }),
-      });
+      // only the send log is merged into the record (zatrudnienie_payload_zmien): a field HR changed in the card while
+      // this send was under way is not written back with the value read at the start
+      const kto: Record<string, string> = /^[\x21-\x7e]{3,254}$/.test(me.email) ? { "x-portal-kto": me.email } : {};
+      await (await db("rpc/zatrudnienie_payload_zmien", {
+        method: "POST", headers: kto, body: JSON.stringify({ p_id: row.id, p_zmiany: { wyslano: log }, p_oczekiwane: {} }),
+      })).body?.cancel();
+      await (await db(`zatrudnienie_zgloszenia?id=eq.${row.id}`, {
+        method: "PATCH", headers: kto, body: JSON.stringify({ status: "wyslane" }),
+      })).body?.cancel();
     }
     // The address the client gave in the form, now checked and used by HR, becomes the firm's address in the
     // clients base — only when the base has none (the public form can never change an address already there).
