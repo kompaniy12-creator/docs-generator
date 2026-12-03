@@ -36,6 +36,9 @@
     document.querySelectorAll('#filters button').forEach(function (x) { x.classList.toggle('active', x === b); x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
     render();
   });
+  // 'Pokaż' in the reminder: the same as the filter 'Sprawdzone'
+  var nw = document.getElementById('niewyslane');
+  if (nw) nw.addEventListener('click', function (e) { if (e.target.closest('[data-pokaz-sprawdzone]')) document.querySelector('#filters [data-f="sprawdzone"]').click(); });
   var qEl = document.getElementById('q');
   if (qEl) qEl.addEventListener('input', function () { q = qEl.value.toLowerCase().trim(); render(); });
 
@@ -55,6 +58,12 @@
       if (!el) { el = document.createElement('span'); el.className = 'n'; b.appendChild(el); }
       el.textContent = n[f] || 0;
     });
+    // checked but not sent: a reminder above the list (the menu shows the same number in amber)
+    var w = document.getElementById('niewyslane'), ns = n.sprawdzone || 0;
+    if (w) {
+      w.hidden = !ns;
+      w.innerHTML = ns ? '<b>⚠ Dokumenty nie zostały wysłane: ' + ns + ' ' + (ns === 1 ? 'zgłoszenie sprawdzone' : 'zgłoszenia sprawdzone') + '.</b> Wygeneruj komplet (jeśli go nie ma) i wyślij go klientowi do podpisu. <button type="button" data-pokaz-sprawdzone>Pokaż</button>' : '';
+    }
   }
   function szukane(r) {
     if (!q) return true;
@@ -77,9 +86,11 @@
 
   function detailHTML(r) {
     var p = r.payload || {};
-    var html = '<div class="zb-lista" data-bloki>' + blokiHTML(r) + '</div>';
+    var html = r.status === 'sprawdzone' ? '<div class="przyp-wyslij" role="status">⚠ Zgłoszenie sprawdzone, ale <b>dokumenty nie zostały jeszcze wysłane</b> klientowi. ' + (p.komplet ? 'Komplet jest gotowy — wyślij go przyciskiem „Wyślij klientowi do podpisu”.' : 'Najpierw wygeneruj komplet, potem wyślij go klientowi do podpisu.') + '</div>' : '';
+    html += '<div class="zb-lista" data-bloki>' + blokiHTML(r) + '</div>';
     var docs = Array.isArray(p.documents) && p.documents.length ? p.documents : (r.doc_paths || []);
     html += '<section class="zb subgroup" data-blok="dokumenty"><div class="zb-h"><h3>Dokumenty (' + docs.length + ')</h3></div><div class="docs" data-docs></div></section>';
+    html += K.kompletHTML(p, r._edycja);
     html += '<div class="actions">';
     html += '<button class="btn-gen" data-act="generuj" data-upr="kadry.komplet">' + esc(generujTekst(r)) + '</button>';
     if (r.status === 'nowe') html += '<button class="btn-rev" data-act="sprawdzone" data-upr="kadry.dane.edycja">✔ Oznacz jako sprawdzone</button>';
@@ -102,6 +113,28 @@
     card.querySelector('.who small').textContent = podpisKarty(r);
     var g = card.querySelector('[data-act="generuj"]'); if (g) g.textContent = generujTekst(r);
   }
+  // the "Komplet dokumentów" block drawn again (r._edycja: a data change saved in this tab, kept until the page reloads)
+  function odswiezKomplet(card, r) {
+    var stary = card.querySelector('[data-komplet]'); if (!stary) return;
+    var tmp = document.createElement('div'); tmp.innerHTML = K.kompletHTML(r.payload || {}, r._edycja);
+    stary.parentNode.replaceChild(tmp.firstChild, stary);
+  }
+  // the komplet is generated in another tab (umowa-zlecenie.html) and the send log is written by wyslij-komplet: only
+  // these two keys are read again for the open cards, the rest of the record (maybe being edited) is left as it is
+  async function dociagnijKomplet(lista) {
+    if (!lista.length || !window.sb) return;
+    var res = await window.sb.from(TABLE).select('id, komplet:payload->komplet, wyslano:payload->wyslano').in('id', lista.map(function (r) { return r.id; }));
+    if (res.error || !res.data) return;
+    res.data.forEach(function (x) {
+      var r = rows.find(function (y) { return y.id === x.id; }); if (!r) return;
+      r.payload = Object.assign({}, r.payload || {}, { komplet: x.komplet || null, wyslano: x.wyslano || [] });
+      var card = document.getElementById('z-' + r.id); if (card) odswiezKomplet(card, r);
+    });
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState !== 'visible') return;
+    dociagnijKomplet(rows.filter(function (r) { return otwarte[r.id]; }));
+  });
   function blokNa(card, r, id, edycja) {
     var stary = card.querySelector('[data-bloki] [data-blok="' + id + '"]'); if (!stary) return null;
     var tmp = document.createElement('div');
@@ -173,8 +206,10 @@
         var u = await window.sb.from(TABLE).update({ worker_name: imie }).eq('id', r.id);
         if (!u.error) r.worker_name = imie;
       }
+      if (p.komplet) r._edycja = new Date().toISOString();
       blokNa(card, r, id, false);
       odswiezKarte(card, r);
+      odswiezKomplet(card, r);
       var ed = card.querySelector('[data-blok="' + id + '"] [data-bact="edytuj"]'); if (ed) ed.focus();
       toast(p.komplet ? 'Zapisano. Komplet wygenerowano przed tą zmianą — wygeneruj go ponownie.' : 'Zapisano.', p.komplet ? 5000 : 0);
     } catch (err) {
@@ -232,6 +267,9 @@
       };
       head.addEventListener('click', toggle);
       head.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+      card.querySelector('.detail').addEventListener('click', function (ev) {
+        var b = ev.target.closest('[data-kact]'); if (b && !b.disabled) kompletOtworz(r, b.getAttribute('data-kact'), !!b.closest('.send-box'));
+      });
       card.querySelectorAll('[data-act]').forEach(function (btn) {
         btn.addEventListener('click', function (ev) { ev.stopPropagation(); onAction(r, btn.getAttribute('data-act'), card); });
       });
@@ -320,6 +358,36 @@
     }
   }
 
+  // ---------------- The generated komplet: preview and download ----------------
+  // a signed link of 2 minutes to the private bucket (as history.js); the storage RLS decides who may read it.
+  // Preview opens a new tab (phones show a PDF in a tab better than in a frame); the tab is opened at the click, before
+  // the link is ready, so a popup blocker does not stop it, and it loses its opener before it goes to the file.
+  var KOMPLET_BUCKET = 'portal-documents';
+  async function kompletOtworz(r, tryb, zeWysylki) {
+    var klucz = zeWysylki ? 'kadry.zgloszenia.wyslij' : 'kadry.komplet'; // whoever sends a komplet may look at it first
+    if (!uprMoze(klucz)) return toast(uprKom(klucz));
+    var k = (r.payload || {}).komplet || {};
+    if (!K.kompletSciezkaOk(k.path)) return toast('Zapisany komplet ma nieprawidłową ścieżkę pliku — wygeneruj komplet ponownie.', 5000);
+    var nazwa = K.kompletNazwa(k.filename), w = null;
+    if (tryb === 'podglad') {
+      w = window.open('', '_blank');
+      if (w) { try { w.opener = null; w.document.title = nazwa; w.document.body.textContent = 'Otwieram komplet…'; } catch (e) { /* the tab still gets the file */ } }
+    }
+    var url = '';
+    try {
+      var s = await window.sb.storage.from(KOMPLET_BUCKET).createSignedUrl(k.path, 120, tryb === 'pobierz' ? { download: nazwa } : undefined);
+      if (s.error || !s.data || !s.data.signedUrl) throw s.error || new Error('brak linku');
+      url = s.data.signedUrl;
+    } catch (e) {
+      if (w) w.close();
+      return toast('Nie udało się otworzyć kompletu — brak dostępu albo plik został usunięty. Wygeneruj komplet ponownie.', 5000);
+    }
+    if (tryb === 'podglad') { if (w) w.location.replace(url); else window.open(url, '_blank', 'noopener'); return; }
+    var a = document.createElement('a');
+    a.href = url; a.download = nazwa; a.rel = 'noopener'; a.style.display = 'none';
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+
   // ---------------- Send the packet to the client for signing ----------------
   var SEND_FN = 'https://dpfxwkxpzqqjtmgqwozw.supabase.co/functions/v1/wyslij-komplet';
   async function sendCall(body) {
@@ -341,19 +409,24 @@
     box.innerHTML = '<div class="muted">Sprawdzam komplet i dane kontaktowe klienta…</div>';
     card.querySelector('.detail').appendChild(box);
     var info;
-    try { info = await sendCall({ action: 'info', id: r.id }); }
+    // the komplet in the card read again with the box, so the preview shows the file the function will send
+    try { info = (await Promise.all([sendCall({ action: 'info', id: r.id }), dociagnijKomplet([r]).catch(function () {})]))[0]; }
     catch (e) { box.innerHTML = '<div class="warn">' + esc(e.message) + '</div>'; return; }
+    var ks = K.kompletStan(r.payload || {}, r._edycja);
     if (!info.komplet) {
       box.innerHTML = '<h4>Najpierw wygeneruj komplet</h4><div class="muted">Kliknij „Generuj komplet” w tym zgłoszeniu — wygenerowany plik zostanie tu dołączony i będzie można go wysłać.</div>';
       return;
     }
     var email = info.email_zgloszenie || info.email_baza || '';
     var history = (info.wyslano || []).map(function (w) {
-      return fmtDate(w.at) + (w.email ? ' — e-mail ' + esc(w.email) : '') + (w.telegram ? ' — Telegram' : '');
+      return esc(K.czasWarszawa(w.at)) + (w.email ? ' — e-mail ' + esc(w.email) : '') + (w.telegram ? ' — Telegram' : '');
     }).join('<br>');
     box.innerHTML =
       '<h4>Wyślij klientowi do podpisu</h4>' +
-      '<div class="muted">Plik: ' + esc(info.filename) + ' (wygenerowany ' + esc(fmtDate(info.wygenerowano)) + ')</div>' +
+      '<div class="send-plik">Zostanie wysłany plik: <strong>' + esc(K.kompletNazwa(info.filename)) + '</strong> (wygenerowany ' + esc(K.czasWarszawa(info.wygenerowano) || 'data nieznana') + ')' +
+        (ks.ok ? ' <button type="button" class="btn-podglad" data-kact="podglad">👁 Podgląd</button>' : '') + '</div>' +
+      (ks.nieaktualny ? '<div class="warn">Dane zgłoszenia zmieniono po wygenerowaniu tego kompletu — wygeneruj go ponownie przed wysłaniem.</div>' : '') +
+      (ks.ok ? '<div class="muted">Sprawdź plik w podglądzie przed wysłaniem.</div>' : '<div class="warn">Zapisany komplet ma nieprawidłową ścieżkę pliku — wygeneruj komplet ponownie.</div>') +
       '<label><input type="checkbox" data-ch="mail"' + (info.mail_configured ? ' checked' : ' disabled') + ' /> E-mail z ' + esc(info.mail_from || 'kadry@td-group.pl') +
         (info.mail_configured ? '' : ' <span class="warn">— poczta nie jest jeszcze skonfigurowana</span>') + '</label>' +
       '<input type="email" data-email value="' + esc(email) + '" placeholder="e-mail klienta" />' +
@@ -379,6 +452,7 @@
         if (out.status === 'wyslane') {
           r.status = 'wyslane';
           toast('Wysłano klientowi do podpisu.');
+          dociagnijKomplet([r]).catch(function () {});
           if (window.PortalShell) window.PortalShell.refreshBadge();
           setTimeout(function () { render(); }, 1800);
         } else btn.disabled = false;

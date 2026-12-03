@@ -183,3 +183,51 @@ test('umowa: termin zgłoszenia do ZUS z u_od, oznaczenie po terminie / krótki 
     assert.ok(!Object.keys(z.po).some((k) => /^zus_/.test(k)));
   } finally { K.teraz = zegar; }
 });
+
+test('komplet: otwierana tylko ścieżka z history.js; stan: wygenerowano, wysłano, dane zmienione po', () => {
+  // the same shape as wyslij-komplet accepts
+  assert.ok(K.kompletSciezkaOk('umowa-zlecenie/2026-12-03/ab12-cd34.pdf'));
+  for (const zla of ['umowa-zlecenie/2026-12-03/../x.pdf', 'zatrudnienie-dokumenty/2026-12-03/a.pdf', 'umowa-zlecenie/2026-12-03/a.PDF',
+    'umowa-zlecenie/2026-12-03/a b.pdf', '/umowa-zlecenie/2026-12-03/a.pdf', 'umowa-zlecenie/26-12-03/a.pdf', '', null, 12, { path: 'x' }]) {
+    assert.equal(K.kompletSciezkaOk(zla), false, String(zla));
+  }
+  assert.equal(K.kompletNazwa('Umowa zlecenie — Jan Testowy.pdf'), 'Umowa_zlecenie_Jan_Testowy.pdf');
+  assert.equal(K.kompletNazwa(''), 'komplet.pdf');
+  // Warsaw time whatever the zone of the computer: 09:30 UTC in winter = 10:30, in summer = 11:30
+  assert.equal(K.czasWarszawa('2026-12-03T09:30:00Z'), '03.12.2026 10:30');
+  assert.equal(K.czasWarszawa('2026-07-01T09:30:00Z'), '01.07.2026 11:30');
+  assert.equal(K.czasWarszawa('nie data'), '');
+
+  // no komplet
+  assert.deepEqual(K.kompletStan({}, ''), { jest: false });
+  let h = K.kompletHTML(ZLECENIE, '');
+  assert.match(h, /data-kstan="brak"/); assert.match(h, /Nie wygenerowano/); assert.doesNotMatch(h, /data-kact/);
+
+  const komplet = { path: 'umowa-zlecenie/2026-12-03/ab12-cd34.pdf', filename: 'Umowa_zlecenie_Jan_Testowy.pdf', at: '2026-12-03T09:30:00Z' };
+  // generated, not sent; an older komplet was sent before it
+  let p = Object.assign({}, ZLECENIE, { komplet, wyslano: [{ at: '2026-12-02T08:00:00Z', by: 'kadry@example.com', email: 'biuro@example.com', telegram: false }] });
+  let s = K.kompletStan(p, '');
+  assert.equal(s.ok, true); assert.equal(s.kiedy, '03.12.2026 10:30'); assert.deepEqual(s.wyslano, []);
+  assert.deepEqual(s.wczesniej, { kiedy: '02.12.2026 09:00', komu: 'e-mail biuro@example.com' }); assert.equal(s.nieaktualny, false);
+  h = K.kompletHTML(p, '');
+  assert.match(h, /Umowa_zlecenie_Jan_Testowy\.pdf/); assert.match(h, /data-kstan="niewyslany">jeszcze nie/);
+  assert.match(h, /data-kact="podglad" data-upr="kadry\.komplet"/); assert.match(h, /data-kact="pobierz" data-upr="kadry\.komplet"/);
+  assert.doesNotMatch(h, /nieaktualny/);
+
+  // sent by e-mail and Telegram after it was generated
+  p = Object.assign({}, p, { wyslano: p.wyslano.concat([{ at: '2026-12-03T10:05:00Z', email: 'biuro@example.com', telegram: true }]) });
+  s = K.kompletStan(p, '');
+  assert.deepEqual(s.wyslano, [{ kiedy: '03.12.2026 11:05', komu: 'e-mail biuro@example.com i Telegram klienta' }]);
+  assert.match(K.kompletHTML(p, ''), /data-kstan="wyslany">03\.12\.2026 11:05 — e-mail biuro@example\.com i Telegram klienta/);
+
+  // data changed after the komplet: marked; a change before it is not
+  assert.equal(K.kompletStan(p, '2026-12-03T09:31:00Z').nieaktualny, true);
+  assert.equal(K.kompletStan(p, '2026-12-03T09:29:00Z').nieaktualny, false);
+  assert.match(K.kompletHTML(p, '2026-12-03T09:31:00Z'), /data-kstan="nieaktualny">Dane zgłoszenia zmieniono po wygenerowaniu/);
+
+  // an edited payload: a path outside the komplet shape has no buttons; the name is escaped
+  h = K.kompletHTML(Object.assign({}, p, { komplet: { path: 'zatrudnienie-dokumenty/x/paszport.jpg', filename: 'a.pdf' } }), '');
+  assert.match(h, /data-kstan="zla"/); assert.doesNotMatch(h, /data-kact/);
+  h = K.kompletHTML(Object.assign({}, p, { komplet: Object.assign({}, komplet, { filename: '<img src=x>.pdf' }) }), '');
+  assert.doesNotMatch(h, /<img/);
+});

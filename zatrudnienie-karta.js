@@ -394,8 +394,57 @@
     return { po: po, bledy: bledy };
   }
 
+  // ---------------- Komplet dokumentów (payload.komplet {path, filename, at}, payload.wyslano [{at, by, email, telegram}]) ----------------
+  // The path is in the payload, which a Kadry user can edit: only the shape history.js saves for a komplet is opened,
+  // the same check as wyslij-komplet ("umowa-zlecenie/<date>/<id>.pdf"); reading it is then up to the storage RLS.
+  function kompletSciezkaOk(path) {
+    return typeof path === 'string' && /^umowa-zlecenie\/\d{4}-\d{2}-\d{2}\/[A-Za-z0-9-]{1,64}\.pdf$/.test(path) && path.indexOf('..') === -1;
+  }
+  // the file name the client gets (wyslij-komplet cleans it the same way)
+  function kompletNazwa(n) { return String(n || 'komplet.pdf').replace(/[^A-Za-z0-9_.\-]+/g, '_').slice(0, 120) || 'komplet.pdf'; }
+  // DD.MM.RRRR GG:MM in Warsaw time, whatever the computer's zone
+  var CZAS_WAW = new Intl.DateTimeFormat('pl-PL', { timeZone: 'Europe/Warsaw', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  function czasWarszawa(iso) {
+    var d = new Date(iso); if (!iso || isNaN(d)) return '';
+    var c = {}; CZAS_WAW.formatToParts(d).forEach(function (x) { c[x.type] = x.value; });
+    return c.day + '.' + c.month + '.' + c.year + ' ' + c.hour + ':' + c.minute;
+  }
+  function kanaly(w) { return [w.email ? 'e-mail ' + w.email : '', w.telegram ? 'Telegram klienta' : ''].filter(Boolean).join(' i ') || 'kanał nieznany'; }
+  /** The state of the submission's komplet. edycja: ISO time of the last data change made in this card (or '').
+   *  -> { jest:false } | { jest, ok, path, nazwa, kiedy, wyslano:[{kiedy, komu}] (sends of this file),
+   *       wczesniej:{kiedy, komu}|null (last send of an older komplet), nieaktualny } */
+  function kompletStan(p, edycja) {
+    var k = p && p.komplet && typeof p.komplet === 'object' ? p.komplet : null;
+    if (!k || !k.path) return { jest: false };
+    var at = Date.parse(k.at || ''), tego = [], stare = [];
+    (Array.isArray(p.wyslano) ? p.wyslano : []).forEach(function (w) {
+      if (!w || !w.at || isNaN(Date.parse(w.at))) return;
+      var x = { kiedy: czasWarszawa(w.at), komu: kanaly(w) };
+      (isNaN(at) || Date.parse(w.at) >= at ? tego : stare).push(x);
+    });
+    var ed = Date.parse(edycja || '');
+    return { jest: true, ok: kompletSciezkaOk(k.path), path: String(k.path), nazwa: kompletNazwa(k.filename), kiedy: czasWarszawa(k.at),
+      wyslano: tego, wczesniej: stare.length ? stare[stare.length - 1] : null, nieaktualny: !isNaN(ed) && (isNaN(at) || ed > at) };
+  }
+  /** The card's "Komplet dokumentów" block. Buttons carry data-kact (podglad / pobierz) and data-upr. */
+  function kompletHTML(p, edycja) {
+    var s = kompletStan(p, edycja), h = '<section class="zb subgroup zb-komplet" data-komplet><div class="zb-h"><h3>Komplet dokumentów</h3></div>';
+    if (!s.jest) return h + '<p class="zb-uw" data-kstan="brak">Nie wygenerowano. Kliknij „Generuj komplet” poniżej — gotowy plik pojawi się tutaj.</p></section>';
+    if (!s.ok) return h + '<p class="zb-uw"><span class="zb-msg" data-kstan="zla">Zapisany komplet ma nieprawidłową ścieżkę pliku — wygeneruj komplet ponownie.</span></p></section>';
+    h += '<dl class="kv"><div class="kv-r"><dt>Plik</dt><dd>' + esc(s.nazwa) + '</dd></div>' +
+      '<div class="kv-r"><dt>Wygenerowano</dt><dd>' + (s.kiedy ? esc(s.kiedy) : '<span class="nic">data nieznana</span>') + '</dd></div>' +
+      '<div class="kv-r"><dt>Wysłano klientowi</dt><dd data-kstan="' + (s.wyslano.length ? 'wyslany' : 'niewyslany') + '">' +
+        (s.wyslano.length ? s.wyslano.map(function (w) { return esc(w.kiedy) + ' — ' + esc(w.komu); }).join('<br>')
+          : 'jeszcze nie' + (s.wczesniej ? ' <span class="nic">(poprzedni komplet: ' + esc(s.wczesniej.kiedy) + ' — ' + esc(s.wczesniej.komu) + ')</span>' : '')) +
+      '</dd></div></dl>';
+    if (s.nieaktualny) h += '<p class="zb-uw"><span class="zb-msg" data-kstan="nieaktualny">Dane zgłoszenia zmieniono po wygenerowaniu tego kompletu — wygeneruj go ponownie przed wysłaniem.</span></p>';
+    return h + '<div class="zb-akcje"><button type="button" class="mini" data-kact="podglad" data-upr="kadry.komplet">👁 Podgląd</button>' +
+      '<button type="button" class="mini" data-kact="pobierz" data-upr="kadry.komplet">⬇ Pobierz</button></div></section>';
+  }
+
   var api = { BLOKI: BLOKI, BLOK: BLOK, F: F, ETYKIETY: ETYKIETY, KADRY: KADRY, TYP_LABEL: TYP_LABEL, typ: function (k) { return etyk(TYP_LABEL, k); }, widoczne: widoczne, blokHTML: blokHTML, zbierz: zbierz,
     peselOk: peselOk, nipOk: nipOk, nrbOk: nrbOk, esc: esc, plData: plData,
+    kompletSciezkaOk: kompletSciezkaOk, kompletNazwa: kompletNazwa, kompletStan: kompletStan, kompletHTML: kompletHTML, czasWarszawa: czasWarszawa,
     teraz: function () { return new Date(); } }; // the clock of the ZUS deadline mark (tests set a fixed one)
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.ZatrudnienieKarta = api;
