@@ -541,6 +541,11 @@ let zgloszenieId = null;
       const dg = document.querySelector('[name="doc_gotowka"]');
       if (dg) dg.checked = true;
     }
+    // a contract that has already started: the documents are dated with its first day and nothing is generated
+    // until a person has checked the date and the place (the employer decides the date of the documents)
+    const dzisIso = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const poStarcie = /^\d{4}-\d{2}-\d{2}$/.test(d.u_od || '') && d.u_od < dzisIso;
+    if (poStarcie) setVal('d_data', d.u_od);
     // signing place (required, not collected on intake) — default to employer/worker city
     const dm = document.querySelector('[name="d_miejscowosc"]');
     if (dm && !dm.value) setVal('d_miejscowosc', d.z_miasto || d.a_miejscowosc || '');
@@ -548,13 +553,13 @@ let zgloszenieId = null;
     const h1 = document.querySelector('h1');
     if (h1) {
       const note = document.createElement('div');
-      note.textContent = '✓ Dane wczytane ze zgłoszenia — generuję komplet dokumentów…';
+      note.textContent = poStarcie ? '✓ Dane wczytane ze zgłoszenia. Umowa zaczęła się ' + isoToPLDots(d.u_od) + ' — data dokumentów ustawiona na dzień rozpoczęcia. Sprawdź datę i miejscowość podpisania, potem kliknij „Generuj”.' : '✓ Dane wczytane ze zgłoszenia — generuję komplet dokumentów…';
       note.style.cssText = 'margin:10px auto 0;max-width:640px;padding:10px 14px;background:#f0fdf4;color:#166534;border:1px solid #bbf7d0;border-radius:8px;font-size:13.5px;text-align:center';
       h1.parentNode.insertBefore(note, h1.nextSibling);
     }
     // auto-generate the packet from the submitted data (the form submit handler is
     // attached later in this file, so defer until it — and the fonts — are ready)
-    setTimeout(function () {
+    if (!poStarcie) setTimeout(function () {
       const btn = document.getElementById('submitBtn');
       if (btn) btn.click();
     }, 400);
