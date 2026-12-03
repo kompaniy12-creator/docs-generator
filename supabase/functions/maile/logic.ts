@@ -12,6 +12,7 @@ import { adres, b64, bezCtl, nazwaAdres, slowo } from "../poczta/mime.ts";
 export const DZIALY: Record<string, string> = {
   "kadry.zgloszenia": "Kadry — komplety dokumentów",
   "kadry.kontrola": "Kadry — przypomnienia o terminach",
+  "kadry.rozliczenia": "Kadry — raporty rozliczeń dla klientów",
   "klienci.rozsylki.dziennik": "Rozsyłki do klientów",
   "poczta.kadry": "Poczta — skrzynka Kadry",
   "poczta.ksiegowosc": "Poczta — skrzynka Księgowość",

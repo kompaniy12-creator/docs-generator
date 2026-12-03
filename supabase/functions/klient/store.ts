@@ -110,6 +110,9 @@ export const store: Store = {
     return await rows(`portal_doc_history?select=id,created_at,doc_type,title,subject,filename&doc_type=in.(${typy.map(e).join(",")})&pdf_path=not.is.null&or=(payload->>nip.eq.${nip},payload->z->>nip.eq.${nip})&order=created_at.desc&limit=300`);
   },
   async historiaDoc(id) { return (await rows(`portal_doc_history?id=eq.${id}&select=id,doc_type,filename,pdf_path,nip:payload->>nip,znip:payload->z->>nip`))[0] ?? null; },
+  async rozliczenia(nip) { return await miekko(`rozliczenia_miesiace?klient=eq.${nip}&status=in.(zatwierdzony,zafakturowany)&select=id,klient,miesiac,status,netto,vat,brutto,wfirma_numer,raport_path&order=miesiac.desc&limit=24`); },
+  async rozliczenieMies(id) { return (await miekko(`rozliczenia_miesiace?id=eq.${id}&select=id,klient,miesiac,status,netto,vat,brutto,wfirma_numer,raport_path&limit=1`))[0] ?? null; },
+  async rozliczeniePozycje(klient, miesiac) { return await miekko(`rozliczenia_pozycje?klient=eq.${e(klient)}&miesiac=eq.${e(miesiac)}&wylaczona=eq.false&select=usluga,osoba,ilosc,cena_netto,netto,vat,brutto,data_zdarzenia,opis&order=usluga.asc,osoba.asc&limit=2000`); },
   async zamkniecia(nip) { return await miekko(`ksieg_zamkniecia?nip=eq.${nip}&select=okres,kroki&order=okres.desc&limit=6`); },
   async invoicesSync() { return (await miekko("invoices?select=synced_at&order=synced_at.desc&limit=1"))[0]?.synced_at ?? null; },
   async invoices(nip, from) {

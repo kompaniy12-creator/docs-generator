@@ -105,6 +105,7 @@
       { href: 'umowa-zlecenie.html', ico: '🧾', text: 'Komplet dokumentów', short: 'Komplet' },
       { href: 'dokumenty.html', ico: '📝', text: 'Generator dokumentów', short: 'Dokumenty', wide: true },
       { href: 'rejestr.html', ico: '🏢', text: 'Rejestr i terminy', short: 'Rejestr', wide: true },
+      { href: 'rozliczenia-kadr.html', ico: '💰', text: 'Rozliczenia kadr', short: 'Rozliczenia', wide: true },
       { href: 'akta.html', ico: '🗂️', text: 'Akta osobowe', short: 'Akta', wide: true },
       { href: 'podpisy.html', ico: '✍️', text: 'Podpisy elektroniczne', short: 'Podpisy', wide: true },
       { href: 'import.html', ico: '📤', text: 'Import pracowników', short: 'Import', wide: true },

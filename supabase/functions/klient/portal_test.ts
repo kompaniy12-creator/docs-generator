@@ -40,7 +40,7 @@ Deno.test("nieznana akcja -> null (index.ts idzie dalej do starych akcji)", asyn
 
 Deno.test("każda akcja: cudzy NIP -> 403, bez śladu danych", async () => {
   const e = env();
-  for (const action of ["start", "pracownicy", "pracownik", "pracownik_pokaz", "dokumenty", "pobierz", "ksiegi", "zgloszenia", "zgloszenie_nowe", "firma"]) {
+  for (const action of ["start", "pracownicy", "pracownik", "pracownik_pokaz", "dokumenty", "pobierz", "ksiegi", "rozliczenia", "rozliczenie", "zgloszenia", "zgloszenie_nowe", "firma"]) {
     for (const nip of [NIP_B, "", "123", `${NIP_A}0`, null]) {
       const o = await A(e, { action, nip, id: ID.wB1, zrodlo: "komplet", pole: "pesel", kategoria: "kadry", temat: "abc", tresc: "abc" });
       assertEquals(o.status, 403, `${action} ${nip}`);
@@ -625,4 +625,50 @@ Deno.test("stan kompletu z rekordu", () => {
   assertEquals(kompletStan(w("wyslane", { k: { at: "2026-10-03T10:00:00Z" }, w: [{ at: "2026-10-02T10:00:00Z" }] })).stan, "przygotowany");
   assertEquals(kompletStan(w("zatrudniony", { k: { at: "x" }, w: "nie lista" })), { id: ID.wA6, nazwa: "k.pdf", stan: "podpisany", przygotowano: null, wyslano: null });
   assertEquals(kompletStan(w("archiwum", { k: {} })).stan, "podpisany");
+});
+
+Deno.test("rozliczenia: tylko zatwierdzone / zafakturowane miesiące swojej firmy; bez udziału partnera, notatek, powodów i wyłączonych pozycji", async () => {
+  const e = env();
+  const l = await A(e, { action: "rozliczenia", nip: NIP_A });
+  assertEquals(l.status, 200);
+  assertEquals(l.body.miesiace.map((m: Any) => [m.miesiac, m.faktura, m.plik, m.brutto]), [["2026-10", null, false, "123.00"], ["2026-09", "FV/TEST/9", true, "221.40"]]);
+  const caly = JSON.stringify(l.body);
+  for (const zle of ["NOTATKA", "korekta", "partner", "udzial", "raport_path", NIP_A + "/"]) assert(!caly.includes(zle), zle);
+  // the store forgetting its status filter changes nothing: a draft is never shown
+  e.db.surowe = true;
+  assertEquals((await A(e, { action: "rozliczenia", nip: NIP_A })).body.miesiace.length, 2);
+  e.db.surowe = false;
+  // one month: services by worker, logged; the office's notes and excluded lines never
+  const m = await A(e, { action: "rozliczenie", nip: NIP_A, id: ID.rozA2 });
+  assertEquals(m.status, 200);
+  assertEquals(m.body.pozycje.map((p: Any) => [p.usluga, p.osoba, p.opis]), [["obsluga", "Oksana Testowa", ""], ["dodatkowe", "", "Szkolenie BHP wstępne"]]);
+  assert(!/WEWNĘTRZNY|TAJNY|Wyłączona/.test(JSON.stringify(m.body)));
+  assertEquals(e.db.log.at(-1).akcja, "rozliczenie_podglad");
+  assertEquals(e.db.log.at(-1).info, { nip: NIP_A, id: ID.rozA2 });
+  // another firm's month, a draft, a malformed id -> 404 and nothing logged
+  const ile = e.db.log.length;
+  for (const id of [ID.rozB, ID.rozAszkic, "x"]) assertEquals((await A(e, { action: "rozliczenie", nip: NIP_A, id })).status, 404, id);
+  assertEquals(e.db.log.length, ile);
+  // only for a firm whose HR the office keeps
+  assertEquals((await A(e, { action: "rozliczenia", nip: NIP_C })).status, 403);
+});
+
+Deno.test("rozliczenia: pobranie raportu przez krótki link — tylko gotowy plik swojej firmy; każde pobranie w dzienniku", async () => {
+  const e = env();
+  const o = await A(e, { action: "pobierz", nip: NIP_A, zrodlo: "rozliczenie", id: ID.rozA1 });
+  assertEquals(o.status, 200);
+  assert(o.body.url.startsWith(`https://storage.test/sign/rozliczenia-raporty/${NIP_A}/2026-09.html`) && o.body.url.includes("exp=120"));
+  assertEquals(o.body.nazwa, "Rozliczenie_kadry_2026-09.html");
+  assertEquals([e.db.log.at(-1).akcja, e.db.log.at(-1).info.zrodlo], ["pobranie", "rozliczenie"]);
+  const ile = e.db.log.length;
+  // no file yet, another firm's month, a draft
+  for (const id of [ID.rozA2, ID.rozB, ID.rozAszkic]) assertEquals((await A(e, { action: "pobierz", nip: NIP_A, zrodlo: "rozliczenie", id })).status, 404, id);
+  // a path that is not a report file is never signed
+  e.db.rozl_miesiace[0].raport_path = "../akta-osobowe/x.pdf";
+  assertEquals((await A(e, { action: "pobierz", nip: NIP_A, zrodlo: "rozliczenie", id: ID.rozA1 })).status, 404);
+  assertEquals(e.db.log.length, ile);
+  // the office's preview: reading yes, downloading no
+  const p = await biuroAkcja(e.d, admin, { action: "biuro_podglad", nip: NIP_A, akcja: { action: "rozliczenia" } });
+  assertEquals(p.status, 200);
+  assertEquals((await biuroAkcja(e.d, admin, { action: "biuro_podglad", nip: NIP_A, akcja: { action: "pobierz", zrodlo: "rozliczenie", id: ID.rozA1 } })).status, 400);
 });

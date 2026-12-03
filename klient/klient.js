@@ -234,8 +234,8 @@
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pv) pvZamknij(); });
 
   // ---------------- navigation ----------------
-  var VIEWS = [['start', 'Start'], ['pracownicy', 'Pracownicy'], ['dokumenty', 'Dokumenty'], ['ksiegowosc', 'Księgowość'], ['zgloszenia', 'Kontakt z biurem'], ['firma', 'Dane firmy'], ['pomoc', 'Pomoc']];
-  function allowed(v) { return !S || (v === 'pracownicy' ? S.zakres.kadry : v === 'ksiegowosc' ? S.zakres.ksiegowosc : true); }
+  var VIEWS = [['start', 'Start'], ['pracownicy', 'Pracownicy'], ['dokumenty', 'Dokumenty'], ['rozliczenia', 'Rozliczenia'], ['ksiegowosc', 'Księgowość'], ['zgloszenia', 'Kontakt z biurem'], ['firma', 'Dane firmy'], ['pomoc', 'Pomoc']];
+  function allowed(v) { return !S || (v === 'pracownicy' || v === 'rozliczenia' ? S.zakres.kadry : v === 'ksiegowosc' ? S.zakres.ksiegowosc : true); }
   function renderNav() {
     $('nav').innerHTML = VIEWS.filter(function (v) { return allowed(v[0]); }).map(function (v) {
       var n = v[0] === 'dokumenty' && S && S.liczby.do_podpisu ? ' (' + S.liczby.do_podpisu + ')' : '';
@@ -546,6 +546,42 @@
         '</tbody></table></div>' : empty(T('Brak faktur z ostatnich dwóch lat.')));
     el.innerHTML = h + '</div>';
   }
+  // ---------------- HR billing: approved months, the services by worker, the report file ----------------
+  function zl(v) { return Number(v || 0).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' zł'; }
+  function renderRozl() {
+    var l = cache.rozliczenia, el = $('rozlBody');
+    if (!l) { el.innerHTML = '<div class="box">' + empty(T('Ładowanie…')) + '</div>'; return; }
+    var h = '<div class="box"><h2>' + esc(T('Rozliczenia usług kadrowych')) + '</h2><p class="hint">' + esc(T('Zatwierdzone przez biuro rozliczenia miesięczne: wszystkie usługi kadrowe z podziałem na pracowników. Faktura przychodzi osobno z systemu wFirma.')) + '</p>';
+    h += l.length ? l.map(function (m) {
+      var fv = m.faktura ? pillHtml('p-ok', T('faktura') + ' ' + m.faktura) : pillHtml('p-grey', T('faktura w przygotowaniu'));
+      var r = row(esc(okres(m.miesiac)), esc(T('netto') + ' ' + zl(m.netto) + ' · ' + T('brutto') + ' ' + zl(m.brutto)), fv + ' ' + btn('data-rozl="' + esc(m.id) + '"', cache.rozlOtwarte === m.id ? T('Zwiń') : T('Szczegóły')) + (m.plik ? btn('data-get="rozliczenie:' + esc(m.id) + '"', T('Pobierz raport')) : ''));
+      return r + (cache.rozlOtwarte === m.id ? '<div id="rozlDet">' + rozlSzczegoly(cache.rozlDane && cache.rozlDane.id === m.id ? cache.rozlDane : null) + '</div>' : '');
+    }).join('') : empty(T('Nie ma jeszcze zatwierdzonych rozliczeń.'));
+    el.innerHTML = h + '</div>';
+  }
+  function rozlSzczegoly(d) {
+    if (!d) return empty(T('Ładowanie…'));
+    if (!d.pozycje.length) return empty(T('Brak usług w tym miesiącu.'));
+    return '<div class="tablewrap"><table class="inv"><thead><tr><th>' + [T('Pracownik'), T('Usługa'), T('Ilość'), T('Netto')].map(esc).join('</th><th>') + '</th></tr></thead><tbody>' +
+      d.pozycje.map(function (p) { return '<tr><td>' + esc(p.osoba || '—') + '</td><td>' + esc(p.opis || T(p.nazwa)) + (p.data && p.usluga !== 'obsluga' && p.usluga !== 'uop' ? ' <span class="sub">' + pl(p.data) + '</span>' : '') + '</td><td>' + esc(String(Number(p.ilosc))) + '</td><td>' + zl(p.netto) + '</td></tr>'; }).join('') +
+      '</tbody></table></div><p class="hint">' + esc(T('Razem') + ': ' + T('netto') + ' ' + zl(d.netto) + ' · VAT ' + zl(d.vat) + ' · ' + T('brutto') + ' ' + zl(d.brutto)) + '</p>';
+  }
+  LOADERS.rozliczenia = function () {
+    renderRozl();
+    if (cache.rozliczenia) return;
+    var forNip = nip;
+    call({ action: 'rozliczenia', nip: nip }).then(function (o) { if (nip !== forNip) return; cache.rozliczenia = o.miesiace; if (view === 'rozliczenia') renderRozl(); })
+      .catch(function (e) { fail($('rozlBody'), e, 'rozliczenia'); });
+  };
+  function otworzRozl(id) {
+    if (cache.rozlOtwarte === id) { cache.rozlOtwarte = null; return renderRozl(); }
+    cache.rozlOtwarte = id; renderRozl();
+    if (cache.rozlDane && cache.rozlDane.id === id) return;
+    var forNip = nip;
+    call({ action: 'rozliczenie', nip: nip, id: id }).then(function (o) { if (nip !== forNip || cache.rozlOtwarte !== id) return; cache.rozlDane = o; renderRozl(); })
+      .catch(function (e) { if ($('rozlDet')) fail($('rozlDet'), e); });
+  }
+
   LOADERS.ksiegowosc = function () {
     renderAcc();
     if (cache.ksiegi) return;
@@ -716,8 +752,9 @@
     dane: { kategoria: 'inne', rodzaj: 'dane_firmy', temat: 'Zmiana danych firmy' }, konto: { kategoria: 'inne', temat: 'Dostęp do profilu dla kolejnej osoby' },
   };
   $('app').addEventListener('click', function (e) {
-    var b = e.target.closest('[data-copy],[data-get],[data-pv],[data-card],[data-req],[data-again],[data-chpass],[data-fin],.tile[data-view],.box [data-view]');
+    var b = e.target.closest('[data-copy],[data-get],[data-pv],[data-card],[data-req],[data-again],[data-chpass],[data-fin],[data-rozl],.tile[data-view],.box [data-view]');
     if (!b) return;
+    if (b.hasAttribute('data-rozl')) return otworzRozl(b.getAttribute('data-rozl'));
     if (b.hasAttribute('data-copy')) return copy(b);
     if (b.hasAttribute('data-pv')) return podgladKompletu(b, b.getAttribute('data-pv'), T('Komplet dokumentów do umowy') + ' — ' + b.getAttribute('data-pvn'), b.getAttribute('data-pvo'));
     if (b.hasAttribute('data-get')) { var g = b.getAttribute('data-get').split(':'); return pobierz(b, g[0], g[1], g[2] ? +g[2] : undefined); }

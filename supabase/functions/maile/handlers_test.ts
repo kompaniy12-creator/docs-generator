@@ -494,7 +494,7 @@ Deno.test("okresy, filtry i granice dnia w Warszawie", async () => {
   reset(); kadry();
   await wolaj({ action: "lista", p_admin: true, p_dzialy: ["poczta.ksiegowosc"], admin: true });
   const b = zadania.find((z) => z.p.includes("maile_lista"))!.body;
-  assertEquals([b.p_admin, b.p_dzialy], [false, ["kadry.zgloszenia", "kadry.kontrola", "klienci.rozsylki.dziennik"]]);
+  assertEquals([b.p_admin, b.p_dzialy], [false, ["kadry.zgloszenia", "kadry.kontrola", "kadry.rozliczenia", "klienci.rozsylki.dziennik"]]);
   // paging: one row more than a page says that there is a next one
   reset(); admin(); T.maile_wyslane = Array.from({ length: 60 }, (_x, i) => ({ ...T.maile_wyslane[0], id: ID(i + 100) })); T.poczta_wyslane = [];
   const s0 = await wolaj({ action: "lista" }), s1 = await wolaj({ action: "lista", strona: 1 });

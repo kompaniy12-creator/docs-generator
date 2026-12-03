@@ -15,6 +15,7 @@ export const ID = {
   histA: "44444444-0000-4000-8000-000000000001", histAstara: "44444444-0000-4000-8000-000000000002", histApeln: "44444444-0000-4000-8000-000000000003", histB: "44444444-0000-4000-8000-000000000101",
   pakA: "55555555-0000-4000-8000-000000000001", dokA1: "66666666-0000-4000-8000-000000000001", dokA2: "66666666-0000-4000-8000-000000000002",
   zglB: "77777777-0000-4000-8000-000000000101",
+  rozA1: "88888888-0000-4000-8000-000000000001", rozA2: "88888888-0000-4000-8000-000000000002", rozAszkic: "88888888-0000-4000-8000-000000000003", rozB: "88888888-0000-4000-8000-000000000101",
 };
 // a small real PDF (two pages, Helvetica) — the harness shows it in the viewer of the profile
 export function pdfTestowy(tytul: string): Uint8Array {
@@ -103,6 +104,18 @@ export function memStore(now: () => number = () => Date.now()) {
     zgloszenia: [{ id: ID.zglB, created_at: new Date(t - 86400000).toISOString(), konto_id: KONTO_B.id, email: KONTO_B.email, nip: NIP_B, firma: "Inna Firma Testowa Sp. z o.o.", kategoria: "kadry", rodzaj: "pytanie", temat: "Pytanie cudzej firmy", tresc: "Treść cudza",
       zalaczniki: [{ n: 1, nazwa: "cudzy.pdf", mime: "application/pdf", rozmiar: 10, path: `${ID.zglB}/1.pdf`, sha256: "" }], status: "przyjete", status_reczny: false, zadanie_id: null }] as Any[],
     zadania: [] as Any[],
+    // HR billing: an invoiced and an approved month of A, a draft of A (never shown), an approved month of B
+    rozl_miesiace: [
+      { id: ID.rozA1, klient: NIP_A, miesiac: "2026-09-01", status: "zafakturowany", netto: "180.00", vat: "41.40", brutto: "221.40", wfirma_numer: "FV/TEST/9", raport_path: `${NIP_A}/2026-09.html`, notatka: "NOTATKA BIURA", korekta: null },
+      { id: ID.rozA2, klient: NIP_A, miesiac: "2026-10-01", status: "zatwierdzony", netto: "100.00", vat: "23.00", brutto: "123.00", wfirma_numer: null, raport_path: null, notatka: null, korekta: { dodac: 1 } },
+      { id: ID.rozAszkic, klient: NIP_A, miesiac: "2026-11-01", status: "draft", netto: null, vat: null, brutto: null, wfirma_numer: null, raport_path: null },
+      { id: ID.rozB, klient: NIP_B, miesiac: "2026-10-01", status: "zatwierdzony", netto: "50.00", vat: "11.50", brutto: "61.50", wfirma_numer: null, raport_path: `${NIP_B}/2026-10.html` },
+    ] as Any[],
+    rozl_pozycje: [
+      { klient: NIP_A, miesiac: "2026-10-01", usluga: "obsluga", osoba: "Oksana Testowa", ilosc: "1.00", cena_netto: "50.00", netto: "50.00", vat: "11.50", brutto: "61.50", data_zdarzenia: "2026-10-01", opis: "WEWNĘTRZNY POWÓD", wylaczona: false, zmieniona_powod: "TAJNY POWÓD" },
+      { klient: NIP_A, miesiac: "2026-10-01", usluga: "dodatkowe", osoba: null, ilosc: "1.00", cena_netto: "50.00", netto: "50.00", vat: "11.50", brutto: "61.50", data_zdarzenia: null, opis: "Szkolenie BHP wstępne", wylaczona: false },
+      { klient: NIP_A, miesiac: "2026-10-01", usluga: "obsluga", osoba: "Wyłączona Osoba", ilosc: "1.00", cena_netto: "50.00", netto: "50.00", vat: "11.50", brutto: "61.50", data_zdarzenia: null, opis: null, wylaczona: true },
+    ] as Any[],
     log: [] as Any[],
     pliki: new Map<string, Uint8Array>(),
     logowania: { [KONTO_A.id]: [new Date(t - 60000).toISOString(), new Date(t - 3 * 86400000).toISOString()] } as Record<string, string[]>,
@@ -176,6 +189,9 @@ export function memStore(now: () => number = () => Date.now()) {
       if (i < 0) return Promise.resolve(null);
       const [w] = db.wzory.splice(i, 1); return Promise.resolve({ id: w.id, plik_path: w.plik_path });
     },
+    rozliczenia: (nip) => Promise.resolve(db.rozl_miesiace.filter((m) => m.klient === nip && (db.surowe || ["zatwierdzony", "zafakturowany"].includes(m.status)))),
+    rozliczenieMies: (id) => Promise.resolve(db.rozl_miesiace.find((m) => m.id === id) ?? null),
+    rozliczeniePozycje: (klient, miesiac) => Promise.resolve(db.rozl_pozycje.filter((p) => p.klient === klient && p.miesiac === miesiac && !p.wylaczona).map(({ wylaczona: _w, zmieniona_powod: _z, klient: _k, miesiac: _m, ...p }) => p)),
     zadanieAnuluj: (klucz) => { for (const z of db.zadania) if (z.klucz === klucz && ["nowe", "w_toku"].includes(z.status)) z.status = "anulowane"; return Promise.resolve(); },
   };
   return { store: s, db };

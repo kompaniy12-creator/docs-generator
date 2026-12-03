@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<script src="vendor/supabase-2.117.3.js" integrity="sha384-BWcjm9OdFth9TbhCxZPdm+gAOUMAzQy9nmTs12ioXdCcbVnJaPMn+fMUoQCLt60R"></script>
+<script src="supabase-config.js"></script>
+<script src="auth-guard.js"></script>
+<title>Rozliczenia kadr — TD Consulting Group</title>
+<style>
+  :root{--brand-navy:#1B3F7F;--brand-navy-dark:#15315F;--brand-green:#1FA84B;--brand-tint:#EEF3F9;}
+  *,*::before,*::after{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#f6f8fb;color:#111;line-height:1.5}
+  main{max-width:1180px;margin:0 auto;padding:36px 20px 96px}
+  .back{display:inline-block;margin-bottom:14px;font-size:14px;color:#666;text-decoration:none}
+  .brand{text-align:center;margin:0 0 14px}.brand img{height:60px}
+  h1{font-size:23px;font-weight:700;margin:0 0 6px;color:var(--brand-navy);text-align:center}
+  .lead{color:#666;margin:0 auto 20px;font-size:14px;text-align:center;max-width:780px}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin:0 0 18px}
+  .tile{background:#fff;border:1.5px solid #e5e9ef;border-radius:12px;padding:16px;text-align:left;font:inherit;color:inherit}
+  .tile[data-skok]{cursor:pointer}.tile[data-skok]:hover{border-color:var(--brand-navy)}
+  .tile b{display:block;font-size:24px;line-height:1.15;color:var(--brand-navy);white-space:nowrap}
+  .tile span{display:block;font-size:13px;color:#5a6577;margin-top:4px}
+  .tile.amber b{color:#b45309}.tile.green b{color:#166534}
+  .box{background:#fff;border:1px solid #e5e9ef;border-radius:12px;padding:6px 16px 14px}
+  .box h2{font-size:15px;margin:14px 0 4px;color:var(--brand-navy);scroll-margin-top:72px}
+  .box+.box{margin-top:18px}
+  .hint{color:#7a8699;font-size:12.5px;margin:0 0 10px}
+  .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+  .bar input,.bar select{padding:8px 10px;border:1px solid #d4dbe6;border-radius:9px;font:inherit;font-size:14px;background:#fff;color:#1b2434;color-scheme:light}
+  .bar input[type=search]{flex:1 1 200px;max-width:320px}
+  .tablewrap{overflow:auto}
+  table{border-collapse:collapse;width:100%;font-size:13.5px}
+  th,td{padding:9px 10px;border-bottom:1px solid #eef1f6;text-align:left;vertical-align:top}
+  th{color:#5a6577;font-weight:600;font-size:12.5px;white-space:nowrap}
+  td.num{text-align:right;white-space:nowrap}
+  tr.det>td{background:rgba(127,140,160,.06);padding:8px 14px 16px}
+  tr.off td:not(:last-child){opacity:.55}tr.off td:nth-child(-n+5){text-decoration:line-through}
+  table.in{font-size:13px;margin:0 0 6px}
+  h3.grp{font-size:13.5px;margin:12px 0 4px;color:var(--brand-navy)}
+  .acts{display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:nowrap}
+  .pill{display:inline-block;font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:999px;white-space:nowrap}
+  .p-red{background:#fee2e2;color:#991b1b}.p-amber{background:#fef3c7;color:#92400e}.p-ok{background:#dcfce7;color:#166534}.p-grey{background:#eef1f6;color:#5a6577}
+  .empty{text-align:center;color:#888;padding:28px}
+  .mini{font:inherit;font-size:12.5px;font-weight:600;padding:5px 10px;border-radius:8px;border:1px solid #d4dbe6;background:#fff;color:var(--brand-navy);cursor:pointer;white-space:nowrap}
+  .mini:hover{border-color:var(--brand-navy)}.mini.ok{background:var(--brand-green);border-color:var(--brand-green);color:#fff}.mini:disabled{opacity:.6;cursor:default}
+  .mini.del{color:#b91c1c}
+  .sub{color:#7a8699;font-size:12.5px}
+  .warnbox{background:#fef3c7;color:#92400e;border-radius:9px;padding:9px 12px;font-size:13px;margin:0 0 10px}
+  .warnbox ul{margin:6px 0 0;padding-left:18px}
+  .dodaj{margin-top:10px}
+  details.uw{border-bottom:1px solid #eef1f6;padding:8px 0}details.uw summary{cursor:pointer;font-size:13.5px}
+  details.uw ul{margin:4px 0 6px;padding-left:18px;font-size:13px;columns:2 280px}
+  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--brand-navy);color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;z-index:960;max-width:calc(100vw - 32px)}
+  .toast[hidden]{display:none}
+  .modal{position:fixed;inset:0;background:rgba(15,25,45,.45);display:flex;align-items:center;justify-content:center;padding:16px;z-index:950}
+  .modal[hidden]{display:none}
+  .sheet{background:#fff;border-radius:14px;padding:20px;width:100%;max-width:460px;max-height:92vh;overflow:auto}
+  .sheet h3{margin:0 0 2px;font-size:17px;color:var(--brand-navy)}
+  .sheet label{display:block;font-size:13px;font-weight:600;color:#3b4658;margin:12px 0 4px}
+  .sheet input,.sheet select{display:block;width:100%;margin-top:4px;padding:10px 12px;border:1px solid #d4dbe6;border-radius:9px;font:inherit;font-size:15px;background:#fff;color:#1b2434;color-scheme:light}
+  .sheet label.bt{display:flex;align-items:center;gap:8px;margin:10px 0 0;cursor:pointer}
+  .sheet label.bt input{width:auto;margin:0}
+  .sheet .row{display:flex;gap:10px;margin-top:18px}
+  .sheet .row button{flex:1;padding:11px;border-radius:9px;font:inherit;font-weight:600;cursor:pointer;border:1px solid #d4dbe6;background:#fff}
+  .sheet .row .go{background:var(--brand-navy);border-color:var(--brand-navy);color:#fff}
+  @media (max-width:640px){main{padding:20px 16px 96px}.tile b{font-size:20px}.acts{justify-content:flex-start}tr.det>td{padding:6px 4px 12px}}
+</style>
+</head>
+<body>
+<main>
+  <a href="index.html" class="back">← Powrót do portalu</a>
+  <div class="brand"><img src="logo.png" alt="TD Consulting Group" loading="lazy" /></div>
+  <h1>Rozliczenia kadr</h1>
+  <p class="lead">Miesięczne rozliczenie usług kadrowych każdego klienta, liczone z Rejestru: obsługa pracowników, zatrudnienia, umowy o pracę, powiadomienia, oświadczenia i zezwolenia. Sprawdź, zatwierdź, przygotuj szkic faktury w wFirma i raport dla klienta.</p>
+
+  <div class="tiles" id="tiles"><div class="empty">Ładowanie…</div></div>
+
+  <div class="box">
+    <div class="bar">
+      <button type="button" class="mini" id="poprz" aria-label="Poprzedni miesiąc">‹</button>
+      <input type="month" id="mies" aria-label="Miesiąc" />
+      <button type="button" class="mini" id="nast" aria-label="Następny miesiąc">›</button>
+      <input type="search" id="q" placeholder="Szukaj: firma, NIP…" aria-label="Szukaj" />
+      <select id="filtr" aria-label="Filtr">
+        <option value="">wszyscy klienci</option><option value="uwagi">z uwagami</option>
+        <option value="draft">w przygotowaniu</option><option value="zatwierdzony">zatwierdzeni</option><option value="zafakturowany">ze szkicem FV</option>
+      </select>
+      <span class="sub" id="cnt"></span>
+      <button type="button" class="mini" id="przelicz" hidden title="Zwykle niepotrzebne: pozycje liczą się same">Przelicz teraz</button>
+    </div>
+    <div id="info"></div>
+    <div class="tablewrap"><table id="lista" class="rtab"></table></div>
+  </div>
+
+  <div class="box" id="uwagi">
+    <h2>Uwagi do sprawdzenia</h2>
+    <p class="hint">Sprawy, których portal nie rozstrzyga sam — nie są zgadywane ani doliczane. Popraw dane w Rejestrze (pozycje przeliczą się same) albo dodaj / wyłącz pozycję z powodem.</p>
+    <div id="uwagiLista"><div class="empty">Ładowanie…</div></div>
+  </div>
+</main>
+
+<div class="modal" id="dlg" hidden role="dialog" aria-modal="true" aria-labelledby="dlgT">
+  <div class="sheet">
+    <h3 id="dlgT"></h3>
+    <div class="sub" id="dlgO"></div>
+    <div id="dlgF"></div>
+    <div class="sub" id="dlgMsg" style="margin-top:8px;color:#b91c1c"></div>
+    <div class="row"><button type="button" id="dlgNo">Anuluj</button><button type="button" class="go" id="dlgOk">Zapisz</button></div>
+  </div>
+</div>
+<div class="toast" id="msg" hidden role="status"></div>
+<script src="rozliczenia-raport.js?v=2"></script>
+<script src="rozliczenia-kadr.js?v=2"></script>
+</body>
+</html>

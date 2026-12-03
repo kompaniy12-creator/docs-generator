@@ -16,6 +16,10 @@
 //                     { zrodlo: "komplet", id, tryb: "podglad" }   the komplet itself (PDF bytes, inline) for
 //                                        the viewer of the page — logged as "podglad"; index.ts sends Odp.plik as it is
 //   ksiegi            accounting: caretaker, accounts, monthly closing, invoices
+//   rozliczenia       the firm's HR billing: approved or invoiced months with totals (never the partner share,
+//                     staff notes, reasons or checks)
+//   rozliczenie       { id }             one month: the services by worker — logged as "rozliczenie_podglad"
+//   pobierz           { zrodlo: "rozliczenie", id }   the month's report file (HTML) — logged like every download
 //   zgloszenia        the firm's requests to the office with status and reply
 //   zgloszenie_nowe   { kategoria, rodzaj?, temat, tresc, worker_id? } + files (multipart `plik`)
 //   firma             the firm's data as the office has it, register data, accounts with access
@@ -96,6 +100,11 @@ export interface Store {
   // deletes only a client's upload of this NIP that still waits; the deleted row or null
   wzorUsun(id: string, nip: string): Promise<{ id: string; plik_path: string | null } | null>;
   zadanieAnuluj(klucz: string): Promise<void>; // the client withdrew what the task was about
+  // HR billing (function rozliczenia): only approved or invoiced months; { id, klient, miesiac, status, netto, vat, brutto, wfirma_numer, raport_path }
+  rozliczenia(nip: string): Promise<Any[]>;
+  rozliczenieMies(id: string): Promise<Any | null>;
+  // the lines that count (excluded ones never): { usluga, osoba, ilosc, cena_netto, netto, vat, brutto, data_zdarzenia, opis }
+  rozliczeniePozycje(klient: string, miesiac: string): Promise<Any[]>;
 }
 export type Deps = { store: Store; now: () => number };
 
@@ -105,6 +114,19 @@ export const MAX_BODY = MAX_PLIKOW * MAX_PLIK + 64 * 1024;
 const ZGL_NA_DOBE = 10, ZGL_NA_10MIN = 3, ODKRYC_NA_H = 40, POBRAN_NA_H = 120, PODGLADOW_NA_H = 120;
 const MAX_PODGLAD = 25 * 1024 * 1024; // a komplet is a few hundred KB; anything near this is not one
 const BUCKET_ZGL = "klient-zgloszenia";
+const BUCKET_ROZL = "rozliczenia-raporty", ROZL_STATUSY = ["zatwierdzony", "zafakturowany"];
+// the client's words for the billed services (the profile translates them)
+export const ROZL_USLUGI: Record<string, string> = {
+  obsluga: "Obsługa kadrowa pracownika", uop: "Obsługa kadrowa pracownika — umowa o pracę", zatrudnienie: "Zatrudnienie pracownika",
+  powiadomienie: "Powiadomienie urzędu pracy (obywatel Ukrainy)", oswiadczenie: "Oświadczenie o powierzeniu pracy cudzoziemcowi",
+  zezwolenie: "Zezwolenie na pracę (wniosek do wojewody)", dodatkowe: "Usługa dodatkowa",
+};
+const rozlWidoczny = (m: Any, nip: string) => !!m && m.klient === nip && ROZL_STATUSY.includes(m.status);
+const rozlPlik = (p: unknown) => typeof p === "string" && /^[0-9a-f-]{10,36}\/[0-9]{4}-[0-9]{2}\.html$/.test(p);
+function rozlMiesiac(m: Any) {
+  return { id: m.id, miesiac: String(m.miesiac ?? "").slice(0, 7), netto: String(m.netto ?? "0"), vat: String(m.vat ?? "0"), brutto: String(m.brutto ?? "0"),
+    faktura: m.wfirma_numer || null, plik: rozlPlik(m.raport_path) };
+}
 // the office itself — never a private phone or address of a member of staff
 export const BIURO = { nazwa: "TD Consulting Group", telefon: "61 600 68 28", email_kadry: "kadry@td-group.pl", email_ksiegowosc: "ksiegowosc@td-group.pl" };
 // documents from the history of generated documents a client may see: the firm's own papers.
@@ -368,7 +390,7 @@ async function ksiegi(d: Deps, nip: string, kl: { dane: Any | null; baza: Any | 
 }
 
 // ---------------------------------------------------------------- client actions
-const AKCJE = ["start", "pracownicy", "pracownik", "pracownik_pokaz", "dokumenty", "pobierz", "ksiegi", "zgloszenia", "zgloszenie_nowe", "firma", "wzory", "wzor_nowy", "wzor_wycofaj"];
+const AKCJE = ["start", "pracownicy", "pracownik", "pracownik_pokaz", "dokumenty", "pobierz", "ksiegi", "rozliczenia", "rozliczenie", "zgloszenia", "zgloszenie_nowe", "firma", "wzory", "wzor_nowy", "wzor_wycofaj"];
 const POZA = (co: string) => odp(403, { zakres: true, error: `Biuro nie prowadzi dla tej firmy ${co}.` });
 
 export async function klientAkcja(d: Deps, k: Konto, body: Any, pliki: Plik[] = []): Promise<Odp | null> {
@@ -529,6 +551,10 @@ export async function klientAkcja(d: Deps, k: Konto, body: Any, pliki: Plik[] = 
       const u = await d.store.umowa(body.id);
       if (!u || !kl.baza?.id || u.klient !== kl.baza.id || u.status !== "przypisany" || u.shared !== true) return brak();
       bucket = "klienci-umowy"; path = u.path; nazwa = nazwaPliku(u.nazwa ?? "umowa.pdf");
+    } else if (zrodlo === "rozliczenie") {
+      const m = await d.store.rozliczenieMies(body.id);
+      if (!zakres.kadry || !rozlWidoczny(m, nip) || !rozlPlik(m.raport_path)) return brak();
+      bucket = BUCKET_ROZL; path = m.raport_path; nazwa = nazwaPliku(`Rozliczenie_kadry_${String(m.miesiac).slice(0, 7)}.html`);
     } else if (zrodlo === "zgloszenie") {
       const z = await d.store.zgloszenie(body.id);
       const a = z && z.nip === nip ? ((z.zalaczniki ?? []) as Zalacznik[]).find((x) => x.n === Number(body.n)) : null;
@@ -540,6 +566,27 @@ export async function klientAkcja(d: Deps, k: Konto, body: Any, pliki: Plik[] = 
     if (!url) return odp(502, { error: "Nie udało się przygotować pliku." });
     await d.store.log(k, "pobranie", { nip, zrodlo, id: body.id, n: zrodlo === "zgloszenie" ? Number(body.n) : undefined });
     return odp(200, { url, nazwa });
+  }
+
+  if (akcja === "rozliczenia") {
+    if (!zakres.kadry) return POZA("kadr");
+    const l = (await d.store.rozliczenia(nip)).filter((m) => rozlWidoczny(m, nip));
+    return odp(200, { miesiace: l.map(rozlMiesiac).sort((a, b) => b.miesiac.localeCompare(a.miesiac)).slice(0, 24) });
+  }
+  if (akcja === "rozliczenie") {
+    if (!zakres.kadry) return POZA("kadr");
+    if (!uuid(body.id)) return brak("Nie znaleziono rozliczenia.");
+    const m = await d.store.rozliczenieMies(body.id);
+    if (!rozlWidoczny(m, nip)) return brak("Nie znaleziono rozliczenia.");
+    if (k.id && await d.store.countLog(k.id, "rozliczenie_podglad", new Date(d.now() - 3600000).toISOString()) >= PODGLADOW_NA_H) return odp(429, { kod: "limit", error: "Zbyt wiele podglądów w ciągu godziny. Prosimy spróbować później." });
+    const poz = await d.store.rozliczeniePozycje(nip, m.miesiac);
+    await d.store.log(k.id ? k : null, "rozliczenie_podglad", { nip, id: m.id, ...(k.id ? {} : { by: k.email }) });
+    return odp(200, { ...rozlMiesiac(m), pozycje: poz.map((p) => ({
+      usluga: Object.hasOwn(ROZL_USLUGI, p.usluga) ? p.usluga : "dodatkowe", nazwa: ROZL_USLUGI[p.usluga] ?? ROZL_USLUGI.dodatkowe,
+      // only an extra service carries its own description; other notes are the office's
+      opis: p.usluga === "dodatkowe" ? txt(p.opis, 200) : "", osoba: txt(p.osoba, 200), data: isDate(String(p.data_zdarzenia ?? "")) ? p.data_zdarzenia : null,
+      ilosc: String(p.ilosc ?? "1"), cena: String(p.cena_netto ?? "0"), netto: String(p.netto ?? "0"), vat: String(p.vat ?? "0"), brutto: String(p.brutto ?? "0"),
+    })) });
   }
 
   if (akcja === "ksiegi") {
@@ -584,7 +631,7 @@ export async function klientAkcja(d: Deps, k: Konto, body: Any, pliki: Plik[] = 
 }
 
 // ---------------------------------------------------------------- office actions
-const PODGLAD = ["start", "pracownicy", "pracownik", "dokumenty", "ksiegi", "zgloszenia", "firma", "wzory"];
+const PODGLAD = ["start", "pracownicy", "pracownik", "dokumenty", "ksiegi", "rozliczenia", "rozliczenie", "zgloszenia", "firma", "wzory"];
 const maSekcje = (s: Staff, sekcja: string) => s.admin || s.sekcje === null || s.sekcje.includes(sekcja);
 function kategorieStaff(s: Staff): string[] {
   const out: string[] = [];

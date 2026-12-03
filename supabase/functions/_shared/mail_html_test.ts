@@ -7,6 +7,7 @@ import nodemailer from "npm:nodemailer@6.9.14";
 import { esc, h, LOGO_CID, LOGO_ZALACZNIK, ukladMaila } from "./mail_html.ts";
 import { LOGO_PX } from "./mail_logo.ts";
 import { rekord } from "./maile.ts";
+import { mailRaportu } from "../rozliczenia/raport.ts";
 import "../zadania/ksieg-terminy.js";
 import { ostatniaWysylka, SKAN_OBRAZ_MIN, tekstPrzypomnienia, toSkan } from "../zadania/skany.ts";
 
@@ -142,6 +143,7 @@ const PRZYKLADY = (zly: string, firma: string) => ({
   rozsylka: mailRozsylki(`Informacja dla ${firma}`, `Dzień dobry ${zly},\n\nnowe stawki od stycznia: https://zly.example/"><script>alert(1)</script>\nDrugi wiersz\n\n\nPozdrawiamy\nBiuro`),
   logowanie: mailLogowania(LINK, false),
   zaproszenie: mailLogowania(LINK, true),
+  raport: mailRaportu({ firma, miesiac: "2026-11", netto: 38000, vat: 8740, brutto: 46740, faktura: null }),
   strona: mailStrony({ imie: zly, email: "jan@example.com", telefon: "", firma, wiadomosc: `Dzień dobry,\n<b>proszę</b> o wycenę & kontakt.\n\nDziękuję`, wycena: "Księgowość: 500 zł", jezyk: "pl", strona: "/kontakt/" }),
 });
 
@@ -232,6 +234,6 @@ Deno.test("każda funkcja wysyłająca e-mail używa układu (ukladMaila + logo 
     }
   }
   nadawcy.sort();
-  assertEquals(nadawcy, ["klient/index.ts", "komunikacja/core.ts", "poczta/index.ts", "strona/index.ts", "terminy/index.ts", "wyslij-komplet/index.ts", "zadania/index.ts"]);
+  assertEquals(nadawcy, ["klient/index.ts", "komunikacja/core.ts", "poczta/index.ts", "rozliczenia/index.ts", "strona/index.ts", "terminy/index.ts", "wyslij-komplet/index.ts", "zadania/index.ts"]);
   for (const k of Object.keys(BEZ_UKLADU)) assert(nadawcy.includes(k), "nieaktualny wyjątek: " + k);
 });

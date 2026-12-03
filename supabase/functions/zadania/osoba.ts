@@ -17,4 +17,4 @@ export async function osobaZKadr(db: Db, nip: string): Promise<string> {
   return await rpc(db, "portal_pracownik_domyslny", { p_dzial: "kadry" });
 }
 /** Task keys of other functions: the `zadania` run never closes them as its own stale system tasks. */
-export const OBCE_KLUCZE = /^(zamow_praca|wfirma):/;
+export const OBCE_KLUCZE = /^(zamow_praca|wfirma|rozliczenia|rozliczenia-kontrola):/;
