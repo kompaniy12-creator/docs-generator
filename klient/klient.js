@@ -353,12 +353,85 @@
     $('docsRest').innerHTML = h;
   }
   LOADERS.dokumenty = function () {
-    renderDocs();
+    renderDocs(); loadWz();
     if (cache.dokumenty) return;
     var forNip = nip;
     call({ action: 'dokumenty', nip: nip }).then(function (o) { if (nip !== forNip) return; cache.dokumenty = o; if (view === 'dokumenty') renderDocs(); })
       .catch(function (e) { fail($('docsRest'), e, 'dokumenty'); });
   };
+
+  // ---------------- the firm's own templates ----------------
+  // the file goes to the office, which inserts the fields and checks it; until then it can be withdrawn
+  var WZ_MAXB = 10 * 1024 * 1024, wzFile = null;
+  var WZ_ST = { do_przygotowania: ['czeka na przygotowanie przez biuro', 'p-amber'], aktywny: ['aktywny', 'p-ok'], archiwalny: ['archiwalny', 'p-grey'] };
+  function renderWzForm() {
+    $('wzFileName').innerHTML = wzFile ? '<span class="pill p-grey">' + esc(wzFile.name + ' (' + rozmiar(wzFile.size) + ')') + '</span>' + btn('data-wzx', '✕') : '<span class="sub">' + esc(T('nie wybrano pliku')) + '</span>';
+    $('wzSend').disabled = !!podglad;
+  }
+  function renderWz() {
+    var l = cache.wzory, el = $('wzList');
+    if (!l) { el.innerHTML = empty(T('Ładowanie…')); return; }
+    el.innerHTML = l.length ? l.map(function (w) {
+      var st = WZ_ST[w.status] || [w.status, 'p-grey'];
+      var small = [T(w.rodzaj === 'zalacznik' ? 'załącznik do umowy' : 'wzór umowy'), T(w.typ === 'praca' ? 'umowa o pracę' : 'umowa zlecenia'),
+        T(w.zrodlo === 'klient' ? 'przesłany przez Państwa' : 'wzór przygotowany przez biuro'), w.dodano && T('dodano') + ' ' + pl(w.dodano), w.plik].filter(Boolean).join(' · ');
+      return row(esc(w.nazwa), esc(small), pillHtml(st[1], T(st[0])) + (w.mozna_wycofac && !podglad ? btn('data-wzw="' + esc(w.id) + '"', T('Wycofaj')) : ''));
+    }).join('') : empty(T('Nie ma jeszcze wzorów tej firmy. Biuro używa swoich standardowych wzorów.'));
+  }
+  function loadWz() {
+    $('boxWzory').hidden = !S.zakres.kadry;
+    if (!S.zakres.kadry) return;
+    renderWzForm(); renderWz();
+    if (cache.wzory) return;
+    var forNip = nip;
+    call({ action: 'wzory', nip: nip }).then(function (o) { if (nip !== forNip) return; cache.wzory = o.wzory; if (view === 'dokumenty') renderWz(); })
+      .catch(function (e) { fail($('wzList'), e); });
+  }
+  async function wzProblem(f) {
+    if (!/\.(docx|doc|pdf)$/i.test(f.name)) return T('Dozwolone są tylko wzory w formacie DOCX (zalecany), DOC albo PDF.');
+    if (!f.size) return T('Plik jest pusty.');
+    if (f.size > WZ_MAXB) return T('Plik jest za duży — najwyżej 10 MB.');
+    var b = new Uint8Array(await f.slice(0, 8).arrayBuffer());
+    var ok = (b[0] === 0x50 && b[1] === 0x4b) || (b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46) || (b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0);
+    return ok ? '' : T('Dozwolone są tylko wzory w formacie DOCX (zalecany), DOC albo PDF.');
+  }
+  function wzMsg(text, type) { $('wzMsg').innerHTML = text ? '<div class="msg ' + (type || 'ok') + '">' + esc(text) + '</div>' : ''; }
+  $('wzPick').addEventListener('click', function () { $('wzFile').click(); });
+  $('wzFile').addEventListener('change', async function () {
+    var f = this.files[0]; this.value = '';
+    if (!f) return;
+    var p = await wzProblem(f);
+    wzFile = p ? null : f; wzMsg(p, 'err');
+    // the position is the usual name: suggested from the file name when the field is empty
+    if (!p && !$('wzNazwa').value.trim()) $('wzNazwa').value = f.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim().slice(0, 120);
+    renderWzForm();
+  });
+  $('boxWzory').addEventListener('click', async function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    if (b.hasAttribute('data-wzx')) { wzFile = null; renderWzForm(); return; }
+    if (b.hasAttribute('data-wzw')) {
+      var w = (cache.wzory || []).filter(function (x) { return x.id === b.getAttribute('data-wzw'); })[0];
+      if (!w || !confirm(T('Wycofać wzór „{n}”? Plik zostanie usunięty, a biuro nie będzie go przygotowywać.', { n: w.nazwa }))) return;
+      b.disabled = true;
+      try { await call({ action: 'wzor_wycofaj', nip: nip, id: w.id }); wzMsg(T('Wzór „{n}” został wycofany.', { n: w.nazwa })); delete cache.wzory; loadWz(); }
+      catch (err) { b.disabled = false; if (!err.gate) wzMsg(err.message, 'err'); }
+    }
+  });
+  $('wzForm').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    if (podglad) return;
+    var nazwa = $('wzNazwa').value.trim();
+    if (nazwa.length < 2) return wzMsg(T('Wpisz nazwę wzoru, np. stanowisko („Kierowca”) albo „Załącznik nr 2 – klauzula RODO”.'), 'err');
+    if (!wzFile) return wzMsg(T('Dodaj jeden plik ze wzorem.'), 'err');
+    var b = $('wzSend'), old = b.textContent; b.disabled = true; b.textContent = T('Wysyłam…');
+    try {
+      await call({ action: 'wzor_nowy', nip: nip, nazwa: nazwa, typ: $('wzTyp').value, rodzaj: $('wzRodzaj').value, uwagi: $('wzUwagi').value.trim() }, [wzFile]);
+      wzFile = null; $('wzNazwa').value = ''; $('wzUwagi').value = '';
+      wzMsg(T('Wzór został przesłany. Biuro przygotuje go przed użyciem — status widać poniżej.'));
+      delete cache.wzory; loadWz();
+    } catch (err) { if (!err.gate) wzMsg(err.message, 'err'); }
+    b.textContent = old; renderWzForm();
+  });
 
   // ---------------- accounting ----------------
   function nrb(a) { var d = String(a || '').replace(/\D/g, ''); return d.length === 26 ? d.slice(0, 2) + ' ' + d.slice(2).replace(/(\d{4})(?=\d)/g, '$1 ') : a; }

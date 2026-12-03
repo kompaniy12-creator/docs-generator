@@ -174,3 +174,28 @@ test('docxZaDuzy: a zip whose parts unpack past the limit, a file over 10 MB and
   assert.match(K.docxZaDuzy(new TextEncoder().encode('to nie jest zip')), /nieprawidłowy|nie jest prawidłowy/);
   assert.equal(K.docxZaDuzy(zip(100).buffer), '', 'an ArrayBuffer too');
 });
+
+test('client uploads waiting for the office: both contract types counted, file kind, checks before activation', () => {
+  const lista = [
+    { nazwa: 'Kierowca', typ: 'zlecenie', rodzaj: 'umowa', status: 'do_przygotowania' },
+    { nazwa: 'Klauzula RODO', typ: 'praca', rodzaj: 'zalacznik', status: 'do_przygotowania' },
+    { nazwa: 'Magazynier', typ: 'praca', rodzaj: 'umowa', status: 'aktywny' },
+  ];
+  const s = K.opisCzekajacych(lista);
+  assert.match(s, /do przygotowania: 2 —/);
+  assert.match(s, /„Kierowca” \(umowa, umowa zlecenia\)/);
+  assert.match(s, /„Klauzula RODO” \(załącznik, umowa o pracę\)/);
+  assert.doesNotMatch(s, /Magazynier/);
+  assert.equal(K.opisCzekajacych([lista[2]]), '');
+  assert.equal(K.etykietaWzoru(lista[1]), 'Załącznik: Klauzula RODO · umowa o pracę — od klienta, do przygotowania');
+  assert.equal(K.etykietaWzoru(lista[2]), 'Umowa: Magazynier · umowa o pracę');
+  assert.equal(K.plikRodzaj('1234567890/00000000-0000-4000-8000-000000000001.docx'), 'docx');
+  assert.equal(K.plikRodzaj('1234567890/00000000-0000-4000-8000-000000000001.DOC'), 'doc');
+  assert.equal(K.plikRodzaj('1234567890/x.pdf'), 'pdf');
+  assert.equal(K.plikRodzaj(null), '');
+  assert.equal(K.plikRodzaj('1234567890/x.docx.exe'), '');
+  assert.deepEqual(K.uwagiAktywacji('Zleceniobiorca: {{imie_nazwisko}}, PESEL {{pesel}}'), []);
+  const u = K.uwagiAktywacji('Zleceniobiorca: ______________ {{foo}}');
+  assert.equal(u.length, 2); assert.match(u[0], /\{\{foo\}\}/); assert.match(u[1], /1 niewypełnione/);
+  assert.match(K.uwagiAktywacji('Umowa bez pól.')[0], /nie ma żadnego pola/);
+});

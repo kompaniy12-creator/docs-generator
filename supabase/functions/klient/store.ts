@@ -205,4 +205,28 @@ export const store: Store = {
     return z?.link || null;
   },
   async obiektFlagi(zrodlo, id) { return (await miekko(`${FLAGI[zrodlo].zrodlo}?id=eq.${id}&select=id`)).length === 1; },
+  // klient_wzory: the text (tresc) is never selected here
+  async wzory(nip) {
+    return await rows(`klient_wzory?nip=eq.${nip}&select=id,nip,typ,rodzaj,nazwa,zrodlo,status,plik_nazwa,created_at,updated_at&order=created_at.desc&limit=300`);
+  },
+  async wzor(id) { return (await rows(`klient_wzory?id=eq.${id}&select=id,nip,typ,rodzaj,nazwa,zrodlo,status,plik_path`))[0] ?? null; },
+  async wzorInsert(row) {
+    const r = await db("klient_wzory", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(row) });
+    if (r.ok) { await r.body?.cancel(); return "ok"; }
+    const t = await r.text().catch(() => "");
+    // the unique name per firm, type and kind (klient_wzory_nazwa_uq)
+    if (r.status === 409 || /23505/.test(t)) return "duplikat";
+    console.error("wzor", r.status, t.slice(0, 200));
+    return "blad";
+  },
+  async wzorUsun(id, nip) {
+    return (await rows(`klient_wzory?id=eq.${id}&nip=eq.${nip}&zrodlo=eq.klient&status=eq.do_przygotowania&select=id,plik_path`, { method: "DELETE", headers: { Prefer: "return=representation" } }))[0] ?? null;
+  },
+  async zadanieAnuluj(klucz) {
+    // only the status: comments staff may have added stay as they are
+    await rows(`portal_zadania?klucz=eq.${e(klucz)}&status=in.(nowe,w_toku)`, {
+      method: "PATCH", headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({ status: "anulowane", done_at: new Date().toISOString(), done_by: "klient" }),
+    });
+  },
 };

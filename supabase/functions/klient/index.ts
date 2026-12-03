@@ -26,8 +26,8 @@
 //   POST { action: "zaproszenie", id, wyslij }   wyslij=true: e-mail with the link;
 //                                                wyslij=false: returns the link to copy
 // Stage 2 (start screen, workers, documents, accounting, requests, firm data; office actions
-// biuro_*) lives in portal.ts — the contract is described there. Files come only with
-// zgloszenie_nowe, as multipart/form-data (fields + up to 3 x `plik`).
+// biuro_*) lives in portal.ts — the contract is described there; the firm's own templates in wzory.ts.
+// Files come only with zgloszenie_nowe (up to 3 x `plik`) and wzor_nowy (1 x `plik`), as multipart/form-data.
 
 import { BIURO_AKCJE, biuroAkcja, klientAkcja, MAX_BODY, MAX_PLIKOW, okSciezka, type Plik, type Staff } from "./portal.ts";
 import { store } from "./store.ts";
@@ -333,7 +333,7 @@ Deno.serve(zCzasem(async (req) => {
         else if (key === "plik" && pliki.length <= MAX_PLIKOW) pliki.push({ nazwa: v.name || "plik", typ: v.type || "", bytes: new Uint8Array(await v.arrayBuffer()) });
       }
     } catch (e) { return (e as Error)?.message === "rozmiar" ? zaDuze() : json({ error: "Nieprawidłowe dane formularza." }, 400, origin); }
-    if (body.action !== "zgloszenie_nowe") return json({ error: "Nieznana akcja." }, 400, origin);
+    if (body.action !== "zgloszenie_nowe" && body.action !== "wzor_nowy") return json({ error: "Nieznana akcja." }, 400, origin);
   } else {
     try { body = await req.json(); } catch { return json({ error: "Nieprawidłowy JSON." }, 400, origin); }
     if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Nieprawidłowy JSON." }, 400, origin);

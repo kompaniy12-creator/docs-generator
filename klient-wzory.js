@@ -360,9 +360,36 @@
     return out;
   }
 
+  // ---- client uploads waiting in the editor (zrodlo 'klient', status 'do_przygotowania') ----
+  /** The stored original's kind from its path ("<nip>/<id>.pdf"): 'docx' / 'doc' / 'pdf' / '' */
+  function plikRodzaj(path) { var m = /\.(docx|doc|pdf)$/i.exec(String(path || '')); return m ? m[1].toLowerCase() : ''; }
+  function nazwaTypu(typ) { return typ === 'praca' ? 'umowa o pracę' : 'umowa zlecenia'; }
+  /** One line of the editor's list: kind, name, contract type, and whether it waits for the office */
+  function etykietaWzoru(w) {
+    return (w.rodzaj === 'zalacznik' ? 'Załącznik: ' : 'Umowa: ') + w.nazwa + ' · ' + nazwaTypu(w.typ)
+      + (w.status === 'do_przygotowania' ? ' — od klienta, do przygotowania' : '');
+  }
+  /** The firm's client templates waiting for the office, of every contract type -> '' or a sentence */
+  function opisCzekajacych(lista) {
+    var cz = (lista || []).filter(function (w) { return w.status === 'do_przygotowania'; });
+    if (!cz.length) return '';
+    return 'Wzory od klienta do przygotowania: ' + cz.length + ' — ' + cz.map(function (w) {
+      return '„' + w.nazwa + '” (' + (w.rodzaj === 'zalacznik' ? 'załącznik' : 'umowa') + ', ' + nazwaTypu(w.typ) + ')';
+    }).join(', ') + '; otwórz „Wzory firmy…”.';
+  }
+  /** What to confirm before a client's template comes into use: unknown fields, blanks, no field at all */
+  function uwagiAktywacji(tekst) {
+    var s = sprawdz(tekst), out = [];
+    if (!/\{\{\s*[^}]*?\s*\}\}/.test(String(tekst || ''))) out.push('wzór nie ma żadnego pola {{…}} — dane pracownika nie zostaną wstawione');
+    if (s.nieznane.length) out.push('nieznane pola: ' + s.nieznane.map(function (k) { return '{{' + k + '}}'; }).join(', '));
+    if (s.luki.length) out.push(s.luki.length + ' niewypełnione miejsce(a), np. „' + s.luki[0] + '”');
+    return out;
+  }
+
   var api = {
     POLA: POLA, mammothOpcje: mammothOpcje, docxZaDuzy: docxZaDuzy, htmlNaWzor: htmlNaWzor, zaproponujPola: zaproponujPola, sprawdz: sprawdz,
     wykryjStawke: wykryjStawke, konfliktStawki: konfliktStawki, normalizuj: normalizuj, dopasuj: dopasuj,
+    plikRodzaj: plikRodzaj, nazwaTypu: nazwaTypu, etykietaWzoru: etykietaWzoru, opisCzekajacych: opisCzekajacych, uwagiAktywacji: uwagiAktywacji,
     nazwaZPliku: nazwaZPliku, parsujLinie: parsujLinie, pogrubienia: pogrubienia, maPogrubienie: maPogrubienie, bezPogrubien: bezPogrubien,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

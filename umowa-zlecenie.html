@@ -338,12 +338,14 @@
       </div>
       <button type="button" id="tplToggle" class="add-btn" style="margin:0" data-upr="kadry.komplet.szablony">Wzory firmy…</button>
       <div id="tplBox" hidden style="margin-top:12px">
-        <p class="hint" style="margin:0 0 8px">Wzory firmy (NIP) dla wybranego rodzaju umowy: umowy dla stanowisk i załączniki dodawane do każdego kompletu tej firmy. Wczytaj plik DOCX klienta — nagłówki, punkty, pogrubienia i podpisy zostaną zachowane, a typowe puste miejsca (imię i nazwisko, PESEL, dokument, adres, numer, data, telefon, e-mail) zamienione na pola <code>{{…}}</code>. Sprawdź je przed zapisaniem.
+        <p class="hint" style="margin:0 0 8px">Wzory firmy (NIP) obu rodzajów umowy (rodzaj umowy wzoru wybierasz w edytorze): umowy dla stanowisk i załączniki dodawane do każdego kompletu tej firmy. Wczytaj plik DOCX klienta — nagłówki, punkty, pogrubienia i podpisy zostaną zachowane, a typowe puste miejsca (imię i nazwisko, PESEL, dokument, adres, numer, data, telefon, e-mail) zamienione na pola <code>{{…}}</code>. Sprawdź je przed zapisaniem.
           Formatowanie: <code># Tytuł</code>, <code>## Nagłówek</code>, <code>### Nagłówek z lewej</code>, <code>^ wyśrodkowany</code>, <code>1. punkt</code>, <code>- wypunktowanie</code>, <code>**pogrubienie**</code>, <code>[podpisy: Zleceniodawca | Zleceniobiorca]</code>, <code>[podpis prawy: podpis zleceniobiorcy]</code>, <code>[nowa strona]</code>, <code>{{do_wpisania}}</code> (miejsce celowo puste).</p>
+        <div class="field"><label for="tplEdit">Wzór do edycji</label><select id="tplEdit"><option value="">— nowy wzór —</option></select></div>
         <div class="row">
-          <div class="field"><label for="tplEdit">Wzór do edycji</label><select id="tplEdit"><option value="">— nowy wzór —</option></select></div>
+          <div class="field"><label for="tplTypW">Rodzaj umowy</label><select id="tplTypW"><option value="zlecenie">Umowa zlecenia</option><option value="praca">Umowa o pracę</option></select></div>
           <div class="field"><label for="tplRodzaj">Rodzaj</label><select id="tplRodzaj"><option value="umowa">Umowa (dla stanowiska)</option><option value="zalacznik">Załącznik do każdej umowy firmy</option></select></div>
         </div>
+        <p class="hint" id="tplKlientUwagi" hidden style="margin:0 0 8px;white-space:pre-wrap"></p>
         <div class="row three">
           <div class="field"><label for="tplNazwa">Nazwa</label><input id="tplNazwa" type="text" maxlength="120" placeholder="np. Kierowca" /></div>
           <div class="field"><label for="tplSlowa">Inne nazwy stanowiska <span class="opt">(po przecinku)</span></label><input id="tplSlowa" type="text" placeholder="np. kierowca kat. B, dostawca" /></div>
@@ -366,10 +368,11 @@
           <button type="button" id="tplStd" class="add-btn" style="margin:0">Wstaw wzór standardowy</button>
           <label class="add-btn" style="margin:0;cursor:pointer">Wczytaj z pliku (DOCX / TXT)<input type="file" id="tplFile" accept=".docx,.txt" hidden /></label>
           <button type="button" id="tplZPliku" class="add-btn" style="margin:0" hidden>Wczytaj plik klienta</button>
-          <button type="button" id="tplOryginal" class="add-btn" style="margin:0" hidden>Plik oryginalny (DOCX)</button>
+          <button type="button" id="tplOryginal" class="add-btn" style="margin:0" hidden>Plik oryginalny</button>
           <button type="button" id="tplSave" class="add-btn" style="margin:0" data-upr="kadry.komplet.szablony">💾 Zapisz wzór</button>
           <button type="button" id="tplDel" class="add-btn" style="margin:0;color:#b91c1c" data-upr="kadry.komplet.szablony">Usuń wzór</button>
         </div>
+        <p class="hint" id="tplPlikInfo" hidden></p>
         <p class="hint" id="tplMsg" role="status"></p>
       </div>
     </fieldset>
@@ -451,8 +454,8 @@
 <script src="workers.js?v=2"></script>
 <script src="wfirma.js"></script>
 <script src="zatrudnienie-zapis.js?v=1"></script>
-<script src="klient-wzory.js?v=1"></script>
-<script src="umowa-zlecenie.js?v=8"></script>
+<script src="klient-wzory.js?v=2"></script>
+<script src="umowa-zlecenie.js?v=9"></script>
 <script src="komplet-dokumenty.js?v=1"></script>
 <script src="podpisy-wyslij.js?v=3"></script>
 <script>window.AUTOSAVE = { key: 'umowa-zlecenie', form: '#form' };</script>

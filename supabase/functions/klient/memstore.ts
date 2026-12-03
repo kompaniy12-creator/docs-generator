@@ -92,6 +92,12 @@ export function memStore(now: () => number = () => Date.now()) {
     uploadOk: true,
     tg: [] as Any[], tgLink: "https://t.me/przykladowy_bot?start=TESTtoken1234567890" as string | null,
     surowe: false, // true: the store "forgets" the status filter — the handlers must still refuse
+    wzory: [
+      { id: "99999999-0000-4000-8000-000000000001", nip: NIP_A, typ: "zlecenie", rodzaj: "umowa", nazwa: "Magazynier", tresc: "TAJNA TREŚĆ WZORU A", zrodlo: "biuro", status: "aktywny", plik_path: null, plik_nazwa: null, klient_konto_id: null, created_at: new Date(t - 30 * 86400000).toISOString(), updated_at: new Date(t - 30 * 86400000).toISOString() },
+      { id: "99999999-0000-4000-8000-000000000002", nip: NIP_A, typ: "zlecenie", rodzaj: "umowa", nazwa: "Stary wzór biura", tresc: "x", zrodlo: "biuro", status: "archiwalny", plik_path: null, plik_nazwa: null, klient_konto_id: null, created_at: new Date(t - 90 * 86400000).toISOString(), updated_at: new Date(t - 60 * 86400000).toISOString() },
+      { id: "99999999-0000-4000-8000-000000000003", nip: NIP_A, typ: "zlecenie", rodzaj: "zalacznik", nazwa: "Klauzula RODO firmy", tresc: "treść", zrodlo: "klient", status: "aktywny", plik_path: `${NIP_A}/99999999-0000-4000-8000-000000000003.docx`, plik_nazwa: "rodo.docx", klient_konto_id: KONTO_A.id, created_at: new Date(t - 20 * 86400000).toISOString(), updated_at: new Date(t - 10 * 86400000).toISOString() },
+      { id: "99999999-0000-4000-8000-000000000101", nip: NIP_B, typ: "zlecenie", rodzaj: "umowa", nazwa: "Cudzy wzór", tresc: "TAJNA TREŚĆ B", zrodlo: "klient", status: "do_przygotowania", plik_path: `${NIP_B}/99999999-0000-4000-8000-000000000101.docx`, plik_nazwa: "cudzy.docx", klient_konto_id: KONTO_B.id, created_at: new Date(t - 86400000).toISOString(), updated_at: new Date(t - 86400000).toISOString() },
+    ] as Any[],
   };
   const s: Store = {
     klient: (nip) => Promise.resolve(db.klienci[nip] ?? { dane: null, baza: null }),
@@ -132,6 +138,21 @@ export function memStore(now: () => number = () => Date.now()) {
     obiektFlagi: (zr, id) => Promise.resolve((zr === "akta" ? db.akta : zr === "umowa" ? db.umowy : db.historia).some((x) => x.id === id)),
     ustawienia: () => Promise.resolve({ ...db.ust }),
     ustawieniaZapisz: (u) => { db.ust = { ...u }; return Promise.resolve(true); },
+    // as store.ts: no text in the list; the unique name and the conditional delete as in the database
+    wzory: (nip) => Promise.resolve(db.wzory.filter((w) => w.nip === nip).map(({ tresc: _t, plik_path: _p, klient_konto_id: _k, ...w }) => w)),
+    wzor: (id) => { const w = db.wzory.find((x) => x.id === id); if (!w) return Promise.resolve(null); const { tresc: _t, ...r } = w; return Promise.resolve(r); },
+    wzorInsert: (row) => {
+      const key = (w: Any) => [w.nip, w.typ, w.rodzaj, String(w.nazwa).trim().toLowerCase()].join("|");
+      if (db.wzory.some((w) => w.status !== "archiwalny" && key(w) === key(row))) return Promise.resolve("duplikat");
+      const ts = new Date(now()).toISOString();
+      db.wzory.push({ created_at: ts, updated_at: ts, ...row }); return Promise.resolve("ok");
+    },
+    wzorUsun: (id, nip) => {
+      const i = db.wzory.findIndex((w) => w.id === id && w.nip === nip && w.zrodlo === "klient" && w.status === "do_przygotowania");
+      if (i < 0) return Promise.resolve(null);
+      const [w] = db.wzory.splice(i, 1); return Promise.resolve({ id: w.id, plik_path: w.plik_path });
+    },
+    zadanieAnuluj: (klucz) => { for (const z of db.zadania) if (z.klucz === klucz && ["nowe", "w_toku"].includes(z.status)) z.status = "anulowane"; return Promise.resolve(); },
   };
   return { store: s, db };
 }

@@ -197,7 +197,10 @@ function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
 // sentence shown when it is not
 function uprMoze(k) { return !window.PortalUpr || window.PortalUpr.moze(k); }
 function uprKom(k) { return window.PortalUpr ? window.PortalUpr.komunikat(k) : 'Ta funkcja jest wyłączona dla Twojego konta.'; }
-const aktywne = (rodzaj) => umowaTpl.wszystkie.filter((w) => w.status === 'aktywny' && w.rodzaj === rodzaj);
+// umowaTpl.wszystkie holds the firm's templates of both contract types (the editor and the waiting client uploads
+// need all of them); the komplet uses those of the type chosen in the form
+const tegoTypu = () => umowaTpl.wszystkie.filter((w) => w.typ === tplTyp());
+const aktywne = (rodzaj) => tegoTypu().filter((w) => w.status === 'aktywny' && w.rodzaj === rodzaj);
 const wybranyWzor = () => aktywne('umowa').filter((w) => w.id === umowaTpl.wybor)[0] || null;
 const wybraneZal = () => aktywne('zalacznik').filter((w) => umowaTpl.zal[w.id]);
 // the submit handler awaits .pending, so an auto-generated packet never races the lookup
@@ -209,8 +212,8 @@ async function fetchUmowaTpl() {
   umowaTpl.key = key; umowaTpl.wszystkie = []; umowaTpl.custom = ''; umowaTpl.blad = '';
   if (nip.length === 10 && window.sb) {
     const r = await window.sb.from('klient_wzory')
-      .select('id,rodzaj,nazwa,slowa,tresc,domyslny,zaznaczony,zastepuje,stawka,kolejnosc,zrodlo,status,plik_path,plik_nazwa,updated_at')
-      .eq('nip', nip).eq('typ', typ).neq('status', 'archiwalny').order('kolejnosc').order('nazwa');
+      .select('id,typ,rodzaj,nazwa,slowa,tresc,domyslny,zaznaczony,zastepuje,stawka,kolejnosc,zrodlo,status,plik_path,plik_nazwa,uwagi,updated_at')
+      .eq('nip', nip).neq('status', 'archiwalny').order('kolejnosc').order('nazwa');
     if (umowaTpl.key !== key) return; // NIP / type changed while loading
     if (r.error) umowaTpl.blad = r.error.message;
     umowaTpl.wszystkie = r.error ? [] : r.data || [];
@@ -229,9 +232,9 @@ function tplOpis() {
   if (nip.length !== 10) return 'Wzór umowy: standardowy TD (podaj NIP firmy, aby użyć wzorów klienta).';
   if (umowaTpl.blad) return 'Nie udało się sprawdzić wzorów klienta: ' + umowaTpl.blad + ' — bez ponownego wczytania (zmień NIP lub odśwież stronę) zostanie użyty wzór standardowy TD.';
   const umowy = aktywne('umowa'), w = wybranyWzor(), stan = uStan.value.trim();
-  const czeka = umowaTpl.wszystkie.filter((x) => x.status === 'do_przygotowania').length;
+  const czeka = KW.opisCzekajacych(umowaTpl.wszystkie);
   let s;
-  if (!umowaTpl.wszystkie.length) s = 'Wzór umowy: standardowy TD — ta firma nie ma własnych wzorów.';
+  if (!tegoTypu().length) s = 'Wzór umowy: standardowy TD — ta firma nie ma własnych wzorów.';
   else if (w) {
     const jak = umowaTpl.reczny ? 'wybrany ręcznie' : KW.normalizuj(stan) && KW.dopasuj([Object.assign({}, w, { domyslny: false })], stan) ? 'dobrany do stanowiska „' + stan + '”' : 'domyślny wzór firmy';
     s = 'Wzór umowy: „' + w.nazwa + '” (wzór firmy, ' + jak + ').';
@@ -239,7 +242,7 @@ function tplOpis() {
   else s = 'Wzór umowy: standardowy TD.';
   const zal = wybraneZal();
   if (zal.length) s += ' Załączniki firmy: ' + zal.map((z) => '„' + z.nazwa + '”').join(', ') + '.';
-  if (czeka) s += ' Wzory od klienta do przygotowania: ' + czeka + '.';
+  if (czeka) s += ' ' + czeka;
   return s;
 }
 function renderTplPick() {
@@ -257,7 +260,7 @@ tplWybor.addEventListener('change', () => { umowaTpl.wybor = tplWybor.value; umo
 tplZal.addEventListener('change', (e) => { const id = e.target.getAttribute('data-zal'); if (id) { umowaTpl.zal[id] = e.target.checked; renderTplPick(); } });
 uStan.addEventListener('change', () => { if (!umowaTpl.reczny) { wybierzAuto(); renderTplPick(); } });
 zNip.addEventListener('change', loadUmowaTpl);
-uTyp.addEventListener('change', loadUmowaTpl);
+uTyp.addEventListener('change', () => { if (!edytowany()) tplF('tplTypW').value = tplTyp(); loadUmowaTpl(); });
 // a firm attachment may replace a standard document of the komplet (its own RODO clause): that document is
 // unticked while the attachment is ticked — unless the person changed the box by hand
 const zastTouched = {};
@@ -310,20 +313,29 @@ document.getElementById('tplToggle').addEventListener('click', () => { tplBox.hi
 function renderTplEdit() {
   const id = tplEdit.value;
   tplEdit.innerHTML = '<option value="">— nowy wzór —</option>' + umowaTpl.wszystkie.map((w) => '<option value="' + esc(w.id) + '">'
-    + esc((w.rodzaj === 'zalacznik' ? 'Załącznik: ' : 'Umowa: ') + w.nazwa) + (w.status === 'do_przygotowania' ? ' — od klienta, do przygotowania' : '') + '</option>').join('');
+    + esc(KW.etykietaWzoru(w)) + '</option>').join('');
   tplEdit.value = umowaTpl.wszystkie.some((w) => w.id === id) ? id : '';
   if (tplEdit.value !== id) wczytajDoEdycji();
 }
 function edytowany() { return umowaTpl.wszystkie.filter((w) => w.id === tplEdit.value)[0] || null; }
 function wczytajDoEdycji() {
-  const w = edytowany() || { rodzaj: 'umowa', nazwa: '', slowa: [], tresc: '', domyslny: false, zaznaczony: true, zastepuje: [], stawka: '' };
-  tplF('tplNazwa').value = w.nazwa; tplF('tplRodzaj').value = w.rodzaj; tplF('tplSlowa').value = (w.slowa || []).join(', ');
+  const w = edytowany() || { typ: tplTyp(), rodzaj: 'umowa', nazwa: '', slowa: [], tresc: '', domyslny: false, zaznaczony: true, zastepuje: [], stawka: '' };
+  tplF('tplNazwa').value = w.nazwa; tplF('tplTypW').value = w.typ === 'praca' ? 'praca' : 'zlecenie'; tplF('tplRodzaj').value = w.rodzaj; tplF('tplSlowa').value = (w.slowa || []).join(', ');
   tplF('tplStawka').value = w.stawka || ''; tplF('tplDomyslny').checked = !!w.domyslny; tplF('tplZaznaczony').checked = w.zaznaczony !== false;
   tplF('tplZastRodo').checked = (w.zastepuje || []).indexOf('rodo') >= 0; tplText.value = w.tresc || '';
+  // the client's original: only a DOCX can be imported, a DOC / PDF is opened and retyped
+  const rp = KW.plikRodzaj(w.plik_path), docx = rp === 'docx';
   tplF('tplOryginal').hidden = !w.plik_path;
-  tplF('tplZPliku').hidden = !(w.plik_path && !w.tresc);
+  tplF('tplOryginal').textContent = 'Plik oryginalny' + (rp ? ' (' + rp.toUpperCase() + ')' : '');
+  tplF('tplZPliku').hidden = !(w.plik_path && docx && !w.tresc);
+  tplF('tplPlikInfo').hidden = !(w.plik_path && rp && !docx && !w.tresc);
+  tplF('tplPlikInfo').textContent = rp && !docx ? 'Plik ' + rp.toUpperCase() + ' — otwórz oryginał i przepisz treść albo poproś klienta o DOCX.' : '';
+  // the client's note: their own text, shown as text only
+  const uw = w.zrodlo === 'klient' ? String(w.uwagi || '').trim() : '';
+  tplF('tplKlientUwagi').hidden = !uw;
+  tplF('tplKlientUwagi').textContent = uw ? 'Uwagi klienta: ' + uw : '';
   tplPlik = null; syncRodzaj(); sprawdzEdytor();
-  tplShow(w.status === 'do_przygotowania' ? 'Wzór przesłany przez klienta: wczytaj jego plik, sprawdź pola {{…}} i zapisz — dopiero wtedy będzie używany.' : '');
+  tplShow(w.status === 'do_przygotowania' ? 'Wzór przesłany przez klienta: ' + (docx ? 'wczytaj jego plik' : 'otwórz oryginał i przepisz treść') + ', sprawdź pola {{…}} i zapisz — dopiero wtedy będzie używany.' : '');
 }
 function syncRodzaj() {
   const zal = tplF('tplRodzaj').value === 'zalacznik';
@@ -340,7 +352,7 @@ function sprawdzEdytor() {
 tplText.addEventListener('input', sprawdzEdytor);
 document.getElementById('tplStd').addEventListener('click', () => {
   if (tplText.value.trim() && !confirm('Zastąpić treść w edytorze wzorem standardowym?')) return;
-  tplText.value = UMOWA_STANDARD[tplTyp()]; sprawdzEdytor();
+  tplText.value = UMOWA_STANDARD[tplF('tplTypW').value === 'praca' ? 'praca' : 'zlecenie']; sprawdzEdytor();
 });
 // DOCX -> markup (headings, points, bold, signatures kept) -> fields proposed for the usual blanks
 async function wczytajDocx(buf, nazwaPliku) {
@@ -368,7 +380,7 @@ document.getElementById('tplFile').addEventListener('change', async (e) => {
 });
 // a client's upload waiting for preparation: its stored DOCX goes through the same import
 document.getElementById('tplZPliku').addEventListener('click', async () => {
-  const w = edytowany(); if (!w || !w.plik_path) return;
+  const w = edytowany(); if (!w || !w.plik_path || KW.plikRodzaj(w.plik_path) !== 'docx') return;
   try {
     const r = await window.sb.storage.from('klient-wzory').download(w.plik_path);
     if (r.error) throw r.error;
@@ -377,7 +389,7 @@ document.getElementById('tplZPliku').addEventListener('click', async () => {
 });
 document.getElementById('tplOryginal').addEventListener('click', async () => {
   const w = edytowany(); if (!w || !w.plik_path) return;
-  const r = await window.sb.storage.from('klient-wzory').createSignedUrl(w.plik_path, 300, { download: w.plik_nazwa || true });
+  const r = await window.sb.storage.from('klient-wzory').createSignedUrl(w.plik_path, 60, { download: w.plik_nazwa || true });
   if (r.error) return tplShow('Nie udało się pobrać pliku: ' + r.error.message);
   window.open(r.data.signedUrl, '_blank', 'noopener');
 });
@@ -389,16 +401,23 @@ document.getElementById('tplFields').addEventListener('click', (e) => {
   sprawdzEdytor();
 });
 document.getElementById('tplSave').addEventListener('click', async () => {
-  const nip = tplNip(), typ = tplTyp(), tresc = tplText.value.trim(), nazwa = tplF('tplNazwa').value.trim(), rodzaj = tplF('tplRodzaj').value;
+  const nip = tplNip(), typ = tplF('tplTypW').value === 'praca' ? 'praca' : 'zlecenie', tresc = tplText.value.trim(), nazwa = tplF('tplNazwa').value.trim(), rodzaj = tplF('tplRodzaj').value;
   if (nip.length !== 10) return tplShow('Podaj 10-cyfrowy NIP firmy, aby zapisać jej wzór.');
   if (!nazwa) return tplShow('Podaj nazwę wzoru, np. stanowisko („Kierowca”) albo „Załącznik nr 2 – Klauzula RODO”.');
   if (!tresc) return tplShow('Wzór jest pusty.');
   if (!uprMoze('kadry.komplet.szablony')) return tplShow(uprKom('kadry.komplet.szablony'));
-  const s = KW.sprawdz(tresc);
-  if (s.nieznane.length && !confirm('Wzór ma nieznane pola: ' + s.nieznane.map((k) => '{{' + k + '}}').join(', ') + '. Zapisać mimo to?')) return;
   const stary = edytowany(), id = stary ? stary.id : crypto.randomUUID();
+  // a client's upload comes into use only with this save: every check is confirmed first
+  const aktywacja = !!stary && stary.status === 'do_przygotowania';
+  if (aktywacja) {
+    const uw = KW.uwagiAktywacji(tresc);
+    if (uw.length && !confirm('Wzór klienta zostanie aktywowany i używany w kompletach, ale:\n– ' + uw.join('\n– ') + '\n\nAktywować mimo to?')) return;
+  } else {
+    const s = KW.sprawdz(tresc);
+    if (s.nieznane.length && !confirm('Wzór ma nieznane pola: ' + s.nieznane.map((k) => '{{' + k + '}}').join(', ') + '. Zapisać mimo to?')) return;
+  }
   const row = {
-    nazwa, rodzaj, tresc, status: 'aktywny', stawka: tplF('tplStawka').value.trim() || null,
+    typ, nazwa, rodzaj, tresc, status: 'aktywny', stawka: tplF('tplStawka').value.trim() || null,
     slowa: tplF('tplSlowa').value.split(',').map((x) => x.trim()).filter(Boolean),
     domyslny: rodzaj === 'umowa' && tplF('tplDomyslny').checked, zaznaczony: tplF('tplZaznaczony').checked,
     zastepuje: rodzaj === 'zalacznik' && tplF('tplZastRodo').checked ? ['rodo'] : [],
@@ -412,16 +431,23 @@ document.getElementById('tplSave').addEventListener('click', async () => {
     : await window.sb.from('klient_wzory').insert(Object.assign({ id, nip, typ, zrodlo: 'biuro' }, row));
   if (r.error) return tplShow('Błąd zapisu: ' + (/duplicate|unique/i.test(r.error.message) ? 'ta firma ma już wzór o tej nazwie.' : r.error.message));
   let uwaga = '';
+  if (aktywacja) { // the HR officer's task "Wzór klienta do przygotowania" (klient function) is done
+    const rz = await window.sb.from('portal_zadania').update({ status: 'zrobione' }).eq('klucz', 'klient-wzor:' + id).in('status', ['nowe', 'w_toku']);
+    if (rz.error) uwaga += ' (Nie udało się zamknąć zadania: ' + rz.error.message + ')';
+    else if (window.PortalShell && window.PortalShell.refreshTasks) window.PortalShell.refreshTasks();
+  }
+  // the client's own original stays as they sent it; a DOCX read here is kept for the office's templates only
+  if (tplPlik && stary && stary.zrodlo === 'klient' && stary.plik_path) tplPlik = null;
   if (tplPlik) { // the client's own file, kept so anybody can compare the template with it
     const path = nip + '/' + id + '.docx';
     const up = await window.sb.storage.from('klient-wzory').upload(path, tplPlik, { upsert: true, contentType: tplPlik.type || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
     const r2 = up.error ? up : await window.sb.from('klient_wzory').update({ plik_path: path, plik_nazwa: tplPlik.name }).eq('id', id);
-    if (r2.error) uwaga = ' (Plik DOCX nie został zachowany: ' + r2.error.message + ')';
+    if (r2.error) uwaga += ' (Plik DOCX nie został zachowany: ' + r2.error.message + ')';
   }
   tplPlik = null;
   await loadUmowaTpl();
   tplEdit.value = id; wczytajDoEdycji();
-  tplShow('Zapisano wzór „' + nazwa + '”.' + uwaga);
+  tplShow('Zapisano wzór „' + nazwa + '”' + (aktywacja ? ' — wzór klienta jest aktywny.' : '.') + uwaga);
 });
 document.getElementById('tplDel').addEventListener('click', async () => {
   const w = edytowany();
@@ -430,6 +456,10 @@ document.getElementById('tplDel').addEventListener('click', async () => {
   if (!confirm('Usunąć wzór „' + w.nazwa + '” z listy tej firmy? (Zostaje w archiwum bazy.)')) return;
   const r = await window.sb.from('klient_wzory').update({ status: 'archiwalny', domyslny: false }).eq('id', w.id);
   if (r.error) return tplShow('Błąd: ' + r.error.message);
+  if (w.status === 'do_przygotowania') { // its preparation task is not needed any more
+    await window.sb.from('portal_zadania').update({ status: 'anulowane' }).eq('klucz', 'klient-wzor:' + w.id).in('status', ['nowe', 'w_toku']);
+    if (window.PortalShell && window.PortalShell.refreshTasks) window.PortalShell.refreshTasks();
+  }
   tplEdit.value = ''; await loadUmowaTpl(); wczytajDoEdycji();
   tplShow('Wzór „' + w.nazwa + '” usunięty z listy.');
 });

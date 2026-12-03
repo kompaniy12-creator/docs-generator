@@ -17,6 +17,7 @@
 //   zgloszenia        the firm's requests to the office with status and reply
 //   zgloszenie_nowe   { kategoria, rodzaj?, temat, tresc, worker_id? } + files (multipart `plik`)
 //   firma             the firm's data as the office has it, register data, accounts with access
+//   wzory, wzor_nowy, wzor_wycofaj   the firm's own document templates — wzory.ts
 // Office (portal JWT):
 //   biuro_zgloszenia  { nip?, status?, id? }        requests of clients (by the caller's sections)
 //   biuro_zgloszenie  { id, status?, odpowiedz?, notatka? }   status / reply shown to the client / internal note
@@ -27,6 +28,7 @@
 //   biuro_podglad     { nip, akcja: {...} }         administrator: a read-only action as the client sees it
 
 import { kluczAkcji, mozna, odmowa, type Wyl } from "../_shared/uprawnienia.ts";
+import { wzoryAkcja } from "./wzory.ts";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;
@@ -82,6 +84,13 @@ export interface Store {
   telegramLink(klientId: string, kto: string, utworz: boolean): Promise<string | null>;
   ustawienia(): Promise<Ustawienia>;
   ustawieniaZapisz(u: Ustawienia, kto: string): Promise<boolean>;
+  // the firm's templates (klient_wzory) — never the text: { id, nip, typ, rodzaj, nazwa, zrodlo, status, plik_nazwa, created_at, updated_at }
+  wzory(nip: string): Promise<Any[]>;
+  wzor(id: string): Promise<Any | null>; // + plik_path
+  wzorInsert(row: Any): Promise<"ok" | "duplikat" | "blad">;
+  // deletes only a client's upload of this NIP that still waits; the deleted row or null
+  wzorUsun(id: string, nip: string): Promise<{ id: string; plik_path: string | null } | null>;
+  zadanieAnuluj(klucz: string): Promise<void>; // the client withdrew what the task was about
 }
 export type Deps = { store: Store; now: () => number };
 
@@ -315,7 +324,7 @@ async function ksiegi(d: Deps, nip: string, kl: { dane: Any | null; baza: Any | 
 }
 
 // ---------------------------------------------------------------- client actions
-const AKCJE = ["start", "pracownicy", "pracownik", "pracownik_pokaz", "dokumenty", "pobierz", "ksiegi", "zgloszenia", "zgloszenie_nowe", "firma"];
+const AKCJE = ["start", "pracownicy", "pracownik", "pracownik_pokaz", "dokumenty", "pobierz", "ksiegi", "zgloszenia", "zgloszenie_nowe", "firma", "wzory", "wzor_nowy", "wzor_wycofaj"];
 const POZA = (co: string) => odp(403, { zakres: true, error: `Biuro nie prowadzi dla tej firmy ${co}.` });
 
 export async function klientAkcja(d: Deps, k: Konto, body: Any, pliki: Plik[] = []): Promise<Odp | null> {
@@ -483,6 +492,12 @@ export async function klientAkcja(d: Deps, k: Konto, body: Any, pliki: Plik[] = 
     return await noweZgloszenie(d, k, nip, kl, body, pliki);
   }
 
+  if (akcja === "wzory" || akcja === "wzor_nowy" || akcja === "wzor_wycofaj") {
+    // templates of the komplet: the HR part of the service
+    if (!zakres.kadry) return POZA("kadr");
+    return await wzoryAkcja(d, k, nip, kl, akcja, body, pliki);
+  }
+
   if (akcja === "firma") {
     const r = kl.baza?.id ? await d.store.rejestr(kl.baza.id) : null;
     // the preview of the office never creates a link, it only shows one that exists
@@ -504,7 +519,7 @@ export async function klientAkcja(d: Deps, k: Konto, body: Any, pliki: Plik[] = 
 }
 
 // ---------------------------------------------------------------- office actions
-const PODGLAD = ["start", "pracownicy", "pracownik", "dokumenty", "ksiegi", "zgloszenia", "firma"];
+const PODGLAD = ["start", "pracownicy", "pracownik", "dokumenty", "ksiegi", "zgloszenia", "firma", "wzory"];
 const maSekcje = (s: Staff, sekcja: string) => s.admin || s.sekcje === null || s.sekcje.includes(sekcja);
 function kategorieStaff(s: Staff): string[] {
   const out: string[] = [];

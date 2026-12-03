@@ -102,6 +102,9 @@
   .box h2 .pill{font-weight:600}
   .podglad{background:#f59e0b;color:#111;border-bottom:2px solid #b45309;font-size:14px;font-weight:700;text-align:center;padding:10px 14px;position:sticky;top:0;z-index:6}
   .loginlang{display:flex;justify-content:center;margin:14px 0 0}
+  .field textarea.short{min-height:70px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+  @media (max-width:560px){.grid2{grid-template-columns:1fr}}
   @media (max-width:560px){
     .bar{gap:8px;padding:8px 12px}.bar img{height:30px}.bar strong{font-size:14px}.bar #firmSel{flex:1;max-width:none}
     main{padding:14px 12px 70px}
@@ -231,6 +234,26 @@
         <div id="signed" data-clear></div>
       </div>
       <div id="docsRest" data-clear></div>
+      <div class="box" id="boxWzory" hidden>
+        <h2 data-t="Moje wzory dokumentów">Moje wzory dokumentów</h2>
+        <p class="hint" data-t="Tu mogą Państwo przesłać własne wzory dokumentów firmy — umowę dla danego stanowiska albo załącznik, np. własną klauzulę RODO. Prosimy przesłać ostateczną wersję wzoru, najlepiej w formacie DOCX (także DOC lub PDF, do 10 MB). Zanim wzór zostanie użyty w dokumentach pracowników, biuro go przygotuje: wstawi pola na dane pracownika i sprawdzi treść. Do tego czasu wzór można wycofać. Prosimy nie wpisywać do wzoru danych pracowników.">Tu mogą Państwo przesłać własne wzory dokumentów firmy — umowę dla danego stanowiska albo załącznik, np. własną klauzulę RODO. Prosimy przesłać ostateczną wersję wzoru, najlepiej w formacie DOCX (także DOC lub PDF, do 10 MB). Zanim wzór zostanie użyty w dokumentach pracowników, biuro go przygotuje: wstawi pola na dane pracownika i sprawdzi treść. Do tego czasu wzór można wycofać. Prosimy nie wpisywać do wzoru danych pracowników.</p>
+        <form id="wzForm">
+          <div class="field"><label for="wzNazwa" data-t="Nazwa wzoru (np. stanowisko albo „Załącznik nr 2 – klauzula RODO”)">Nazwa wzoru (np. stanowisko albo „Załącznik nr 2 – klauzula RODO”)</label><input type="text" id="wzNazwa" maxlength="120" required /></div>
+          <div class="grid2">
+            <div class="field"><label for="wzRodzaj" data-t="Rodzaj dokumentu">Rodzaj dokumentu</label>
+              <select id="wzRodzaj"><option value="umowa" data-t="wzór umowy">wzór umowy</option><option value="zalacznik" data-t="załącznik do umowy">załącznik do umowy</option></select></div>
+            <div class="field"><label for="wzTyp" data-t="Do jakiej umowy">Do jakiej umowy</label>
+              <select id="wzTyp"><option value="zlecenie" data-t="umowa zlecenia">umowa zlecenia</option><option value="praca" data-t="umowa o pracę">umowa o pracę</option></select></div>
+          </div>
+          <div class="field"><label for="wzUwagi" data-t="Uwagi dla biura (nieobowiązkowo)">Uwagi dla biura (nieobowiązkowo)</label><textarea id="wzUwagi" class="short" maxlength="1000"></textarea></div>
+          <div class="pacts" style="margin:0 0 12px"><button type="button" class="mini" id="wzPick" data-t="Wybierz plik…">Wybierz plik…</button><span id="wzFileName"></span></div>
+          <input type="file" id="wzFile" hidden accept=".docx,.doc,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword,application/pdf" />
+          <button class="btn" id="wzSend" data-t="Prześlij wzór do biura">Prześlij wzór do biura</button>
+          <div id="wzMsg"></div>
+        </form>
+        <div class="pstep" data-t="Przesłane wzory">Przesłane wzory</div>
+        <div id="wzList" data-clear></div>
+      </div>
     </section>
 
     <section id="v-ksiegowosc" hidden><div id="accBody" data-clear></div></section>
@@ -264,7 +287,7 @@
   <footer>TD Consulting Group · <a href="../rodo.html" target="_blank" rel="noopener" data-t="Informacja o przetwarzaniu danych (RODO)">Informacja o przetwarzaniu danych (RODO)</a> · <a href="mailto:kadry@td-group.pl">kadry@td-group.pl</a></footer>
 </div>
 <script src="../ksieg-terminy.js"></script>
-<script src="i18n.js?v=2"></script>
-<script src="klient.js?v=5"></script>
+<script src="i18n.js?v=3"></script>
+<script src="klient.js?v=6"></script>
 </body>
 </html>
