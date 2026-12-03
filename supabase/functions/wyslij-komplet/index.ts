@@ -14,6 +14,7 @@
 import nodemailer from "npm:nodemailer@6.9.14";
 import { loadKlienci, okMail } from "../_shared/klienci.ts";
 import { zRejestrem } from "../_shared/maile.ts";
+import { blok, h, LOGO_ZALACZNIK, ukladMaila } from "../_shared/mail_html.ts";
 import { kluczAkcji, mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -99,7 +100,7 @@ export function messageText(worker: string, firma: string, typ: string) {
   const umowa = typ === "praca" ? "umowa o pracę" : "umowa zlecenie";
   return `Dzień dobry,
 
-w załączniku przesyłamy komplet dokumentów do zatrudnienia: ${worker} (${umowa})${firma ? ", " + firma : ""}.
+w załączniku przesyłamy komplet dokumentów do zatrudnienia: ${worker} (${umowa})${firma ? ", " + firma.replace(/\.$/, "") : ""}.
 
 PROSIMY O ODESŁANIE PODPISANYCH SKANÓW W ODPOWIEDZI NA TĘ WIADOMOŚĆ:
 1. Proszę wydrukować wszystkie dokumenty z załącznika.
@@ -113,6 +114,27 @@ Dopóki skany do nas nie wpłyną, będziemy co kilka dni przypominać o nich w 
 
 Pozdrawiamy
 Dział kadr — TD Consulting Group`;
+}
+
+// The same mail as HTML (the text above stays its plain-text part and the registry's record): same wording, laid out.
+export function messageHtml(worker: string, firma: string, typ: string) {
+  const umowa = typ === "praca" ? "umowa o pracę" : "umowa zlecenie";
+  return ukladMaila({
+    tytul: `Dokumenty do podpisu — ${worker}`,
+    zajawka: "Komplet dokumentów do zatrudnienia w załączniku. Prosimy o odesłanie podpisanych skanów w odpowiedzi.",
+    tresc: h`${blok.akapit("Dzień dobry,")}
+${blok.akapit("w załączniku przesyłamy **komplet dokumentów do zatrudnienia**:")}
+${blok.dane([["Pracownik", worker], ["Rodzaj umowy", umowa], ["Firma", firma]])}
+${blok.kroki("Prosimy o odesłanie podpisanych skanów w odpowiedzi na tę wiadomość", [
+  "Proszę wydrukować wszystkie dokumenty z załącznika.",
+  "Dokumenty podpisuje **pracownik** oraz **osoba reprezentująca firmę**.",
+  "Proszę zeskanować wszystkie strony (PDF albo czytelne zdjęcia).",
+  "Proszę kliknąć **„Odpowiedz”** na tę wiadomość i dołączyć skany jako załączniki.",
+])}
+${blok.sekcja("Dlaczego to ważne", "Umowa musi być podpisana przed dopuszczeniem pracownika do pracy, a podpisane dokumenty pracodawca przechowuje w dokumentacji pracowniczej.")}
+${blok.notka("Dopóki skany do nas nie wpłyną, będziemy co kilka dni przypominać o nich w tym wątku. Jeżeli dokumenty zostały już odesłane inną drogą, prosimy o krótką informację w odpowiedzi.")}
+${blok.podpis()}`,
+  });
 }
 
 // The Telegram caption: replies to the bot never reach the portal (the shared bot is read by another program), so the
@@ -196,6 +218,7 @@ Deno.serve(async (req) => {
     if (!(pdf.length > 4 && pdf[0] === 0x25 && pdf[1] === 0x50 && pdf[2] === 0x44 && pdf[3] === 0x46)) return json({ error: ZLY, kod: "sciezka" }, 400, origin);
     const filename = String(komplet.filename || "komplet.pdf").replace(/[^A-Za-z0-9_.\-]+/g, "_").slice(0, 120) || "komplet.pdf";
     const text = messageText(row.worker_name ?? "", p.z_nazwa ?? "", p.u_typ ?? "");
+    const html = messageHtml(row.worker_name ?? "", p.z_nazwa ?? "", p.u_typ ?? "");
 
     let mail = "skipped", telegram = "skipped", messageId: string | null = null, subject = "";
     const to = String((body.email ?? "").trim() || p.z_email || contact.email || "");
@@ -217,7 +240,8 @@ Deno.serve(async (req) => {
             nip: String(p.z_nip ?? "").replace(/\D/g, ""), klientNazwa: String(p.z_nazwa ?? ""), zgloszenia: [row.id], kto: me.email,
           }, () => tr.sendMail({
             from: MAIL_FROM, to, bcc: SMTP_USER, // a copy stays in the office mailbox
-            subject, text, attachments: [{ filename, content: pdf, contentType: "application/pdf" }],
+            // text + HTML (multipart/alternative); the logo is an inline image of the HTML, not a file for the registry
+            subject, text, html, attachments: [{ filename, content: pdf, contentType: "application/pdf" }, LOGO_ZALACZNIK()],
           }));
           // the thread the reminders answer and the client's reply is matched by (zadania/skany.ts)
           const mid = (info as { messageId?: unknown } | null)?.messageId;

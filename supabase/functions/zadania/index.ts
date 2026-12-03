@@ -22,6 +22,7 @@
 import nodemailer from "npm:nodemailer@6.9.14";
 import { mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
 import { zRejestrem } from "../_shared/maile.ts";
+import { LOGO_ZALACZNIK } from "../_shared/mail_html.ts";
 import { zadanieZamowienia } from "../powiadom/logic.ts";
 import { OBCE_KLUCZE, osobaZKadr } from "./osoba.ts";
 import { type Mail, skanyKrok, zadanieSkanow } from "./skany.ts";
@@ -256,14 +257,16 @@ function desired(rows: Row[], dzis: string): Spec[] {
 const STATUTORY = /^(zus|pup|umowa|dok):/;
 // waiting for the client is not a breach of the office: these tasks are never escalated to the owner
 const BEZ_ESKALACJI = /^skany:/;
-// one reminder about the scans, a reply in the thread of the komplet mail (no attachment), recorded like every portal mail
+// one reminder about the scans, a reply in the thread of the komplet mail (no file attached: only the inline logo of
+// the HTML part), recorded like every portal mail — the registry keeps the text, without the logo
 async function wyslijPrzypomnienie(m: Mail): Promise<string | null> {
   if (!SMTP_PASS) throw Object.assign(new Error("smtp"), { code: "BRAK_HASLA" });
   const tr = nodemailer.createTransport({ host: SMTP_HOST, port: SMTP_PORT, secure: true, auth: { user: SMTP_USER, pass: SMTP_PASS } });
   const info = await zRejestrem({
     funkcja: "zadania", rodzaj: "skany_przypomnienie", dzial: "kadry.zgloszenia", od: MAIL_FROM, do: m.do, udw: SMTP_USER, temat: m.temat, tekst: m.tekst,
     nip: m.nip, klientNazwa: m.firma, zgloszenia: [m.zgloszenie], kto: "system",
-  }, () => tr.sendMail({ from: MAIL_FROM, to: m.do, bcc: SMTP_USER, subject: m.temat, text: m.tekst, inReplyTo: m.inReplyTo, references: [m.inReplyTo] }));
+  }, () => tr.sendMail({ from: MAIL_FROM, to: m.do, bcc: SMTP_USER, subject: m.temat, text: m.tekst,
+    ...(m.html ? { html: m.html, attachments: [LOGO_ZALACZNIK()] } : {}), inReplyTo: m.inReplyTo, references: [m.inReplyTo] }));
   const id = (info as { messageId?: unknown } | null)?.messageId;
   return typeof id === "string" ? id : null;
 }

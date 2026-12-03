@@ -23,6 +23,8 @@
 //      returned as specs; the run creates, renames and closes them with its other system tasks.
 // No personal data goes to Telegram: task titles name the firm, never the worker (the rule of the `zadania` run).
 
+import { blok, h, ukladMaila } from "../_shared/mail_html.ts";
+
 // deno-lint-ignore no-explicit-any
 type Any = any;
 // deno-lint-ignore no-explicit-any
@@ -116,13 +118,13 @@ export function planPrzypomnienia(row: { status: string; payload: Any }, dzis: s
   return kiedy <= dzis ? { n: ok.length + 1, wysylka: w } : { powod: "za_wczesnie" };
 }
 
-/** Subject and text of a reminder (a reply in the komplet's thread). */
+/** Subject, text and HTML of a reminder (a reply in the komplet's thread); the HTML says the same as the text. */
 export function tekstPrzypomnienia(worker: string, firma: string, w: Wysylka, n: number, potwierdzil: boolean) {
   // one header line whatever was stored (nodemailer folds it too)
   const temat = (w.temat || `Dokumenty do podpisu — ${worker}`).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim().slice(0, 200);
   const text = `Dzień dobry,
 
-uprzejmie przypominamy o odesłaniu podpisanych dokumentów do zatrudnienia: ${worker}${firma ? ", " + firma : ""}. Komplet dokumentów wysłaliśmy ${pl(w.dzien)} na adres ${w.email}.
+uprzejmie przypominamy o odesłaniu podpisanych dokumentów do zatrudnienia: ${worker}${firma ? ", " + firma.replace(/\.$/, "") : ""}. Komplet dokumentów wysłaliśmy ${pl(w.dzien)} na adres ${w.email}.
 ${potwierdzil ? "\nW formularzu zgłoszenia potwierdzili Państwo, że podpisane skany zostaną odesłane w odpowiedzi na wiadomość z kompletem.\n" : ""}
 Prosimy o:
 1. wydrukowanie dokumentów z tamtej wiadomości,
@@ -136,7 +138,24 @@ Jeżeli skany zostały już wysłane, dziękujemy i prosimy zignorować tę wiad
 
 Pozdrawiamy
 Dział kadr — TD Consulting Group`;
-  return { subject: /^re:/i.test(temat) ? temat : `Re: ${temat}`, text };
+  const html = ukladMaila({
+    tytul: temat,
+    zajawka: "Przypomnienie: prosimy o odesłanie podpisanych skanów dokumentów do zatrudnienia.",
+    tresc: h`${blok.akapit("Dzień dobry,")}
+${blok.akapit(h`uprzejmie przypominamy o odesłaniu podpisanych dokumentów do zatrudnienia: <strong>${worker}</strong>${firma ? ", " + firma.replace(/\.$/, "") : ""}. Komplet dokumentów wysłaliśmy <strong>${pl(w.dzien)}</strong> na adres ${w.email}.`)}
+${potwierdzil ? blok.notka("W formularzu zgłoszenia potwierdzili Państwo, że podpisane skany zostaną odesłane w odpowiedzi na wiadomość z kompletem.") : ""}
+${blok.kroki("Prosimy o:", [
+  "wydrukowanie dokumentów z tamtej wiadomości,",
+  "podpisanie ich przez **pracownika** oraz **osobę reprezentującą firmę**,",
+  "zeskanowanie wszystkich stron,",
+  "odesłanie skanów **w odpowiedzi na tę wiadomość** (przycisk „Odpowiedz”, skany jako załączniki).",
+])}
+${blok.akapit("Umowa musi być podpisana przed dopuszczeniem pracownika do pracy.")}
+${blok.akapit("Jeżeli skany zostały już wysłane, dziękujemy i prosimy zignorować tę wiadomość. Gdyby brakowało dokumentów, wystarczy odpowiedzieć — prześlemy je ponownie.")}
+${n >= PRZYPOMNIENIA_MAX ? blok.notka("**To ostatnie automatyczne przypomnienie.**") : ""}
+${blok.podpis()}`,
+  });
+  return { subject: /^re:/i.test(temat) ? temat : `Re: ${temat}`, text, html };
 }
 
 export type SpecSkany = { klucz: string; tytul: string; opis: string; termin: string; pilne: boolean; link: string; nip: string };
@@ -168,7 +187,7 @@ export function zadanieSkanow(w: { id: string; worker_name: string | null; statu
 
 // ---------------------------------------------------------------- the step of the daily run
 type Db = (path: string, init?: RequestInit) => Promise<Response>;
-export type Mail = { do: string; temat: string; tekst: string; inReplyTo: string; nip: string; firma: string; zgloszenie: string };
+export type Mail = { do: string; temat: string; tekst: string; html?: string; inReplyTo: string; nip: string; firma: string; zgloszenie: string };
 export type SkanyDeps = {
   db: Db;
   /** Sends one reminder (through zRejestrem); resolves to the new mail's Message-ID, throws on failure. */
@@ -268,7 +287,7 @@ export async function skanyKrok(d: SkanyDeps, rows: Row[], dzis: string, dry: bo
     if (!claimId) continue; // sent already by another run (or the log cannot be written: nothing goes out uncounted)
     const m = tekstPrzypomnienia(String(r.worker_name ?? ""), String(p.z_nazwa ?? ""), plan.wysylka, plan.n, typeof p.potw_skany === "string" && !!p.potw_skany);
     let mid: string | null = null, blad = "";
-    try { mid = await d.wyslij({ do: plan.wysylka.email, temat: m.subject, tekst: m.text, inReplyTo: plan.wysylka.message_id, nip, firma: String(p.z_nazwa ?? ""), zgloszenie: r.id }); }
+    try { mid = await d.wyslij({ do: plan.wysylka.email, temat: m.subject, tekst: m.text, html: m.html, inReplyTo: plan.wysylka.message_id, nip, firma: String(p.z_nazwa ?? ""), zgloszenie: r.id }); }
     catch (e) { blad = String((e as Any)?.code ?? (e as Any)?.responseCode ?? "blad").slice(0, 40); }
     if (blad) {
       info.bledy++;
