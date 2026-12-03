@@ -397,7 +397,9 @@
   })();
   var side = document.createElement('nav');
   side.id = 'psSide';
-  side.innerHTML = '<a class="ps-brand" href="index.html" title="TD Consulting Group"><span class="ps-logo" role="img" aria-label="TD Consulting Group"></span></a>' +
+  // the logo leads to the dashboard (Pulpit) for those who may open it, to the start page for everybody else
+  var startHref = user.admin && mozeStrone('pulpit.html') ? 'pulpit.html' : 'index.html';
+  side.innerHTML = '<a class="ps-brand" href="' + startHref + '" title="' + (startHref === 'pulpit.html' ? 'Pulpit — TD Consulting Group' : 'TD Consulting Group') + '"><span class="ps-logo" role="img" aria-label="TD Consulting Group"></span></a>' +
     NAV.filter(function (g) { return g.items.length; }).map(function (g) {
       // every module folds; the one with the current page is open, the rest as the user left them
       return '<div class="ps-group' + (g.mobile ? ' ps-m' : '') + '" data-group="' + esc(g.label) + '">' +
