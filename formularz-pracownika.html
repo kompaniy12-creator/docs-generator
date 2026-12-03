@@ -194,6 +194,9 @@
   @keyframes wejscie{from{opacity:.35;transform:translateY(8px)}to{opacity:1;transform:none}}
   @media (max-width:420px){.krok{padding:18px 16px}.files li{padding:4px 4px 4px 10px}}
   @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none !important;transition:none !important}}
+  .potw-box{background:#f3f6fb;border:1px solid #cfd8e6;border-radius:12px;padding:14px 16px;margin:16px 0 6px;font-size:14.5px;line-height:1.5}
+  .potw-box p{margin:0 0 10px}
+  .potw-box .check-row{margin:8px 0 2px;align-items:flex-start}
 </style>
 </head>
 <body>
@@ -590,6 +593,13 @@
       
       <div id="podsumowanie"></div>
       <p class="hint" style="margin:14px 0 0">Dane pracownika przetwarzamy w imieniu pracodawcy, w celu przygotowania dokumentów zatrudnienia i zgłoszeń do urzędów. <a href="rodo.html" target="_blank" rel="noopener">Informacja o przetwarzaniu danych (klauzula 3)</a>.</p>
+      <div class="potw-box">
+        <p><b>Co dalej:</b> komplet dokumentów do podpisu wyślemy na adres e-mail firmy (<span id="potwMail">podany w kroku „Firma”</span>). Wydrukuj go, podpisz razem z pracownikiem i <b>odeślij skany wszystkich podpisanych stron w odpowiedzi na tę wiadomość</b>. Do czasu otrzymania skanów będziemy przypominać.</p>
+        <label class="check-row"><input type="checkbox" id="potw_skany" /> <span>Rozumiem — po otrzymaniu dokumentów podpiszę je i odeślę skany w odpowiedzi na e-mail z biura.</span></label>
+        <span class="err" data-for="potw_skany"></span>
+        <label class="check-row"><input type="checkbox" id="potw_rodo" /> <span>Oświadczam, że zapoznałem(-am) się z <a href="rodo.html" target="_blank" rel="noopener">informacją o przetwarzaniu danych osobowych</a>, przekazuję dane pracownika jako pracodawca w celu przygotowania dokumentów zatrudnienia i przekażę tę informację pracownikowi.</span></label>
+        <span class="err" data-for="potw_rodo"></span>
+      </div>
       <div id="status" class="status" role="alert"></div>
       <p class="krok-blad" role="alert"></p>
       <div class="nawig"><button type="button" class="wstecz" data-wstecz>Wstecz</button><button type="submit" id="submitBtn">Wyślij zgłoszenie</button></div>
@@ -600,7 +610,7 @@
   <div class="done" id="done">
     <div class="ic">✅</div>
     <h2>Zgłoszenie wysłane!</h2>
-    <p>Dziękujemy. Nasz dział kadr otrzymał dane i przygotuje dokumenty. Skontaktujemy się w razie pytań.</p>
+    <p>Dziękujemy. Nasz dział kadr otrzymał dane i przygotuje dokumenty. Komplet do podpisu wyślemy na e-mail firmy — po podpisaniu odeślij skany wszystkich stron w odpowiedzi na tę wiadomość.</p>
     <button type="button" class="lacze" id="odNowa">Zgłoś kolejnego pracownika</button>
   </div>
 
@@ -615,7 +625,7 @@
 <script src="obywatelstwo.js?v=1"></script>
 <script src="ksieg-terminy.js?v=2"></script>
 <script src="zus-termin.js?v=1"></script>
-<script src="formularz-pracownika.js?v=13"></script>
+<script src="formularz-pracownika.js?v=14"></script>
 <script src="formularz-kroki.js?v=2"></script>
 </body>
 </html>

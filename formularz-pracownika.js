@@ -870,10 +870,21 @@
     if (data.u_typ === 'praca') { data.u_jedn = 'mies'; if (data.u_bezterminowo) data.u_rodzaj = 'nieokreslony'; }
     // the ZUS deadline warning the client acknowledged (validate() has required the tick); no keys without a warning
     var zs = zusOdswiez();
+    // when the client ticked the two confirmations at the send button
+    var teraz = new Date().toISOString();
+    if ($('potw_skany').checked) data.potw_skany = teraz;
+    if ($('potw_rodo').checked) data.potw_rodo = teraz;
     if (zs && zusPotw.czas) { data.zus_termin = zs.termin; data.zus_ostrzezenie = zs.stan; data.zus_potwierdzono = zusPotw.czas; }
     return data;
   }
 
+  // the firm's address in the 'what next' note at the send button
+  function potwMail() {
+    var m = ($('z_email').value || '').trim();
+    $('potwMail').textContent = m || (window.FormApi && window.FormApi.emailZnany && window.FormApi.emailZnany() ? 'adres zapisany w biurze' : 'podany w kroku „Firma”');
+  }
+  form.addEventListener('change', potwMail);
+  ['potw_skany', 'potw_rodo'].forEach(function (id) { $(id).addEventListener('change', function () { if ($(id).checked) clearErr($(id)); }); });
   form.addEventListener('submit', async function (e) {
     e.preventDefault();
     if (!window.FormKroki.ostatni()) { window.FormKroki.dalej(); return; } // Enter in a field = "Dalej"
@@ -888,6 +899,10 @@
     }
 
     var problems = validate();
+    // the two confirmations at the send button (owner, 2026-12-03): the signed scans come back by reply, the privacy notice
+    [['potw_skany', 'Zaznacz, że odeślesz podpisane skany w odpowiedzi na e-mail z biura.'], ['potw_rodo', 'Zaznacz oświadczenie o przekazaniu danych pracownika.']].forEach(function (x) {
+      if (!$(x[0]).checked) { setErr($(x[0]), x[1]); problems.push($(x[0])); } else clearErr($(x[0]));
+    });
     if (problems.length) {
       showStatus('Popraw zaznaczone pola (' + problems.length + ').', 'error');
       window.FormKroki.pokazPole(problems[0]);
