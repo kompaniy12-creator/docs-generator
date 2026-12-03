@@ -2,7 +2,7 @@
 
 export const BUCKETY = [
   "zatrudnienie-dokumenty", "akta-osobowe", "podpisy", "portal-documents",
-  "klienci-umowy", "klient-zgloszenia", "umowy-wygenerowane", "maile-wyslane",
+  "klienci-umowy", "klient-zgloszenia", "umowy-wygenerowane", "maile-wyslane", "klient-wzory",
 ];
 // Attachments of sent e-mails have a retention of their own, so their copies have their own rules too: the database
 // decides (kopie_maile_do_usuniecia, kopie_maile_przywroc — migrations/maile_przechowywanie.sql). A copy leaves this

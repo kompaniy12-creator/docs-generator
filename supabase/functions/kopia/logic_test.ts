@@ -108,6 +108,7 @@ Deno.test("retention", () => {
 
 Deno.test("attachments of e-mails: copied like the rest, but their copies are never judged by the dates", () => {
   assertEquals([BUCKETY.includes(BUCKET_MAILE), DNI_MAILE], [true, 30]);
+  assert(BUCKETY.includes("klient-wzory")); // clients' own templates (owner, 2026-12-03): the ordinary 90 days after deletion
   const sciezka = "a".repeat(64) + "/0a1b2c3d";
   const p = zaplanuj([z(sciezka, "e1", { bucket: BUCKET_MAILE })], [], T);
   assertEquals(p.nowe.map((n) => n.kopia_sciezka), [`maile-wyslane/20261127T090000Z-e1/${sciezka}`]);
