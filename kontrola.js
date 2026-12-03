@@ -152,7 +152,8 @@
         out.push({ w: w, what: 'Umowa podpisana przed rozpoczęciem pracy', why: 'komplet nie jest jeszcze oznaczony jako podpisany', date: p.u_od, d: start, link: true });
       }
       if (w.status === 'nowe') return;
-      if (!p.k_zus) out.push({ w: w, what: 'Zgłoszenie do ZUS', why: '7 dni od rozpoczęcia pracy', date: addDays(p.u_od, 7), d: start + 7, k: 'k_zus' });
+      // the same deadline as the worker form and the card (zus-termin.js: 7 days, moved past Saturdays and holidays, art. 115 KC)
+      if (!p.k_zus) { var tz = window.ZusTermin ? window.ZusTermin.termin(p.u_od) : addDays(p.u_od, 7); out.push({ w: w, what: 'Zgłoszenie do ZUS', why: '7 dni od rozpoczęcia pracy (termin w sobotę lub święto przechodzi na następny dzień roboczy)', date: tz, d: daysLeft(tz), k: 'k_zus' }); }
       if (foreigner(p) && !p.k_pup) out.push({ w: w, what: 'Powiadomienie urzędu pracy (praca.gov.pl)', why: 'cudzoziemiec — ochrona czasowa lub oświadczenie: 7 dni od rozpoczęcia pracy; nie dotyczy? zaznacz jako zrobione', date: addDays(p.u_od, 7), d: start + 7, k: 'k_pup' });
     });
     return out.sort(function (a, b) { return a.d - b.d; });

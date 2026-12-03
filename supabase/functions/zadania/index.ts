@@ -20,6 +20,11 @@
 import { mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
 import { zadanieZamowienia } from "../powiadom/logic.ts";
 import { OBCE_KLUCZE, osobaZKadr } from "./osoba.ts";
+// the ZUS deadline exactly as the worker form, the card and Kontrola compute it (copies of the portal files; a test keeps them equal)
+import "./ksieg-terminy.js";
+import "./zus-termin.js";
+// deno-lint-ignore no-explicit-any
+const terminZus = (uOd: string): string => (globalThis as any).ZusTermin.termin(uOd) || addDays(uOd, 7);
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -216,7 +221,7 @@ function desired(rows: Row[], dzis: string): Spec[] {
         out.push({ klucz: `umowa:${w.id}`, tytul: `Komplet podpisany przed rozpoczęciem pracy — ${firma} (start ${pl(p.u_od)})`, opis: `${kto} Umowa musi być podpisana przed dopuszczeniem do pracy${foreigner ? " (cudzoziemiec — art. 5 ust. 1 ustawy z 20.03.2025 r.)" : ""}. Po odesłaniu podpisanego kompletu oznacz „Podpisane — zatrudniony”.`, termin: p.u_od, pilne: true, link: "zatrudnienie.html" });
       }
       if (["sprawdzone", "wyslane", "zatrudniony"].includes(w.status) && start <= 0 && start >= -45) {
-        if (!p.k_zus) out.push({ klucz: `zus:${w.id}`, tytul: `Zgłoszenie do ZUS — ${firma} (termin ${pl(addDays(p.u_od, 7))})`, opis: `${kto} 7 dni od rozpoczęcia pracy (art. 36 ust. 4 ustawy o systemie ubezpieczeń społecznych).`, termin: addDays(p.u_od, 7), pilne: false, link: "kontrola.html" });
+        if (!p.k_zus) out.push({ klucz: `zus:${w.id}`, tytul: `Zgłoszenie do ZUS — ${firma} (termin ${pl(terminZus(p.u_od))})`, opis: `${kto} 7 dni od rozpoczęcia pracy (art. 36 ust. 4 ustawy o systemie ubezpieczeń społecznych).`, termin: terminZus(p.u_od), pilne: false, link: "kontrola.html" });
         if (foreigner && !p.k_pup) out.push({ klucz: `pup:${w.id}`, tytul: `Powiadomienie urzędu pracy — ${firma} (termin ${pl(addDays(p.u_od, 7))})`, opis: `${kto} Cudzoziemiec: ochrona czasowa lub oświadczenie — 7 dni od rozpoczęcia pracy (art. 5a / art. 70 ustawy z 20.03.2025 r.). Jeśli nie dotyczy, oznacz jako zrobione.`, termin: addDays(p.u_od, 7), pilne: false, link: "kontrola.html" });
       }
     }
