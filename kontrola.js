@@ -11,7 +11,7 @@
   // as its JSON value under a short alias and is put back into w.payload, so the code below is unchanged. Saving
   // compares only the edited fields (zatrudnienie-zapis.js), all of them in this list; after a save the record holds
   // the full payload the database sent back. A field added to the page must be added here too.
-  var POLA = ['z_nazwa', 'u_typ', 'u_umowa', 'u_od', 'u_do', 'u_bezterminowo', '_import', 'k_zus', 'k_pup',
+  var POLA = ['z_nazwa', 'z_nip', 'u_typ', 'u_umowa', 'u_od', 'u_do', 'u_bezterminowo', '_import', 'k_zus', 'k_pup',
     'p_pesel', 'p_dowod', 'p_dataur', 'p_obywatelstwo', 'a_miejscowosc',
     'p_karta_do', 'p_paszport_do', 'p_zezwolenie_do', 'p_badania_do',
     'p_karta_bezterm', 'p_paszport_bezterm', 'p_zezwolenie_bezterm', 'p_badania_bezterm'];
@@ -36,6 +36,8 @@
   }
   var STATUS = { nowe: 'nowe zgłoszenie', sprawdzone: 'sprawdzone', wyslane: 'wysłane do podpisu', zatrudniony: 'zatrudniony' };
   // a submission still in progress opens in Zgłoszenia pracowników, on its own card
+  // the employer's name; the shell adds the red label when its service is suspended until the debt is paid
+  function firmaKom(w) { var p = w.payload || {}; return '<span data-blokada="' + esc(String(p.z_nip || '').replace(/\D/g, '')) + '" data-blokada-tryb="znacznik">' + esc(p.z_nazwa || '—') + '</span>'; }
   function zglLink(w) { return '<a class="tl" href="zatrudnienie.html#z=' + esc(w.id) + '">otwórz →</a>'; }
 
   var DOCS = [
@@ -98,7 +100,7 @@
       head: ['Pracownik', 'Firma', 'Umowa', 'Wysłane', ''],
       row: function (w) {
         var p = w.payload || {};
-        return [esc(w.worker_name), esc(p.z_nazwa || '—'), esc(p.u_typ === 'praca' ? 'umowa o pracę' : p.u_typ === 'zlecenie' ? 'umowa zlecenie' : '—'),
+        return [esc(w.worker_name), firmaKom(w), esc(p.u_typ === 'praca' ? 'umowa o pracę' : p.u_typ === 'zlecenie' ? 'umowa zlecenie' : '—'),
           plCzas(w.created_at, true), zglLink(w)];
       },
       text: function (w) { return (w.worker_name || '') + ' ' + ((w.payload || {}).z_nazwa || ''); },
@@ -109,7 +111,7 @@
       title: title, hint: hint,
       items: function () { return terms().filter(test); },
       head: ['Pracownik', 'Firma', 'Dokument', 'Ważny do', 'Termin', ''],
-      row: function (t) { return [esc(t.w.worker_name), esc((t.w.payload || {}).z_nazwa || '—'), esc(t.doc), pl(t.date), pill(t.d), editBtn(t.w)]; },
+      row: function (t) { return [esc(t.w.worker_name), firmaKom(t.w), esc(t.doc), pl(t.date), pill(t.d), editBtn(t.w)]; },
       text: function (t) { return (t.w.worker_name || '') + ' ' + ((t.w.payload || {}).z_nazwa || '') + ' ' + t.doc; },
     };
   }
@@ -122,14 +124,14 @@
     title: 'Braki w danych', hint: 'Pracownicy, którym brakuje danych potrzebnych do dokumentów lub do pilnowania terminów.',
     items: missing,
     head: ['Pracownik', 'Firma', 'Brakuje', ''],
-    row: function (m) { return [esc(m.w.worker_name), esc((m.w.payload || {}).z_nazwa || '—'), esc(m.miss.join(', ')), editBtn(m.w)]; },
+    row: function (m) { return [esc(m.w.worker_name), firmaKom(m.w), esc(m.miss.join(', ')), editBtn(m.w)]; },
     text: function (m) { return (m.w.worker_name || '') + ' ' + ((m.w.payload || {}).z_nazwa || ''); },
   };
   VIEWS.wszyscy = {
     title: 'Wszyscy pracownicy', hint: 'Pełna lista jest w Rejestrze, z podziałem na firmy.',
     items: function () { return rows; },
     head: ['Pracownik', 'Firma', 'Status', 'Dodany', ''],
-    row: function (w) { return [esc(w.worker_name), esc((w.payload || {}).z_nazwa || '—'), esc(STATUS[w.status] || w.status), plCzas(w.created_at), editBtn(w)]; },
+    row: function (w) { return [esc(w.worker_name), firmaKom(w), esc(STATUS[w.status] || w.status), plCzas(w.created_at), editBtn(w)]; },
     text: function (w) { return (w.worker_name || '') + ' ' + ((w.payload || {}).z_nazwa || ''); },
   };
   function todayIso() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
@@ -163,7 +165,7 @@
     items: duties,
     head: ['Pracownik', 'Firma', 'Co zrobić', 'Termin', '', ''],
     row: function (t) {
-      return [esc(t.w.worker_name), esc((t.w.payload || {}).z_nazwa || '—'),
+      return [esc(t.w.worker_name), firmaKom(t.w),
         '<b>' + esc(t.what) + '</b><br><span class="sub">' + esc(t.why) + '</span>', pl(t.date), pill(t.d),
         t.link ? zglLink(t.w) : '<button type="button" class="mini ok" data-done="' + t.k + '" data-id="' + esc(t.w.id) + '" data-upr="kadry.dane.edycja" data-upr-tryb="wylacz">✔ zrobione</button>'];
     },

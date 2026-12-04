@@ -23,6 +23,7 @@ import { inicjaly, wypelnij } from "../sms/logic.ts";
 import { smsSkonfigurowane, ustawieniaSms, wyslijSms } from "../sms/wyslij.ts";
 import { kluczAkcji, mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
 import { zRejestrem } from "../_shared/maile.ts";
+import { zablokowani } from "../windykacja/blokada.ts";
 import { blok, h, LOGO_ZALACZNIK, RODO_TEKST, ukladMaila } from "../_shared/mail_html.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -282,11 +283,12 @@ async function zakonczeni(dzis: string): Promise<Set<string>> {
 // `wiersze`: the rows, or the read of them still under way — the other three reads do not wait for it
 async function plan(wiersze: Row[] | Promise<Row[]>, dzis: string): Promise<{ plans: Plan[]; klienciBlad: string }> {
   let klienci = new Map<string, Klient>(), klienciBlad = "";
-  const [rows, sent, koniec] = await Promise.all([
-    wiersze, sentKeys(), zakonczeni(dzis),
+  const [rows, sent, koniec, wstrzymani] = await Promise.all([
+    wiersze, sentKeys(), zakonczeni(dzis), zablokowani("przypomnienia"),
     loadKlienci().then((k) => { klienci = k; }, (e) => { klienciBlad = String((e as Error)?.message ?? e); }),
   ]);
-  const due = windowItems(rows, dzis).filter((i) => !sent.has(key(i)) && !koniec.has(i.nip));
+  // a client whose service is suspended until its debt is paid (module windykacja) gets no reminders either
+  const due = windowItems(rows, dzis).filter((i) => !sent.has(key(i)) && !koniec.has(i.nip) && !wstrzymani.has(i.nip));
   const by = new Map<string, Plan>();
   for (const i of due) {
     const id = i.nip || "nazwa:" + i.firma.toLowerCase();
@@ -328,11 +330,12 @@ async function klucze(rodzaj: string, dni: number): Promise<Set<string>> {
 }
 // `dodatkowe`: reminders about to go by e-mail in this very run (used by the dry run to show what would follow)
 async function smsPlan(rows: Row[], dzis: string, dodatkowe: Item[] = []): Promise<SmsPlan[]> {
-  const [mail, sms, koniec] = await Promise.all([klucze("termin_klient", SMS_PO_MAILU), klucze("termin_klient_sms", 120), zakonczeni(dzis)]);
+  // a client blocked for debt after its e-mail reminder went (module windykacja) gets no SMS either
+  const [mail, sms, koniec, wstrzymani] = await Promise.all([klucze("termin_klient", SMS_PO_MAILU), klucze("termin_klient_sms", 120), zakonczeni(dzis), zablokowani("przypomnienia")]);
   for (const i of dodatkowe) mail.add(key(i));
   const by = new Map<string, SmsPlan>();
   for (const i of windowItems(rows, dzis)) {
-    if (i.nip.length !== 10 || koniec.has(i.nip) || !mail.has(key(i)) || sms.has(key(i))) continue;
+    if (i.nip.length !== 10 || koniec.has(i.nip) || wstrzymani.has(i.nip) || !mail.has(key(i)) || sms.has(key(i))) continue;
     let p = by.get(i.nip);
     if (!p) { p = { nip: i.nip, firma: i.firma, items: [], tresc: "" }; by.set(i.nip, p); }
     p.items.push(i);

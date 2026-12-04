@@ -113,6 +113,10 @@ export const store: Store = {
   async rozliczenia(nip) { return await miekko(`rozliczenia_miesiace?klient=eq.${nip}&status=in.(zatwierdzony,zafakturowany)&select=id,klient,miesiac,status,netto,vat,brutto,wfirma_numer,raport_path&order=miesiac.desc&limit=24`); },
   async rozliczenieMies(id) { return (await miekko(`rozliczenia_miesiace?id=eq.${id}&select=id,klient,miesiac,status,netto,vat,brutto,wfirma_numer,raport_path&limit=1`))[0] ?? null; },
   async rozliczeniePozycje(klient, miesiac) { return await miekko(`rozliczenia_pozycje?klient=eq.${e(klient)}&miesiac=eq.${e(miesiac)}&wylaczona=eq.false&select=usluga,osoba,ilosc,cena_netto,netto,vat,brutto,data_zdarzenia,opis&order=usluga.asc,osoba.asc&limit=2000`); },
+  async blokada(nip) {
+    const b = (await miekko(`windykacja_sprawy?klient=eq.${nip}&status=eq.zablokowany&select=blokada_kwota,zablokowano_at,blokada_faktury&limit=1`))[0];
+    return b ? { kwota: String(b.blokada_kwota ?? "0"), od: String(b.zablokowano_at), faktury: (Array.isArray(b.blokada_faktury) ? b.blokada_faktury : []).map((f: Any) => String(f?.numer ?? "").slice(0, 60)).filter(Boolean).slice(0, 30) } : null;
+  },
   async zamkniecia(nip) { return await miekko(`ksieg_zamkniecia?nip=eq.${nip}&select=okres,kroki&order=okres.desc&limit=6`); },
   async invoicesSync() { return (await miekko("invoices?select=synced_at&order=synced_at.desc&limit=1"))[0]?.synced_at ?? null; },
   async invoices(nip, from) {

@@ -105,6 +105,8 @@ export interface Store {
   rozliczenieMies(id: string): Promise<Any | null>;
   // the lines that count (excluded ones never): { usluga, osoba, ilosc, cena_netto, netto, vat, brutto, data_zdarzenia, opis }
   rozliczeniePozycje(klient: string, miesiac: string): Promise<Any[]>;
+  // service suspended until the debt is paid (module windykacja): the amount, since when, the invoice numbers — or null
+  blokada(nip: string): Promise<{ kwota: string; od: string; faktury: string[] } | null>;
 }
 export type Deps = { store: Store; now: () => number };
 
@@ -433,6 +435,8 @@ export async function klientAkcja(d: Deps, k: Konto, body: Any, pliki: Plik[] = 
       const oc = await d.store.onboarding(nip);
       if (oc && !oc.archived) out.od_klienta = ((oc.tasks ?? []) as Any[]).filter((t) => t.status !== "na" && t.status !== "done" && t.clientAction).map((t) => ({ co: t.clientAction, sprawa: t.title, termin: t.dueDate ?? null })).slice(0, 30);
     }
+    // the firm's own debt and the suspension of service are shown to it — whatever the scope of service
+    out.blokada = await d.store.blokada(nip);
     const zg = await d.store.zgloszenia(nip);
     const zad = await d.store.zadaniaStatus(zg.map((z) => z.zadanie_id).filter(Boolean));
     out.liczby.zgloszenia_otwarte = zg.filter((z) => statusZgl(z, zad) !== "zalatwione").length;

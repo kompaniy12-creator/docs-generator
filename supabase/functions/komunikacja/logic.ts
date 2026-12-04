@@ -260,11 +260,14 @@ export type Plan = { dostawy: Dostawa[]; liczby: Record<Kanal | "brak" | "klienc
 
 // For every chosen client: the deliveries that will be made, or one row 'brak' saying why there are none.
 // MARKETING: only recipients with a recorded consent; never a group (a consent is a person's, and a group is many people).
-export function rozwiaz(wybrani: KlientR[], subs: Map<string, Sub[]>, zgody: Zgody, r: { typ: Typ; strategia: Strategia; kanaly: Kanaly; tresc: Tresc }): Plan {
+// zablokowani: clients whose service is suspended until their debt is paid (windykacja/blokada.ts): they get nothing
+export const POWOD_BLOKADY = "obsługa klienta wstrzymana do spłaty zadłużenia";
+export function rozwiaz(wybrani: KlientR[], subs: Map<string, Sub[]>, zgody: Zgody, r: { typ: Typ; strategia: Strategia; kanaly: Kanaly; tresc: Tresc }, zablokowani: Set<string> = new Set()): Plan {
   const mkt = r.typ === "marketingowa", k = kanalyStrategii(r.strategia, r.kanaly), widziane = new Map<string, string>();
   const dostawy: Dostawa[] = [], liczby = { bot: 0, grupa: 0, sms: 0, mail: 0, brak: 0, klienci: 0 };
   for (const c of wybrani) {
     const powody: string[] = [], baza = { klient: c.id, nip: c.nip, nazwa: c.nazwa };
+    if (zablokowani.has(c.id)) { liczby.brak++; dostawy.push({ ...baza, kanal: "brak", adres: c.id, subskrypcja: null, jezyk: null, powod: POWOD_BLOKADY }); continue; }
     const moz: Record<Kanal, Dostawa[]> = { bot: [], grupa: [], sms: [], mail: [] };
     if (k.bot) {
       const wszystkie = subs.get(c.id) ?? [], akt = wszystkie.filter((s) => s.aktywna && !s.blocked_at), zgodni = mkt ? akt.filter((s) => s.zgoda_marketing) : akt;

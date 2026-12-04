@@ -167,7 +167,7 @@ const MACIERZ: [string, () => void, string[]][] = [
   ["kadry bez dziennika rozsyłek", () => kadry(["klienci.rozsylki.dziennik"]), [ID(1), ID(2)]],
   ["kadry bez skrzynki", () => kadry(["poczta.kadry"]), [ID(1), ID(2), ID(3)]],
   ["księgowość bez poczty", () => ksieg(["poczta"]), [ID(3)]],
-  ["księgowość bez niczego", () => ksieg(["poczta", "klienci.rozsylki"]), []],
+  ["księgowość bez niczego", () => ksieg(["poczta", "klienci.rozsylki", "ksiegowosc.windykacja"]), []],
 ];
 for (const [opis, kto, widzi] of MACIERZ) {
   Deno.test("dostęp do wierszy: " + opis, async () => {

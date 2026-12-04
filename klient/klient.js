@@ -291,6 +291,11 @@
     $('tiles').innerHTML = tiles;
 
     var h = '';
+    // service suspended until the debt is paid (module windykacja): first, in red, with the amount and the invoices
+    var bl = S.blokada;
+    if (bl) h += row('<span class="pill p-red">' + esc(T('Obsługa wstrzymana')) + '</span> ' + esc(T('Obsługa Państwa firmy jest wstrzymana do spłaty zadłużenia')),
+      esc(T('Kwota zadłużenia: {kwota}, od {od}. Faktury: {faktury}. Po zaksięgowaniu wpłaty obsługa zostanie wznowiona.', { kwota: zl(bl.kwota), od: pl(String(bl.od).slice(0, 10)), faktury: bl.faktury.join(', ') || '—' })),
+      '<a class="mini" href="mailto:' + esc(S.kontakt.biuro.email_ksiegowosc) + '">' + esc(S.kontakt.biuro.email_ksiegowosc) + '</a>');
     if (L.do_podpisu) h += row(esc(T('Dokumenty czekają na podpis firmy')), esc(T('Do podpisania: {n}', { n: L.do_podpisu })), btn('data-view="dokumenty"', T('Przejdź do dokumentów')));
     tp.forEach(function (t) {
       h += row(esc(t.imie_nazwisko), esc(T(TERM[t.co]) + ' — ' + T('ważne do') + ' ' + pl(t.data)), pillHtml(termCls(t.dni), termTxt(t.dni)) + btn('data-card="' + esc(t.id) + '"', T('Karta')));
@@ -306,7 +311,7 @@
     $('boxKal').hidden = !S.zakres.ksiegowosc;
     $('kal').innerHTML = kal.length ? kal.map(terminRow).join('') + '<div class="pacts">' + btn('data-view="ksiegowosc"', T('Cały kalendarz i rachunki do wpłat')) + '</div>' : empty(T('Brak terminów w najbliższych tygodniach.'));
 
-    $('szybkie').innerHTML = (S.zakres.kadry ? '<a class="btn green" href="' + esc(hireUrl()) + '" target="_blank" rel="noopener">+ ' + esc(T('Zatrudnij nowego pracownika')) + '</a>' : '') +
+    $('szybkie').innerHTML = (S.zakres.kadry && !bl ? '<a class="btn green" href="' + esc(hireUrl()) + '" target="_blank" rel="noopener">+ ' + esc(T('Zatrudnij nowego pracownika')) + '</a>' : '') +
       (S.zakres.ksiegowosc ? btn('data-req="dok"', T('Prześlij dokumenty księgowe'), 'btn') : '') + btn('data-req="nowe"', T('Napisz do biura'), 'btn');
 
     var k = S.kontakt, b = k.biuro;

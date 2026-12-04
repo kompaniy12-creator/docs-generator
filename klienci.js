@@ -196,7 +196,7 @@
       : !kl.length ? '<tr><td class="empty" colspan="' + cols + '">' + esc(blad || 'Brak klientów w bazie.') + '</td></tr>'
       : !l.length ? '<tr><td class="empty" colspan="' + cols + '">Żaden klient nie pasuje do filtrów.</td></tr>'
       : l.map(function (k) {
-        return '<tr class="kl" data-k="' + klienci.indexOf(k) + '" tabindex="0"><td class="kn"><b>' + esc(k.nazwa) + '</b><small>' + (k.nip ? 'NIP ' + esc(k.nip) : 'brak NIP') + (k.miasto ? ' · ' + esc(k.miasto) : '') + '</small>' +
+        return '<tr class="kl" data-k="' + klienci.indexOf(k) + '" tabindex="0"><td class="kn"' + (k.nip ? ' data-blokada="' + esc(k.nip) + '" data-blokada-tryb="znacznik"' : '') + '><b>' + esc(k.nazwa) + '</b><small>' + (k.nip ? 'NIP ' + esc(k.nip) : 'brak NIP') + (k.miasto ? ' · ' + esc(k.miasto) : '') + '</small>' +
           (!k.w_arkuszu ? '<small class="warn">usunięty z listy klientów ' + pl(k.brak_od) + '</small>' : '') + '</td>' +
           '<td class="c-forma">' + esc(k.forma || '—') + '</td><td class="c-opiekun">' + esc(k.opiekun || '—') + (k.kadrowy ? '<small>kadry: ' + esc(k.kadrowy) + '</small>' : '') + '</td>' +
           '<td>' + statusPill(k) + (k.status !== 'zakonczony' ? zakresPill(k) : '') + '</td><td>' + rejPill(k) + '</td><td class="c-tg">' + tgPill(k) + (mozeGrupe(k) ? '<button type="button" class="mini" data-tgn="' + klienci.indexOf(k) + '">Utwórz…</button>' : '') + '</td>' + (ja.admin ? '<td>' + umPills(k) + '</td>' : '') + '</tr>';
@@ -303,6 +303,8 @@
     var r = k.rej, a = k.audyt, h = '';
     h += '<div class="head"><div><h3>' + esc(k.nazwa) + '</h3><div class="acts">' + statusPill(k) + '<span class="sub">' + (k.nip ? 'NIP ' + esc(k.nip) : 'brak NIP') + '</span></div></div><button type="button" class="x" data-c="close" aria-label="Zamknij">×</button></div>';
 
+    // debt: the shell puts the red line here when this client's service is suspended (module windykacja)
+    if (k.nip) h += '<div data-blokada="' + esc(k.nip) + '"></div>';
     h += '<h4>Dane klienta</h4>' + (k.w_arkuszu ? '' : '<p class="hint warn">Ten klient został usunięty z listy klientów (' + pl(k.brak_od) + '). Poniżej ostatnie znane dane.</p>');
     var kt = k.kontakt || {};
     h += dl([['Forma prawna', k.forma], ['Opodatkowanie', k.opodatkowanie], ['Adres', [k.adres, k.miasto].filter(Boolean).join(', ')], ['Opiekun księgowy', k.opiekun], ['Kadrowy', k.kadrowy],

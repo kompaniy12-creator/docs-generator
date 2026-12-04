@@ -267,7 +267,8 @@
       card.className = 'firm';
       card.innerHTML =
         '<div class="firm-head" role="button" tabindex="0" aria-expanded="false">' +
-          '<div class="firm-main"><strong>' + esc(f.nazwa) + '</strong>' +
+          // data-blokada: the shell adds the red label when the firm's service is suspended (debt)
+          '<div class="firm-main" data-blokada="' + esc(f.nip || '') + '" data-blokada-tryb="znacznik"><strong>' + esc(f.nazwa) + '</strong>' +
             '<small>NIP ' + esc(f.nip || '—') + (f.miasto ? ' · ' + esc(f.miasto) : '') +
             (f.opiekun ? ' · opiekun: ' + esc(f.opiekun) : '') + '</small></div>' +
           (f.spoza ? '<span class="pill zero" title="Pracodawca z rejestru pracowników, którego nie ma w bazie klientów (inny NIP albo klient usunięty z bazy)">spoza bazy klientów</span>' : '') +

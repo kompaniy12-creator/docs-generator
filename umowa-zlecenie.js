@@ -204,7 +204,9 @@ const aktywne = (rodzaj) => tegoTypu().filter((w) => w.status === 'aktywny' && w
 const wybranyWzor = () => aktywne('umowa').filter((w) => w.id === umowaTpl.wybor)[0] || null;
 const wybraneZal = () => aktywne('zalacznik').filter((w) => umowaTpl.zal[w.id]);
 // the submit handler awaits .pending, so an auto-generated packet never races the lookup
-function loadUmowaTpl() { umowaTpl.pending = fetchUmowaTpl(); return umowaTpl.pending; }
+function loadUmowaTpl() { zBlokada(); umowaTpl.pending = fetchUmowaTpl(); return umowaTpl.pending; }
+// debt (module windykacja): the shell puts the red line into #zBlokada when this firm's service is suspended
+function zBlokada() { const el = document.getElementById('zBlokada'); if (el) el.setAttribute('data-blokada', tplNip()); }
 async function fetchUmowaTpl() {
   const nip = tplNip(), typ = tplTyp(), key = nip + '|' + typ;
   if (umowaTpl.key !== key) { umowaTpl.reczny = false; umowaTpl.zal = {}; }
@@ -260,6 +262,7 @@ tplWybor.addEventListener('change', () => { umowaTpl.wybor = tplWybor.value; umo
 tplZal.addEventListener('change', (e) => { const id = e.target.getAttribute('data-zal'); if (id) { umowaTpl.zal[id] = e.target.checked; renderTplPick(); } });
 uStan.addEventListener('change', () => { if (!umowaTpl.reczny) { wybierzAuto(); renderTplPick(); } });
 zNip.addEventListener('change', loadUmowaTpl);
+zNip.addEventListener('input', zBlokada);
 uTyp.addEventListener('change', () => { if (!edytowany()) tplF('tplTypW').value = tplTyp(); loadUmowaTpl(); });
 // a firm attachment may replace a standard document of the komplet (its own RODO clause): that document is
 // unticked while the attachment is ticked — unless the person changed the box by hand
@@ -1946,6 +1949,9 @@ function anyDocSelected(d) {
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
   statusEl.className = 'status';
+  // a client whose service is suspended until its debt is paid gets a komplet only through an administrator's exception
+  const bl = window.PortalBlokady && window.PortalBlokady.dla(tplNip());
+  if (bl && !confirm(bl.tekst + '.\n\nKomplet dla tego klienta generuje się tylko w ramach wyjątku administratora. Kontynuować?')) return;
 
   let firstInvalid = null;
   form.querySelectorAll('input[required]').forEach(inp => {

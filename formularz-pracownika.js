@@ -189,6 +189,9 @@
   // The firm's e-mail is typed once: later the office has it in its clients base (the form is only told
   // that it is there, never the address), and until the office confirms it this browser remembers it by NIP.
   var emailHint = '', emailInny = false; // the office has the address of THIS firm / the client wants another one
+  // the office has suspended the service of this firm: no new submissions (the database refuses them too); the form
+  // says so politely and sends no files — never why
+  var WSTRZYMANE = 'Przyjmowanie zgłoszeń dla tej firmy jest obecnie wstrzymane. Prosimy o kontakt z biurem: kadry@td-group.pl, tel. 61 600 68 28.', wstrzymane = '';
   var MAILE = 'tdcg_formularz_mail_firmy';
   function maile() {
     try { var m = JSON.parse(localStorage.getItem(MAILE) || '{}'); return m && typeof m === 'object' && !Array.isArray(m) ? m : {}; } catch (e) { return {}; }
@@ -232,6 +235,8 @@
         form.dispatchEvent(new Event('firma-brak'));
         return;
       }
+      wstrzymane = out.wstrzymane ? nip : '';
+      if (out.wstrzymane) { setGus(WSTRZYMANE, 'error'); return; }
       if (out.nazwa) $('z_nazwa').value = out.nazwa;
       if (out.miasto) $('z_miasto').value = out.miasto;
       if (out.ulica) $('z_ulica').value = out.ulica;
@@ -909,6 +914,7 @@
       return;
     }
 
+    if (wstrzymane && wstrzymane === String($('z_nip').value || '').replace(/[^0-9]/g, '')) { showStatus(WSTRZYMANE, 'error'); return; }
     if (wysylanie) return; // a second submit while the first is still under way
     wysylanie = true;
     submitBtn.disabled = true;
@@ -974,7 +980,7 @@
       window.scrollTo({ top: 0 });
     } catch (err) {
       console.error(err);
-      showStatus('Nie udało się wysłać zgłoszenia: ' + (err.message || err), 'error');
+      showStatus(err && err.hint === 'td_obsluga_wstrzymana' ? WSTRZYMANE : 'Nie udało się wysłać zgłoszenia: ' + (err.message || err), 'error');
       submitBtn.disabled = false;
       submitBtn.textContent = orig;
       wysylanie = false;

@@ -13,6 +13,7 @@ export const DZIALY: Record<string, string> = {
   "kadry.zgloszenia": "Kadry — komplety dokumentów",
   "kadry.kontrola": "Kadry — przypomnienia o terminach",
   "kadry.rozliczenia": "Kadry — raporty rozliczeń dla klientów",
+  "ksiegowosc.windykacja": "Księgowość — wezwania do zapłaty",
   "klienci.rozsylki.dziennik": "Rozsyłki do klientów",
   "poczta.kadry": "Poczta — skrzynka Kadry",
   "poczta.ksiegowosc": "Poczta — skrzynka Księgowość",

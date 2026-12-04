@@ -68,6 +68,17 @@ Deno.test("start: co wymaga uwagi, zakres, kontakt biura, poprzednie logowanie",
   assert(!s.includes("Cudzy") && !s.includes("99999999990") && !s.includes("@biuro.test") && !s.includes("PODRZUCONY"));
 });
 
+Deno.test("start: wstrzymana obsługa (windykacja) — kwota, od kiedy, numery faktur; tylko własnej firmy", async () => {
+  const e = env();
+  assertEquals((await A(e, { action: "start", nip: NIP_A })).body.blokada, null);
+  e.db.blokady[NIP_A] = { kwota: "1630.00", od: "2026-12-12T09:00:00Z", faktury: ["FV 1/11/2026", "FV 2/11/2026"] };
+  e.db.blokady[NIP_B] = { kwota: "99.00", od: "2026-12-12T09:00:00Z", faktury: ["FV CUDZA"] };
+  const o = (await A(e, { action: "start", nip: NIP_A })).body;
+  assertEquals(o.blokada, { kwota: "1630.00", od: "2026-12-12T09:00:00Z", faktury: ["FV 1/11/2026", "FV 2/11/2026"] });
+  assert(!JSON.stringify(o).includes("FV CUDZA"));
+  assertEquals((await A(e, { action: "start", nip: NIP_B })).status, 403);
+});
+
 Deno.test("zakres: sama księgowość nie widzi kadr, same kadry nie widzą księgowości", async () => {
   const e = env();
   const c = (await A(e, { action: "start", nip: NIP_C })).body;

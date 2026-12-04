@@ -16,6 +16,7 @@ import { loadKlienci, okMail } from "../_shared/klienci.ts";
 import { zRejestrem } from "../_shared/maile.ts";
 import { blok, h, LOGO_ZALACZNIK, ukladMaila, RODO_TEKST } from "../_shared/mail_html.ts";
 import { kluczAkcji, mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
+import { blokadaKlienta, komunikatBlokady } from "../windykacja/blokada.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -190,6 +191,8 @@ Deno.serve(async (req) => {
     const p = row.payload ?? {};
     const komplet = p.komplet ?? null;
     const contact = await clientContact(String(p.z_nip ?? "").replace(/\D/g, ""));
+    // the client's service is suspended until its debt is paid (module windykacja): no komplet goes out
+    const blokada = await blokadaKlienta(String(p.z_nip ?? "").replace(/\D/g, ""), "komplet");
 
     if (body.action === "info") {
       return json({
@@ -198,9 +201,11 @@ Deno.serve(async (req) => {
         email_baza: okMail(contact.email) ? contact.email : "",
         telegram: !!(TG && contact.chat), mail_configured: !!SMTP_PASS, mail_from: SMTP_USER,
         wyslano: Array.isArray(p.wyslano) ? p.wyslano : [],
+        blokada: blokada ? { kwota: blokada.kwota, od: blokada.od, komunikat: komunikatBlokady(blokada) } : null,
       }, 200, origin);
     }
     if (body.action !== "send") return json({ error: "Nieznana akcja." }, 400, origin);
+    if (blokada) return json({ error: komunikatBlokady(blokada), kod: "blokada" }, 423, origin);
     if (!komplet?.path) return json({ error: "Najpierw wygeneruj komplet dokumentów dla tego zgłoszenia." }, 400, origin);
     if (!body.mail && !body.telegram) return json({ error: "Wybierz e-mail lub Telegram." }, 400, origin);
 

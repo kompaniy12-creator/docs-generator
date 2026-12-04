@@ -9,6 +9,7 @@
 import { firmaConfigured, getFirma } from "../_shared/firma.ts";
 import { firstMail } from "../_shared/klienci.ts";
 import { gusFirma, ipKlucz, limit, nipOk, parseAdres } from "../gus-company/dane.ts";
+import { blokadaKlienta } from "../windykacja/blokada.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -59,6 +60,9 @@ Deno.serve(async (req) => {
     return json({ error: "Nie udało się odczytać bazy klientów." }, 502, origin);
   }
   if (!client) return json({ found: false, nip }, 200, origin);
+  // a client whose service is suspended (module windykacja) takes no new submissions: the form says so politely —
+  // one flag, never the reason, an amount or anything about a debt (this endpoint is public)
+  const st = (await blokadaKlienta(nip, "formularz")) ? { wstrzymane: true } : {};
 
   // The form only needs to know that documents can go to an address the office already has.
   // `email_hint` stays for the published form (it tests it for emptiness) but shows nothing of the address.
@@ -70,7 +74,7 @@ Deno.serve(async (req) => {
   try {
     const fd = firmaConfigured() ? await getFirma(nip) : null;
     if (fd && fd.found) {
-      return json({ found: true, nazwa: fd.nazwa || client.nazwa, nip, miasto: fd.miasto || client.miasto, ulica: fd.ulica || "", kod: fd.kod || "", regon: fd.regon || "", ma_email, email_hint }, 200, origin);
+      return json({ found: true, nazwa: fd.nazwa || client.nazwa, nip, miasto: fd.miasto || client.miasto, ulica: fd.ulica || "", kod: fd.kod || "", regon: fd.regon || "", ma_email, email_hint, ...st }, 200, origin);
     }
   } catch (_e) { /* fall back to the clients base / GUS below */ }
 
@@ -92,5 +96,5 @@ Deno.serve(async (req) => {
       }
     } catch (_e) { /* non-fatal — the base is enough */ }
   }
-  return json({ found: true, nazwa: client.nazwa, nip, miasto: client.miasto, ulica, kod, regon, ma_email, email_hint }, 200, origin);
+  return json({ found: true, nazwa: client.nazwa, nip, miasto: client.miasto, ulica, kod, regon, ma_email, email_hint, ...st }, 200, origin);
 });

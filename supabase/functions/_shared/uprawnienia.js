@@ -97,6 +97,10 @@
     ['ksiegowosc.narzedzia.biala_lista', 'Biała lista VAT', { e: 'F1' }],
     ['ksiegowosc.narzedzia.vies', 'VIES', { e: 'F1' }],
     ['ksiegowosc.narzedzia.rejestr', 'Rejestr sprawdzeń VAT', { e: 'R3' }],
+    ['ksiegowosc.windykacja', 'Windykacja — faktury po terminie, wezwania i wstrzymanie obsługi', { p: 'windykacja.html', e: 'G3 F3' }],
+    ['ksiegowosc.windykacja.wezwanie', 'Wysyłanie wezwania ostatecznego do zapłaty (e-mail i Telegram)', { e: 'F3' }],
+    ['ksiegowosc.windykacja.blokada', 'Wstrzymanie i przywrócenie obsługi klienta', { e: 'F3' }],
+    ['ksiegowosc.windykacja.wyjatek', 'Wyjątki od wstrzymanej obsługi (z powodem)', { a: 1 }],
 
     ['klienci', 'Klienci', {}],
     ['klienci.onboarding', 'Onboarding klientów', { s: 'onboarding', p: 'onboarding.html', e: 'G1' }],

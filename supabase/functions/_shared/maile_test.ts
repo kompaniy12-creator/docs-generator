@@ -248,7 +248,7 @@ Deno.test("każde wysłanie e-maila w funkcjach przechodzi przez rejestr (Poczta
       if (f.name !== "poczta") assert(src.includes("zRejestrem({"), f.name + "/" + p.name + ": wysyłka bez rejestru");
     }
   }
-  assertEquals(znalezione, { "klient/index.ts": 1, "komunikacja/core.ts": 1, "poczta/index.ts": 1, "rozliczenia/index.ts": 1, "strona/index.ts": 1, "terminy/index.ts": 1, "wyslij-komplet/index.ts": 1, "zadania/index.ts": 1 });
+  assertEquals(znalezione, { "klient/index.ts": 1, "komunikacja/core.ts": 1, "poczta/index.ts": 1, "rozliczenia/index.ts": 1, "strona/index.ts": 1, "terminy/index.ts": 1, "windykacja/index.ts": 1, "wyslij-komplet/index.ts": 1, "zadania/index.ts": 1 });
   // the login mail's text is not even handed to the registry, and nobody calls zal.poczta past it
   const klient = await Deno.readTextFile(new URL("klient/index.ts", katalog));
   const wpis = /await zRejestrem\(\{([^]*?)\n {2}\}, \(\) =>/.exec(klient)![1];

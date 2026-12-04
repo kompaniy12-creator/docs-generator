@@ -207,7 +207,8 @@
       var w = o.wybrani.indexOf(k.id) !== -1, x = o.wykluczeni.indexOf(k.id) !== -1;
       return '<div class="acts" style="padding:4px 0"><button type="button" class="mini' + (w ? ' on' : '') + '" data-dodaj="' + esc(k.id) + '">' + (w ? '✓ dodany' : '+ dodaj') + '</button>' +
         (recz ? '' : '<button type="button" class="mini' + (x ? ' on' : '') + '" data-wyklucz="' + esc(k.id) + '">' + (x ? '✓ wykluczony' : '− wyklucz') + '</button>') +
-        '<span>' + esc(k.nazwa) + ' <span class="sub">' + esc(k.nip || 'bez NIP') + ' · ' + esc(JN[k.jezyk]) + '</span></span>' +
+        // data-blokada: the shell adds the red label when the client's service is suspended (debt); the function skips it anyway
+        '<span data-blokada="' + esc(k.nip || '') + '" data-blokada-tryb="znacznik">' + esc(k.nazwa) + ' <span class="sub">' + esc(k.nip || 'bez NIP') + ' · ' + esc(JN[k.jezyk]) + '</span></span>' +
         (k.sub ? pill('bot: ' + k.sub, 'p-ok') : '') + (k.grupa ? pill('grupa', 'p-grey') : '') + (k.telefon ? pill('tel.', 'p-grey') : '') + (k.email ? pill('e-mail', 'p-grey') : '') + (k.obslugiwany ? '' : pill('obsługa zakończona', 'p-amber')) + '</div>';
     }).join('') || '<span class="sub">' + (q ? 'Brak pasujących klientów.' : recz ? 'Wyszukaj klienta, aby go dodać.' : 'Wyszukaj klienta, aby dodać go ręcznie albo wykluczyć.') + '</span>';
     $('eWybor').innerHTML = pill('dodani ręcznie: ' + o.wybrani.length, o.wybrani.length ? 'p-navy' : 'p-grey') + (recz ? '' : pill('wykluczeni: ' + o.wykluczeni.length, o.wykluczeni.length ? 'p-amber' : 'p-grey'));
@@ -231,7 +232,7 @@
       (plan.liczby.sms ? 'Szacunek SMS: ' + plan.sms_czesci + ' części. ' : '') + 'Wysyłka potrwa około ' + plan.minut + ' min.';
     var tylko = $('oTylkoBrak').checked, w = plan.wiersze.filter(function (x) { return !tylko || !x.kanaly.length; });
     $('otbl').tBodies[0].innerHTML = w.map(function (x) {
-      return '<tr><td>' + esc(x.nazwa) + '<small>' + esc(x.nip || 'bez NIP') + '</small></td><td>' + (x.kanaly.length ? x.kanaly.map(function (k) { return pill(KANAL[k.kanal] + ' · ' + (k.jezyk || ''), k.kanal === 'grupa' ? 'p-amber' : 'p-ok'); }).join('') : pill('nie dotrze', 'p-red')) + '</td>' +
+      return '<tr><td data-blokada="' + esc(x.nip || '') + '" data-blokada-tryb="znacznik">' + esc(x.nazwa) + '<small>' + esc(x.nip || 'bez NIP') + '</small></td><td>' + (x.kanaly.length ? x.kanaly.map(function (k) { return pill(KANAL[k.kanal] + ' · ' + (k.jezyk || ''), k.kanal === 'grupa' ? 'p-amber' : 'p-ok'); }).join('') : pill('nie dotrze', 'p-red')) + '</td>' +
         '<td>' + esc(x.powod || '') + (x.kanaly.length ? '<small>' + esc(x.kanaly.map(function (k) { return k.adres; }).join(', ')) + '</small>' : '') + '</td></tr>';
     }).join('') || '<tr><td colspan="3" class="empty">' + (tylko ? 'Rozsyłka dotrze do wszystkich wybranych klientów.' : 'Nikt nie został wybrany.') + '</td></tr>';
   }

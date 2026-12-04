@@ -43,6 +43,7 @@ import {
 } from "./logic.ts";
 import { wGodzinach } from "../sms/logic.ts";
 import { kluczAkcji, mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
+import { zablokowani } from "../windykacja/blokada.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -111,8 +112,8 @@ function czyscRozsylke(b: Any, ja: Osoba): { ok: true; r: Any } | { ok: false; e
   return { ok: true, r: { tytul, typ, strategia, kanaly, tresc: t.tresc, odbiorcy: czyscOdbiorcow(b?.odbiorcy) } };
 }
 async function plan(r: Any): Promise<{ plan: Plan; kl: KlientR[] }> {
-  const [kl, s, z] = await Promise.all([klienci(), subskrypcje(), zgody()]);
-  return { plan: rozwiaz(wybierz(kl, s.poKliencie, r.odbiorcy), s.poKliencie, z, r), kl };
+  const [kl, s, z, stop] = await Promise.all([klienci(), subskrypcje(), zgody(), zablokowani("rozsylka")]);
+  return { plan: rozwiaz(wybierz(kl, s.poKliencie, r.odbiorcy), s.poKliencie, z, r, stop), kl };
 }
 async function rozsylka(id: unknown): Promise<Any | null> {
   return UUID.test(String(id ?? "")) ? (await czytaj(`rozsylki?select=${KOL}&id=eq.${id}`))[0] ?? null : null;

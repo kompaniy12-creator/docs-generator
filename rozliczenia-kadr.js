@@ -83,7 +83,8 @@
         '<button type="button" class="mini" data-a="drukuj" data-k="' + esc(k.klient) + '">Raport — drukuj / PDF</button>' +
         (d.uprawnienia.ustawienia ? '<button type="button" class="mini" data-a="ustawienia" data-k="' + esc(k.klient) + '">Ustawienia klienta</button>' : '') +
         (d.admin ? '<button type="button" class="mini" data-a="partner" data-k="' + esc(k.klient) + '">Udział partnera</button>' : '') + '</span>';
-      var r = '<tr>' + td('Firma', '<b>' + esc(k.nazwa) + '</b><br>' + znaczki) +
+      // data-blokada: the shell adds the red label when the client's service is suspended until its debt is paid
+      var r = '<tr>' + td('Firma', '<b>' + esc(k.nazwa) + '</b><br>' + znaczki + (k.nip ? '<span data-blokada="' + esc(k.nip) + '" data-blokada-tryb="znacznik"></span>' : '')) +
         td('Status', pill(st[0], st[1]) + (k.korekta || fl.some(function (f) { return f.rodzaj === 'korekta'; }) ? ' ' + pill('korekta', 'p-red') : '') +
           (k.status !== 'draft' ? '<br><span class="sub">' + (k.wfirma_numer ? 'FV ' + esc(k.wfirma_numer) : 'faktura w przygotowaniu') + '</span>' : '') +
           (k.faktura_w_toku ? '<br><span class="sub">trwa przygotowanie FV…</span>' : '') +

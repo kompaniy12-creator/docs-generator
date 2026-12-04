@@ -126,6 +126,7 @@
       { href: 'ksiegowosc.html', ico: '📒', text: 'Klienci i zamknięcia miesiąca', short: 'Zamknięcia', wide: true },
       { href: 'terminy-ksiegowe.html', ico: '📅', text: 'Kalendarz terminów', short: 'Kalendarz', wide: true },
       { href: 'narzedzia-ksiegowe.html', ico: '🧮', text: 'Narzędzia księgowe', short: 'Narzędzia' },
+      { href: 'windykacja.html', ico: '💸', text: 'Windykacja — zaległe faktury', short: 'Windykacja', wide: true },
     ] },
     { label: 'Klienci', ico: '🗃️', items: [
       { href: 'klienci.html', ico: '🗃️', text: 'Baza klientów', short: 'Klienci', wide: true },
@@ -193,6 +194,11 @@
     '.ps-upr-off{display:none!important}',
     '.ps-upr-info{position:fixed;right:20px;bottom:20px;z-index:1200;max-width:380px;margin:0!important;display:block!important;padding:12px 16px;border-radius:10px;background:#fdecec;border:1px solid #f3c0c0;color:#8a1f1f;font:500 13.5px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;box-shadow:0 12px 32px rgba(15,23,42,.18);cursor:pointer}',
     '.ps-upr-info[hidden]{display:none!important}',
+    // debt: the red line of a client whose service is suspended (solid colours: readable on every theme)
+    '.ps-blokada{display:block;margin:0 0 12px;padding:9px 14px;border-radius:10px;background:#b91c1c!important;color:#fff!important;font:600 13.5px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;text-shadow:none!important;box-shadow:0 6px 18px rgba(185,28,28,.25)}',
+    '.ps-blokada a{color:#fff!important;text-decoration:underline}',
+    '.ps-blokada-znak{display:inline-block;margin:3px 0 0 6px;padding:2px 9px;border-radius:999px;background:#b91c1c!important;color:#fff!important;font:700 11.5px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;text-shadow:none!important;white-space:normal;vertical-align:1px}',
+    '.ps-blokada-pas{display:block;margin:6px 0;padding:7px 12px;border-radius:9px;background:#b91c1c!important;color:#fff!important;font:600 13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;text-shadow:none!important}',
     'body.ps{padding-left:var(--ps-w);background:#f6f8fb}',
     '#psSide{position:fixed;left:0;top:0;bottom:0;width:var(--ps-w);z-index:900;background:var(--ps-tint);border-right:1px solid #e1e7f0;display:flex;flex-direction:column;padding:18px 14px;overflow-y:auto;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}',
     // the menu's own scrollbar: thin and see-through, no white track beside the menu
@@ -467,6 +473,7 @@
     loadBadge(true);
     loadTasks(true);
     firstMail();
+    blokadyLaduj();
   }
 
   var FOLD_KEY = 'tdcg_menu_open';
@@ -790,6 +797,75 @@
   document.addEventListener('scroll', function (e) { if (mnu && !(e.target.nodeType === 1 && mnu.el.contains(e.target))) mnuClose(false); }, true);
   window.addEventListener('resize', function () { mnuClose(false); });
   window.addEventListener('hashchange', function () { mnuClose(false); });
+
+  // ---------------- debt: clients whose service is suspended (module windykacja) ----------------
+  // Every page gets a red line at the top of <main> naming the clients that are not served until their debt is paid.
+  // A page marks where one client appears with data-blokada="<NIP>": the shell puts the red line "Obsługa wstrzymana
+  // do spłaty zadłużenia: X zł (od DD.MM)" at the start of that element (data-blokada-tryb="znacznik": a small red label
+  // at its end — for a name in a table row). Also when the page renders it later. PortalBlokady.dla(nip) answers the
+  // page's own logic ({ klient, nazwa, kwota, od, tekst } or null); PortalBlokady.gotowe(fn) once the list is in.
+  // The list (names, amounts, dates; no invoices) comes from windykacja_blokady() and is kept a minute in this tab.
+  // This only shows the block: the functions refuse the stopped actions themselves.
+  var BLK_KEY = 'tdcg_blokady', blk = null, blkCzeka = [];
+  function blkZl(v) { var n = Math.round(Number(v || 0) * 100), c = String(Math.floor(Math.abs(n) / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ' '); return c.replace(/ /g, '\u00a0') + ',' + ('0' + Math.abs(n) % 100).slice(-2) + '\u00a0zł'; }
+  function blkTekst(b) { var d = String(b.od || '').slice(0, 10).split('-'); return 'Obsługa wstrzymana do spłaty zadłużenia' + (b.kwota == null ? '' : ': ' + blkZl(b.kwota)) + (d.length === 3 ? ' (od ' + d[2] + '.' + d[1] + ')' : ''); }
+  function blkUstaw(lista) {
+    blk = {};
+    (lista || []).forEach(function (b) { if (b && /^\d{10}$/.test(String(b.klient))) blk[b.klient] = { klient: b.klient, nazwa: String(b.nazwa || ''), kwota: b.kwota, od: b.od, tekst: blkTekst(b) }; });
+    blkPasek(); blkOznacz(document);
+    var f = blkCzeka; blkCzeka = []; f.forEach(function (fn) { try { fn(); } catch (e) { /* the page's own callback */ } });
+  }
+  function blokadyLaduj() {
+    if (!window.sb || !window.sb.rpc) return;
+    try { var o = JSON.parse(sessionStorage.getItem(BLK_KEY) || 'null'); if (o && o.u === cntWho && Date.now() - o.at < CNT_TTL && Date.now() >= o.at) return blkUstaw(o.l); } catch (e) { /* no storage */ }
+    window.sb.rpc('windykacja_blokady').then(function (r) {
+      if (!r || r.error) { blkUstaw([]); return; }
+      try { sessionStorage.setItem(BLK_KEY, JSON.stringify({ u: cntWho, at: Date.now(), l: r.data || [] })); } catch (e) { /* private mode */ }
+      blkUstaw(r.data || []);
+    }, function () { blkUstaw([]); });
+  }
+  function blkPasek() {
+    var main = document.querySelector('main'), stary = document.getElementById('psBlokady');
+    var l = Object.keys(blk || {}).map(function (k) { return blk[k]; });
+    if (!l.length || !main) { if (stary) stary.remove(); return; }
+    var el = stary || document.createElement('div');
+    el.id = 'psBlokady'; el.className = 'ps-blokada'; el.setAttribute('role', 'status');
+    var link = acc.has('onboarding') && mozeStrone('windykacja.html') && page !== 'windykacja.html';
+    el.innerHTML = '⛔ Nie obsługujemy do spłaty zadłużenia: ' + l.slice(0, 4).map(function (b) { return esc(b.nazwa) + (b.kwota == null ? '' : ' — ' + esc(blkZl(b.kwota))); }).join(' · ') +
+      (l.length > 4 ? ' i ' + (l.length - 4) + ' innych' : '') + (link ? ' · <a href="windykacja.html">szczegóły</a>' : '');
+    if (!stary) main.insertBefore(el, main.firstChild);
+  }
+  function blkElement(el) {
+    var nip = String(el.getAttribute('data-blokada') || '').replace(/\D/g, ''), b = blk && blk[nip], znak = el.getAttribute('data-blokada-tryb') === 'znacznik';
+    var jest = el.querySelector(':scope>.ps-blokada-pas,:scope>.ps-blokada-znak');
+    if (!b) { if (jest) jest.remove(); return; }
+    if (jest && jest.getAttribute('data-nip') === nip) return;
+    if (jest) jest.remove();
+    var x = document.createElement(znak ? 'span' : 'div');
+    x.className = znak ? 'ps-blokada-znak' : 'ps-blokada-pas'; x.setAttribute('data-nip', nip); x.setAttribute('role', 'status'); x.textContent = b.tekst;
+    if (znak) el.appendChild(x); else el.insertBefore(x, el.firstChild);
+  }
+  function blkOznacz(root) {
+    if (!blk || !root || root.nodeType !== 1 && root !== document) return;
+    if (root.matches && root.matches('[data-blokada]')) blkElement(root);
+    var l = root.querySelectorAll('[data-blokada]');
+    for (var i = 0; i < l.length; i++) blkElement(l[i]);
+  }
+  try {
+    new MutationObserver(function (zmiany) {
+      if (!blk) return;
+      for (var i = 0; i < zmiany.length; i++) {
+        var z = zmiany[i];
+        if (z.type === 'attributes') { blkElement(z.target); continue; }
+        for (var j = 0; j < z.addedNodes.length; j++) if (z.addedNodes[j].nodeType === 1 && !/ps-blokada/.test(z.addedNodes[j].className || '')) blkOznacz(z.addedNodes[j]);
+      }
+    }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-blokada'] });
+  } catch (e) { /* no observer: what is on the page when the list arrives is still marked */ }
+  window.PortalBlokady = {
+    dla: function (nip) { var k = String(nip || '').replace(/\D/g, ''); return blk && blk[k] ? blk[k] : null; },
+    gotowe: function (fn) { if (blk) fn(); else blkCzeka.push(fn); },
+    odswiez: function () { try { sessionStorage.removeItem(BLK_KEY); } catch (e) { /* no storage */ } blokadyLaduj(); },
+  };
 
   window.PortalShell = { refreshBadge: function () { loadBadge(); }, refreshTasks: function () { loadTasks(); }, refreshMail: function () { loadMail(); },
     menu: function (btn, items) { if (mnu && mnu.btn === btn) return mnuClose(true); mnuOpen(btn, items); }, menuClose: function () { mnuClose(true); } };

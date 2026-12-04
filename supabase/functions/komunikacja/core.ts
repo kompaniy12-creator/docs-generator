@@ -12,8 +12,9 @@ import { blok, LOGO_ZALACZNIK, RODO_TEKST, ukladMaila } from "../_shared/mail_ht
 import { jestWewnetrzny, zbior } from "../klienci-baza/wewnetrzne.ts";
 import { pierwszyNumer, wGodzinach } from "../sms/logic.ts";
 import { ustawieniaSms, wyslijSms } from "../sms/wyslij.ts";
+import { zablokowani } from "../windykacja/blokada.ts";
 import {
-  BOT_RE, czyGrupa, czytajTg, czytajUst, type Dane, ileWPrzebiegu, jezykKlienta, kiedyPonowic, klawiatura, type KlientR, linkBota, losowaSol, MAX_TG, sha256hex,
+  BOT_RE, czyGrupa, czytajTg, czytajUst, type Dane, ileWPrzebiegu, POWOD_BLOKADY, jezykKlienta, kiedyPonowic, klawiatura, type KlientR, linkBota, losowaSol, MAX_TG, sha256hex,
   type Sub, tgHtml, tokenZSoli, type Tresc, type Ust, wariantMail, wariantSms, wariantTg, wstaw, type Zgody,
 } from "./logic.ts";
 
@@ -306,6 +307,7 @@ export async function kolejka(o: { budzetMs?: number } = {}): Promise<Any> {
   wynik.pobrane = wiersze.length;
   if (wiersze.length) {
     const kl = new Map((await klienci()).map((k) => [k.id, k])), linki = new Map<string, string>(), stop = new Set<string>();
+    const wstrzymani = await zablokowani("rozsylka"); // debt: suspended since the list was frozen
     let tgCzeka: Date | null = null, pierwsza = true;
     const oddaj = (w: Wiersz, kiedy?: Date) => zmien(`rozsylka_odbiorcy?id=eq.${w.id}`, { status: "kolejka", ...(kiedy ? { nastepna_proba: iso(kiedy) } : {}) });
     for (const w of wiersze) {
@@ -317,7 +319,7 @@ export async function kolejka(o: { budzetMs?: number } = {}): Promise<Any> {
       if (!pierwsza) await zal.spij(ust.odstep_ms);
       pierwsza = false;
       let s: Skutek;
-      try { s = await wyslijWiersz(w, r, kl.get(w.klient), linki); }
+      try { s = wstrzymani.has(w.klient) ? { s: "pominieto", powod: POWOD_BLOKADY } : await wyslijWiersz(w, r, kl.get(w.klient), linki); }
       catch (_e) { s = { s: "niepewny", powod: "błąd w trakcie wysyłania — nie wiadomo, czy wiadomość wyszła", liczy: true }; }
       const teraz = zal.teraz();
       let bledy = r.bledy_z_rzedu;

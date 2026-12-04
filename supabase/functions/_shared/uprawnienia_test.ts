@@ -95,7 +95,7 @@ Deno.test("katalog: klucze są poprawne, każdy ma rodzica, szablony są znormal
 // the keys the functions check — every string literal that looks like a key, in the files that check the list
 const PLIKI = ["terminy/index.ts", "wyslij-komplet/index.ts", "sms/index.ts", "komunikacja/index.ts", "poczta/core.ts", "asystent/core.ts", "akta/index.ts", "translate-docs/index.ts", "vat/index.ts",
   "wfirma/index.ts", "klienci-baza/index.ts", "klient/portal.ts", "podpisy/core.ts", "firma/index.ts", "zadania/index.ts", "klienci-list/index.ts", "skany/index.ts",
-  "maile/index.ts", "maile/logic.ts", "rozliczenia/index.ts"];
+  "maile/index.ts", "maile/logic.ts", "rozliczenia/index.ts", "windykacja/index.ts"];
 Deno.test("każdy klucz sprawdzany w funkcjach istnieje w katalogu i jest tam oznaczony jako blokada funkcji — i odwrotnie", async () => {
   const uzyte = new Set<string>();
   for (const p of PLIKI) {

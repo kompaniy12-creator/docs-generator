@@ -258,7 +258,8 @@
       var st = r.status || 'nowe';
       card.innerHTML =
         '<div class="card-head" role="button" tabindex="0" aria-expanded="false">' +
-          '<div class="who"><strong>' + esc(r.worker_name || '(bez nazwy)') + '</strong>' +
+          // data-blokada: the shell adds the red label when the employer's service is suspended (debt)
+          '<div class="who" data-blokada="' + esc(String((r.payload || {}).z_nip || '').replace(/\D/g, '')) + '" data-blokada-tryb="znacznik"><strong>' + esc(r.worker_name || '(bez nazwy)') + '</strong>' +
             '<small>' + esc(podpisKarty(r)) + '</small></div>' +
           '<span class="badge b-' + st + '">' + esc(STATUS_LABEL[st] || st) + '</span>' +
           '<span class="chev">›</span>' +
@@ -279,7 +280,13 @@
         var sb = ev.target.closest('[data-sact]'); if (sb && !sb.disabled) przypomnieniaStop(card, r, sb);
       });
       card.querySelectorAll('[data-act]').forEach(function (btn) {
-        btn.addEventListener('click', function (ev) { ev.stopPropagation(); onAction(r, btn.getAttribute('data-act'), card); });
+        btn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          var act = btn.getAttribute('data-act'), bl = window.PortalBlokady && window.PortalBlokady.dla((r.payload || {}).z_nip);
+          // debt: no new komplet for a client whose service is suspended (an administrator's exception lets the send through on the server)
+          if (bl && act === 'generuj' && !confirm(bl.tekst + '.\n\nKomplet dla tego klienta generuje się tylko w ramach wyjątku administratora. Kontynuować?')) return;
+          onAction(r, act, card);
+        });
       });
       // Edytuj / Zapisz / Anuluj of the data blocks; a change of a ticked box shows or locks the fields it concerns
       card.querySelector('[data-bloki]').addEventListener('click', function (ev) {
@@ -431,6 +438,8 @@
     }).join('<br>');
     box.innerHTML =
       '<h4>Wyślij klientowi do podpisu</h4>' +
+      // the client's service is suspended until its debt is paid: the function refuses the send, the page says so first
+      (info.blokada ? '<div class="warn" role="status">' + esc(info.blokada.komunikat) + '</div>' : '') +
       '<div class="send-plik">Zostanie wysłany plik: <strong>' + esc(K.kompletNazwa(info.filename)) + '</strong> (wygenerowany ' + esc(K.czasWarszawa(info.wygenerowano) || 'data nieznana') + ')' +
         (ks.ok ? ' <button type="button" class="btn-podglad" data-kact="podglad">👁 Podgląd</button>' : '') + '</div>' +
       (ks.nieaktualny ? '<div class="warn">Dane zgłoszenia zmieniono po wygenerowaniu tego kompletu — wygeneruj go ponownie przed wysłaniem.</div>' : '') +
@@ -442,7 +451,7 @@
       '<label><input type="checkbox" data-ch="telegram"' + (info.telegram ? ' checked' : ' disabled') + ' /> Telegram klienta' +
         (info.telegram ? '' : ' <span class="muted">— brak czatu Telegram tego klienta w bazie</span>') + '</label>' +
       (history ? '<div class="muted" style="margin-top:6px">Wysłano wcześniej:<br>' + history + (window.PortalAccess && window.PortalAccess.mozeStrone('maile.html') ? '<br><a href="maile.html?zgloszenie=' + encodeURIComponent(r.id) + '">Zobacz wysłane e-maile</a>' : '') + '</div>' : '') +
-      '<div class="row-btn"><button class="btn-send" data-go>Wyślij</button><button class="btn-del" data-cancel>Anuluj</button></div>' +
+      '<div class="row-btn"><button class="btn-send" data-go' + (info.blokada ? ' disabled title="Obsługa klienta wstrzymana (zadłużenie)"' : '') + '>Wyślij</button><button class="btn-del" data-cancel>Anuluj</button></div>' +
       '<div data-res style="margin-top:8px"></div>';
     box.querySelector('[data-cancel]').addEventListener('click', function () { box.remove(); });
     box.querySelector('[data-go]').addEventListener('click', async function () {
