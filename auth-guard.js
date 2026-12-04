@@ -24,7 +24,7 @@
 
   // Speed only, no effect on access: open the connection to the backend and fetch the two shell scripts while the
   // session is being checked. They are still EXECUTED only after the check below, in the same order as before.
-  var SHELL_V = '10';
+  var SHELL_V = '11';
   try {
     [['preconnect', 'https://dpfxwkxpzqqjtmgqwozw.supabase.co', ''], ['preload', 'portal-theme.js?v=' + SHELL_V, 'script'], ['preload', 'portal-shell.js?v=' + SHELL_V, 'script']].forEach(function (x) {
       var l = document.createElement('link');
@@ -49,28 +49,33 @@
   function ping(url) {
     return new Promise(function (done) {
       var ac = window.AbortController ? new AbortController() : null;
-      var t = setTimeout(function () { if (ac) ac.abort(); done(false); }, 10000);
+      var t = setTimeout(function () { if (ac) ac.abort(); done(false); }, 25000);
       var key = '';
       try { key = (window.sb && window.sb.supabaseKey) || ''; } catch (e) {}
       nativeFetch.call(window, url, { headers: { apikey: key }, cache: 'no-store', signal: ac ? ac.signal : undefined })
         .then(function (r) { clearTimeout(t); done(r.status < 500); }, function () { clearTimeout(t); done(false); });
     });
   }
+  // a slow server is not a dead one (on small compute a call can take 5-15 s): each probe waits 25 s, and before the
+  // notice appears a failed probe is repeated once 8 s later
+  function proba() { return Promise.all([ping(SB_BASE + '/auth/v1/health'), ping(SB_BASE + '/rest/v1/rpc/portal_moze?k=ping')]).then(function (r) { return r[0] && r[1]; }); }
   function sprawdz() {
     if (srv.sonda) return srv.sonda;
     srv.ost = Date.now();
     if (srv.el) srv.el.classList.add('ps-sv-czeka');
-    srv.sonda = Promise.all([ping(SB_BASE + '/auth/v1/health'), ping(SB_BASE + '/rest/v1/rpc/portal_moze?k=ping')]).then(function (r) {
+    srv.sonda = proba().then(function (ok) {
+      if (ok || srv.awaria) return ok;
+      return new Promise(function (d) { setTimeout(d, 8000); }).then(proba);
+    }).then(function (ok) {
       srv.sonda = null;
       if (srv.el) srv.el.classList.remove('ps-sv-czeka');
-      var ok = r[0] && r[1];
       if (!ok) awariaPokaz(); else if (srv.awaria) awariaKoniec();
       return ok;
     });
     return srv.sonda;
   }
   // a signal from a request: ask, at most once every 20 s while all is well
-  function sygnal() { if (srv.awaria || srv.sonda || Date.now() - srv.ost < 20000) return; sprawdz(); }
+  function sygnal() { if (srv.awaria || srv.sonda || Date.now() - srv.ost < 60000) return; sprawdz(); }
   function zdarzenie(ok) { try { document.dispatchEvent(new CustomEvent('portal:serwer', { detail: { ok: ok } })); } catch (e) {} }
   function awariaPokaz() {
     var nowa = !srv.awaria;
@@ -198,9 +203,9 @@
         if (url.indexOf(AUTH_BASE) === 0 && window.AbortController && !(init && init.signal)) {
           var ac = new AbortController();
           init = Object.assign({}, init || {}, { signal: ac.signal });
-          limit = setTimeout(function () { nasz = true; ac.abort(); }, 15000);
+          limit = setTimeout(function () { nasz = true; ac.abort(); }, 30000);
         }
-        var wisi = setTimeout(sygnal, 10000);
+        var wisi = setTimeout(sygnal, 25000);
         var p = nativeFetch.call(window, input, init);
         p.then(function (r) { clearTimeout(wisi); clearTimeout(limit); if (r.status >= 500) sygnal(); },
           function (e) { clearTimeout(wisi); clearTimeout(limit); if (nasz || !(e && e.name === 'AbortError')) sygnal(); });
@@ -294,7 +299,7 @@
     awariaPokaz();
     if (!wszedl) dalej(z, true);
   }
-  var czekaj = setTimeout(function () { if (!rozstrzygniete && !wszedl) bezSerwera(); }, 10000);
+  var czekaj = setTimeout(function () { if (!rozstrzygniete && !wszedl) bezSerwera(); }, 20000);
 
   window.sb.auth.getSession().then(function (res) {
     rozstrzygniete = true; clearTimeout(czekaj);
