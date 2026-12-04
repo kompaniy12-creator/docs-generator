@@ -503,8 +503,83 @@
       '<button type="button" class="mini" data-kact="pobierz" data-upr="kadry.komplet">⬇ Pobierz</button>' + sk.akcje + '</div></section>';
   }
 
+  // ---------------- Kontrola automatyczna (shadow mode; supabase/functions/autokontrola, table autokontrola_wyniki) ----------------
+  // The rule labels: the same list as REGULY in supabase/functions/autokontrola/logic.ts (its test compares them).
+  var AK_REGULY = {
+    brak_pola: 'Brak wymaganego pola', pesel_suma: 'PESEL — błędna cyfra kontrolna', pesel_data: 'PESEL niezgodny z datą urodzenia', pesel_brak_polak: 'Obywatel Polski bez PESEL',
+    data_format: 'Nieprawidłowa data', nip_firmy: 'NIP firmy nieprawidłowy', nip_pracownika: 'NIP pracownika nieprawidłowy', email_format: 'Nieprawidłowy e-mail',
+    email_firmy_brak: 'Brak e-maila firmy (w zgłoszeniu i w bazie)', kod_pocztowy: 'Kod pocztowy nie w formacie 00-000', konto: 'Numer konta nieprawidłowy', telefon: 'Telefon w nieznanym formacie',
+    placa_brak: 'Brak wynagrodzenia', placa_format: 'Wynagrodzenie — nieprawidłowa kwota', placa_minimum: 'Wynagrodzenie poniżej minimalnego', placa_niesprawdzalna: 'Stawka miesięczna bez liczby godzin',
+    godziny: 'Liczba godzin zlecenia', umowa_daty: 'Data zakończenia przed rozpoczęciem', umowa_koniec_brak: 'Brak daty zakończenia umowy', umowa_probny: 'Okres próbny ponad 3 miesiące',
+    umowa_okreslony: 'Umowa na czas określony ponad 33 miesiące', umowa_zakonczona: 'Umowa już się zakończyła', zus_po_terminie: 'Termin zgłoszenia do ZUS minął', zus_krotki: 'Krótki termin zgłoszenia do ZUS',
+    dokument_brak: 'Brak wymaganego dokumentu', dokumenty_lista: 'Brak listy plików (zgłoszenie spoza formularza)', dokumenty_tresc: 'Treść skanów — sprawdza człowiek',
+    waznosc_przed_startem: 'Dokument nieważny w dniu rozpoczęcia', waznosc_krotsza: 'Dokument ważny krócej niż umowa', waznosc_bezterminowa: 'Umowa bezterminowa, dokument terminowy',
+    waznosc_odczyt: 'Daty ważności do odczytania ze skanów', badania_przed_startem: 'Badania lekarskie nieważne w dniu rozpoczęcia',
+    legalizacja_powiadomienie: 'Powiadomienie urzędu pracy — obywatelstwo inne niż ukraińskie', legalizacja_oswiadczenie: 'Oświadczenie — obywatelstwo spoza listy',
+    legalizacja_nieznana: 'Nierozpoznane zamówienie legalizacji', legalizacja_zamowienie: 'Legalizację przygotuje biuro (zamówienie)', legalizacja_sami: 'Klient sam złoży powiadomienie',
+    wzor_brak: 'Firma ma własne wzory, żaden nie pasuje', wzor_stawka: 'Stawka we wzorze firmy inna niż w zgłoszeniu', wzor_czeka: 'Wzór od klienta czeka na przygotowanie',
+    wzor_klienta: 'Umowa z wzoru firmy', wzor_standardowy: 'Umowa ze wzoru standardowego', klient_nieznany: 'NIP spoza bazy klientów', klient_wstrzymany: 'Obsługa klienta wstrzymana',
+    klient_zakonczony: 'Obsługa klienta zakończona', klient_zadluzenie: 'Klient zablokowany (zadłużenie)', potw_skany: 'Brak potwierdzenia odesłania skanów', potw_rodo: 'Brak oświadczenia RODO klienta',
+    duplikat_otwarte: 'Ta sama osoba w innym otwartym zgłoszeniu', duplikat_zatrudniony: 'Osoba już w rejestrze tej firmy', rodzina_pesel: 'PESEL członka rodziny nieprawidłowy',
+  };
+  var AK_WERDYKT = { gotowe: ['ak-ok', 'gotowe — portal wysłałby komplet sam'], do_sprawdzenia: ['do-uz', 'do sprawdzenia przez kadry'], blokada: ['zus-po', 'blokada — komplet nie może wyjść'] };
+  var AK_WAGA = { blokada: ['zus-po', 'blokada'], blad: ['do-uz', 'do poprawy'], uwaga: ['ak-uw', 'uwaga'], reczne: ['ak-info', 'ręcznie'], info: ['ak-info', 'info'] };
+  var AK_WYNIK = { zgodne: 'zgodny z decyzją kadr', przeoczenie: 'kadry poprawiły coś, czego kontrola nie wskazała', falszywy_alarm: 'kontrola wskazała coś, czego kadry nie poprawiły',
+    czesciowo: 'częściowo zgodny', w_toku: 'czeka na decyzję kadr (wysłanie kompletu)', brak_oryginalu: 'brak danych oryginalnych — nie porównano' };
+  var AK_BLOKI = { umowa: 1, firma: 1, pracownik: 1, adres: 1, kontakt: 1, terminy: 1, rodzina: 1, legalizacja: 1, dokumenty: 1, komplet: 1 };
+  function akRegula(k) { return etyk(AK_REGULY, k) || String(k || ''); }
+  function akPole(k) { return Object.prototype.hasOwnProperty.call(ETYKIETY, k) ? ETYKIETY[k] : ({ documents: 'Dokumenty', potw_skany: 'Potwierdzenie skanów', potw_rodo: 'Oświadczenie RODO', zamow_praca: 'Zamówienie legalizacji', praca_sami: 'Powiadomienie przez klienta' }[k] || String(k || '')); }
+  /** The card's "Kontrola automatyczna" block. w: the newest autokontrola_wyniki row (biezacy) or null; c: the
+   *  autokontrola_porownania row or null; stan: '' | 'laduje' | 'blad'. Each problem links to its block (data-ak-blok);
+   *  the button "Sprawdź teraz" carries data-ak="sprawdz" and data-upr. Shadow mode: the block says the portal sends nothing. */
+  function autokontrolaHTML(w, c, stan) {
+    var h = '<section class="zb subgroup zb-ak" data-ak-box><div class="zb-h"><h3>Kontrola automatyczna</h3>' +
+      '<button type="button" class="mini" data-ak="sprawdz" data-upr="kadry.zgloszenia">Sprawdź teraz</button></div>' +
+      '<p class="zb-uw ak-tryb">Tryb testowy — portal niczego nie wysyła sam. Wynik służy do porównania z decyzją kadr.</p>';
+    if (stan === 'laduje') return h + '<p class="zb-uw" data-ak-stan="laduje">Wczytuję wynik…</p></section>';
+    if (stan === 'blad') return h + '<p class="zb-uw" data-ak-stan="blad">Nie udało się wczytać wyniku kontroli.</p></section>';
+    if (!w) return h + '<p class="zb-uw" data-ak-stan="brak">Jeszcze nie sprawdzono — wynik pojawi się w ciągu kilku minut od zapisu zgłoszenia.</p></section>';
+    var v = etyk(AK_WERDYKT, w.werdykt) || ['ak-info', String(w.werdykt || '')];
+    var pr = Array.isArray(w.problemy) ? w.problemy.filter(function (x) { return x && typeof x === 'object'; }) : [];
+    var glowne = pr.filter(function (x) { return x.waga !== 'info'; }), info = pr.filter(function (x) { return x.waga === 'info'; });
+    h += '<div class="ak-werdykt" data-ak-werdykt="' + esc(w.werdykt) + '"><span class="pill ' + v[0] + '">' + esc(v[1]) + '</span>' +
+      (w.at ? ' <span class="nic">sprawdzono ' + esc(czasWarszawa(w.at)) + '</span>' : '') + '</div>';
+    function linia(x) {
+      var g = etyk(AK_WAGA, x.waga) || ['ak-info', ''], blok = etyk(AK_BLOKI, x.blok) ? x.blok : '';
+      var pl = (Array.isArray(x.pola) ? x.pola : []).map(akPole).filter(Boolean), pola = pl.join(', ');
+      return '<li data-ak-kod="' + esc(x.kod) + '"><span class="pill ' + g[0] + '">' + esc(g[1]) + '</span> ' + esc(x.tekst || akRegula(x.kod)) +
+        (blok ? ' <button type="button" class="ak-link" data-ak-blok="' + blok + '"' + (pola ? ' title="' + esc(pola) + '"' : '') + '>przejdź do pola' + (pl.length ? ': ' + esc(pl[0]) + (pl.length > 1 ? ' …' : '') : '') + '</button>' : '') + '</li>';
+    }
+    if (glowne.length) h += '<ul class="ak-lista">' + glowne.map(linia).join('') + '</ul>';
+    else h += '<p class="zb-uw">Nie znaleziono problemów.</p>';
+    if (info.length) h += '<p class="zb-uw ak-info-l">' + info.map(function (x) { return esc(x.tekst || akRegula(x.kod)); }).join(' · ') + '</p>';
+    if (c && etyk(AK_WYNIK, c.wynik)) {
+      h += '<p class="zb-uw" data-ak-por="' + esc(c.wynik) + '">Porównanie z pracą kadr: <b>' + esc(AK_WYNIK[c.wynik]) + '</b>' +
+        ((c.przeoczone || []).length ? ' — poprawione bez wskazania: ' + esc(c.przeoczone.map(akPole).join(', ')) : '') +
+        ((c.falszywe || []).length ? ' — wskazane bez poprawki: ' + esc(c.falszywe.map(akRegula).join(', ')) : '') + '</p>';
+    }
+    return h + '</section>';
+  }
+  /** Administrators: the statistics of autokontrola_statystyka() -> HTML (counts, field labels, rule labels only). */
+  function autokontrolaStatHTML(s) {
+    if (!s || typeof s !== 'object') return '<p class="zb-uw">Brak danych.</p>';
+    var n = function (v) { return Number(v) || 0; };
+    var lista = function (a, f) { return (Array.isArray(a) && a.length) ? '<ul class="ak-lista">' + a.map(function (x) { return '<li>' + esc(f(x)) + ' — <b>' + n(x.n) + '</b></li>'; }).join('') + '</ul>' : '<p class="zb-uw">—</p>'; };
+    var wg = s.wg_wyniku || {}, bz = s.biezace || {};
+    return '<dl class="kv ak-stat">' +
+      '<div class="kv-r"><dt>Zgodność z decyzją kadr</dt><dd data-ak-proc>' + (s.procent == null ? '<span class="nic">brak decyzji do porównania</span>' : esc(String(s.procent).replace('.', ',')) + ' % (' + n(s.zgodne) + ' z ' + n(s.decyzji) + ')') + '</dd></div>' +
+      '<div class="kv-r"><dt>„Gotowe” trafnie / błędnie</dt><dd>' + n(s.gotowe_trafnie) + ' / ' + n(s.gotowe_bledne) + '</dd></div>' +
+      '<div class="kv-r"><dt>Wyniki porównania</dt><dd>' + Object.keys(AK_WYNIK).filter(function (k) { return n(wg[k]); }).map(function (k) { return esc(AK_WYNIK[k]) + ': ' + n(wg[k]); }).join('<br>') + '</dd></div>' +
+      '<div class="kv-r"><dt>Otwarte zgłoszenia teraz</dt><dd>gotowe: ' + n(bz.gotowe) + ' · do sprawdzenia: ' + n(bz.do_sprawdzenia) + ' · blokada: ' + n(bz.blokada) + '</dd></div>' +
+      '</dl>' +
+      '<h4 class="ak-h4">Przeoczenia — pola poprawione przez kadry bez wskazania</h4>' + lista(s.przeoczenia, function (x) { return akPole(x.pole); }) +
+      '<h4 class="ak-h4">Fałszywe alarmy — reguły bez poprawki</h4>' + lista(s.falszywe, function (x) { return akRegula(x.kod); }) +
+      '<h4 class="ak-h4">Najczęstsze problemy w otwartych zgłoszeniach</h4>' + lista(s.problemy_biezace, function (x) { return akRegula(x.kod); });
+  }
+
   var api = { BLOKI: BLOKI, BLOK: BLOK, F: F, ETYKIETY: ETYKIETY, KADRY: KADRY, TYP_LABEL: TYP_LABEL, typ: function (k) { return etyk(TYP_LABEL, k); }, widoczne: widoczne, blokHTML: blokHTML, zbierz: zbierz,
     peselOk: peselOk, nipOk: nipOk, nrbOk: nrbOk, esc: esc, plData: plData,
+    AK_REGULY: AK_REGULY, autokontrolaHTML: autokontrolaHTML, autokontrolaStatHTML: autokontrolaStatHTML,
     kompletSciezkaOk: kompletSciezkaOk, kompletNazwa: kompletNazwa, kompletStan: kompletStan, kompletHTML: kompletHTML, czasWarszawa: czasWarszawa, skanyStan: skanyStan, skanyHTML: skanyHTML,
     teraz: function () { return new Date(); } }; // the clock of the ZUS deadline mark (tests set a fixed one)
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -68,6 +68,82 @@
   .pd-dense .box{padding:11px 13px}.pd-dense .line{padding:5px 0;font-size:13px}.pd-dense .hint{margin-bottom:6px}
   .pd-dense .tiles{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.pd-dense .cols{gap:10px}
   .stamp{color:#8a97ab;font-size:12px;text-align:right;margin:14px 0 0}
+  /* the owner's panels (pulpit-wlasciciel.js) */
+  :root{--wl-grid:rgba(100,116,139,.22);--wl-mark:var(--brand-navy)}
+  .wl-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px 18px;margin:4px 0 10px}
+  .wl-kpi{border-left:3px solid var(--brand-navy);padding:2px 0 2px 10px;min-width:0}
+  .wl-kpi span{display:block;font-size:12.5px;color:#5a6577}
+  .wl-kpi b{display:block;font-size:24px;line-height:1.2;color:var(--brand-navy);font-weight:700}
+  .wl-kpi b small{font-size:13px;font-weight:600;color:#5a6577}
+  .wl-kpi>small{display:block;font-size:12px;color:#7a8699}
+  .wl-seg{display:flex;gap:2px;height:8px;border-radius:99px;overflow:hidden;margin-top:5px;max-width:220px}
+  .wl-seg i{display:block;min-width:4px;background:var(--wl-mark)}
+  .wl-seg .s1{opacity:.28}.wl-seg .s2{opacity:.6}.wl-seg .s3{opacity:1}
+  .wl-chart{margin:12px 0 2px}
+  .wl-plot{position:relative;height:180px;margin:0 0 0 52px}
+  .wl-grid{position:absolute;left:0;right:0;height:0;border-top:1px solid var(--wl-grid)}
+  .wl-grid span{position:absolute;right:100%;margin-right:8px;transform:translateY(-50%);font-size:11px;color:#7a8699;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .wl-cols{position:absolute;inset:0;display:flex}
+  .wl-col{flex:1;position:relative;display:flex;align-items:flex-end;justify-content:center;outline:none;border-radius:6px}
+  .wl-col:hover{background:rgba(100,116,139,.08)}
+  .wl-col:focus-visible{box-shadow:0 0 0 2px var(--brand-navy)}
+  .wl-col i{display:block;width:min(24px,55%);background:var(--wl-mark);border-radius:4px 4px 0 0}
+  .wl-col.teraz i{opacity:.45}
+  .wl-val{position:absolute;left:0;right:0;text-align:center;padding-bottom:3px;font-size:11.5px;font-weight:600;color:#3a4759;white-space:nowrap}
+  .wl-x{display:flex;margin-left:52px;padding-top:4px}
+  .wl-x span{flex:1;text-align:center;font-size:11.5px;color:#5a6577}
+  .wl-foot{margin:6px 0 4px}
+  .wl-det{margin:0 0 12px;font-size:13px}
+  .wl-det summary{cursor:pointer;color:var(--brand-navy);font-weight:600;font-size:12.5px}
+  .wl-tab{border-collapse:collapse;width:100%;margin-top:6px;font-size:13px}
+  .wl-tab th,.wl-tab td{padding:5px 8px;border-bottom:1px solid #eef1f6;text-align:right;font-variant-numeric:tabular-nums}
+  .wl-tab th:first-child,.wl-tab td:first-child{text-align:left}
+  .wl-tab th{font-size:12px;color:#7a8699;font-weight:600}
+  .wl-two{display:grid;grid-template-columns:1fr 1fr;gap:6px 28px}
+  .wl-two .bar{flex-basis:90px}
+  .wl-h3{font-size:13px;margin:6px 0 4px;color:#3a4759;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+  .wl-sw{display:inline-flex;border:1px solid #d4dbe6;border-radius:8px;overflow:hidden}
+  .wl-sw button{border:none;background:transparent;color:var(--brand-navy);font:inherit;font-size:12px;font-weight:600;padding:3px 9px;cursor:pointer}
+  .wl-sw button.on{background:var(--brand-navy);color:#fff}
+  .wl-num{font-variant-numeric:tabular-nums;white-space:nowrap}
+  .wl-big{margin:2px 0 8px}
+  .wl-big b{display:block;font-size:28px;line-height:1.15;color:var(--brand-navy)}
+  .wl-big span{font-size:13px;color:#5a6577}
+  .wl-warn{margin:0 0 10px;padding:7px 10px;border-left:3px solid #b45309;background:rgba(254,243,199,.7);color:#7c2d12;font-size:12.5px;border-radius:6px}
+  .wl-flow{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:2px 0 10px}
+  .wl-step{display:block;text-decoration:none;color:inherit;border:1px solid #e5e9ef;border-radius:10px;padding:9px 10px;min-width:0}
+  .wl-step:hover{border-color:var(--brand-navy)}
+  .wl-step b{display:block;font-size:24px;line-height:1.1;color:var(--brand-navy)}
+  .wl-step span{display:block;font-size:12px;color:#5a6577;line-height:1.3;margin-top:2px}
+  .wl-step.amber b{color:#b45309}.wl-step.green b{color:#166534}.wl-step.zero b{color:#9aa6b8}
+  .wl-z{margin-left:6px;color:#7a8699;white-space:nowrap}
+  .box[data-widget^="wl_"] .line .n{white-space:normal;overflow:visible}
+  .box[data-widget^="wl_"] .line>:not(.n){flex-shrink:0}
+  .wl-cta{margin:10px 0 0;font-size:13px}.wl-cta a{color:var(--brand-navy);font-weight:600;text-decoration:none}
+  .wl-sub{margin:12px 0 2px}
+  #wlTip{position:fixed;z-index:1001;max-width:260px;padding:8px 10px;border-radius:9px;background:rgba(15,23,42,.94);color:#fff;font-size:12.5px;line-height:1.45;white-space:pre-line;pointer-events:none;box-shadow:0 8px 24px rgba(15,23,42,.3)}
+  @media(max-width:720px){
+    .wl-two{grid-template-columns:1fr}
+    .wl-flow{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .wl-flow .wl-step:last-child{grid-column:1/-1}
+    .wl-plot{height:150px;margin-left:44px}.wl-x{margin-left:44px}
+    .wl-val{font-size:10.5px}
+  }
+  /* clear blocks on a dark background: light marks and readable state colours (the theme turns text white) */
+  html.pt-clear body.ps main .box{--wl-grid:rgba(255,255,255,.16);--wl-mark:rgba(255,255,255,.85)}
+  html.pt-clear body.ps main .box .wl-kpi{border-left-color:rgba(255,255,255,.55)}
+  html.pt-clear body.ps main .box .wl-col.teraz i{opacity:.55}
+  html.pt-clear body.ps main .box .wl-col:hover{background:rgba(255,255,255,.08)}
+  html.pt-clear body.ps main .box .wl-step{border-color:rgba(255,255,255,.2)}
+  html.pt-clear body.ps main .box .wl-step:hover{background:rgba(255,255,255,.1)}
+  html.pt-clear body.ps main .box .wl-step.amber b{color:#fcd34d!important}
+  html.pt-clear body.ps main .box .wl-step.green b{color:#86efac!important}
+  html.pt-clear body.ps main .box .wl-step.zero b{color:rgba(255,255,255,.45)!important}
+  html.pt-clear body.ps main .box .wl-sw{border-color:rgba(255,255,255,.35)}
+  html.pt-clear body.ps main .box .wl-sw button{color:#fff}
+  html.pt-clear body.ps main .box .wl-sw button.on{background:rgba(255,255,255,.22)}
+  html.pt-clear body.ps main .box .wl-warn{background:rgba(245,158,11,.16);border-left-color:#fcd34d}
+  html.pt-clear body.ps main .box .wl-tab :is(th,td){border-color:rgba(255,255,255,.14)}
 </style>
 </head>
 <body>
@@ -82,6 +158,9 @@
   <div class="cols" id="cols"></div>
   <div class="stamp" id="stamp"></div>
 </main>
-<script src="pulpit.js?v=4"></script>
+<script src="ksieg-terminy.js?v=2"></script>
+<script src="zus-termin.js?v=1"></script>
+<script src="pulpit-wlasciciel.js?v=1"></script>
+<script src="pulpit.js?v=5"></script>
 </body>
 </html>

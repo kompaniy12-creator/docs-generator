@@ -2,8 +2,9 @@
 // database. index.ts reads the data, calls these and writes what they say; blokada.ts (the check other functions use)
 // and the tests use the same functions.
 //
-// What is owed. The invoices come from wFirma (table `invoices`: the portal's sync `faktury` and the office's invoice
-// bot write it; both only read here). An invoice is owed by the client whose NIP it carries (the column
+// What is owed. The invoices come from wFirma: the panel copy windykacja_faktury (collected from the wFirma web panel,
+// panel.ts maps a row to a Faktura) when it is fresh, else the table `invoices` (the portal's sync `faktury` and the
+// office's invoice bot write it; only read here). An invoice is owed by the client whose NIP it carries (the column
 // contractor_nip, else the NIP inside wfirma_data). Its open amount: nothing when it is paid (status or wFirma's
 // paymentstate "paid") or a pro forma / offer; else what wFirma says is left (`remaining`), else the total less what
 // was already paid (`alreadypaid` — a partial payment), else the total. "Overdue" is computed here from the due date
@@ -30,6 +31,9 @@ export const NAZWY_AKCJI: Record<AkcjaBlokady, string> = {
 };
 export const BIURO_KSIEGOWOSC = "ksiegowosc@td-group.pl", BIURO_TELEFON = "61 600 68 28";
 const NIE_DLUG = new Set(["proforma", "offer"]);
+/** A row of the panel copy (panel.ts) whose payment state wFirma leaves undefined, or that a complete collection no
+ *  longer saw: never owed, and never "paid" either (stanPozycji: brak_danych). */
+const BEZ_STANU = new Set(["undefined", "nieznany"]);
 
 export type Faktura = {
   wfirma_id: number | null; invoice_number: string | null; issue_date: string | null; due_date: string | null; amount: number | string | null;
@@ -75,7 +79,7 @@ export function zaplacona(f: Faktura): boolean {
  *  it is open: it lowers the client's debt. */
 export function doZaplaty(f: Faktura): number {
   const d = daneWf(f), typ = String(d.type ?? "");
-  if (zaplacona(f) || NIE_DLUG.has(typ) || NIE_DLUG.has(String(f.status ?? ""))) return 0;
+  if (zaplacona(f) || NIE_DLUG.has(typ) || NIE_DLUG.has(String(f.status ?? "")) || BEZ_STANU.has(String(f.status ?? ""))) return 0;
   const razem = grosze(f.amount) ?? 0, pozostalo = grosze(d.remaining), wplacono = grosze(d.alreadypaid);
   let x = pozostalo !== null ? pozostalo : wplacono !== null ? razem - wplacono : razem;
   if (razem >= 0) x = Math.max(0, Math.min(x, razem));
@@ -178,7 +182,7 @@ export function stanPozycji(lista: Pozycja[], teraz: Faktura[]) {
   for (const f of teraz) { if (f.wfirma_id != null) poId.set(Number(f.wfirma_id), f); if (f.invoice_number) poNr.set(String(f.invoice_number), f); }
   return lista.map((p) => {
     const f = (p.wfirma_id != null ? poId.get(Number(p.wfirma_id)) : undefined) ?? poNr.get(p.numer);
-    return { p, f: f ?? null, stan: !f ? "brak_danych" as const : doZaplaty(f) <= 0 ? "zaplacona" as const : "otwarta" as const };
+    return { p, f: f ?? null, stan: !f || BEZ_STANU.has(String(f.status ?? "")) ? "brak_danych" as const : doZaplaty(f) <= 0 ? "zaplacona" as const : "otwarta" as const };
   });
 }
 /** The automatic unblock: every invoice of the block is paid, nothing else of the client is overdue, and the data of

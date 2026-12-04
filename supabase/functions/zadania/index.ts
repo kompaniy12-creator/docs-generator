@@ -5,7 +5,8 @@
 //     1. system tasks from the Kadry data (unreviewed submission, packet before the first day,
 //        ZUS and labour-office deadlines, residence documents and contracts about to end) —
 //        created once (key "klucz"), closed by the system when the reason disappears;
-//        a ZUS / labour-office task ticked by a person also ticks the duty in Kontrola
+//        a ZUS / labour-office task ticked by a person also ticks the duty in Kontrola;
+//        + "uzupelnij:<RRRR-MM>": the Rejestr's gaps that make the month's HR billing imprecise (uzupelnij.ts)
 //     2. Telegram reminder to every person with tasks due by tomorrow or marked urgent (once a day)
 //        + the signed scans of a sent komplet (skany.ts): replies with scans found in kadry@, reminders to the
 //          client (OFF unless portal_ustawienia skany_przypomnienia.wlaczone), the HR officer's task skany:<id>
@@ -26,6 +27,7 @@ import { LOGO_ZALACZNIK } from "../_shared/mail_html.ts";
 import { zadanieZamowienia } from "../powiadom/logic.ts";
 import { OBCE_KLUCZE, osobaZKadr } from "./osoba.ts";
 import { type Mail, skanyKrok, zadanieSkanow } from "./skany.ts";
+import { zadanieUzupelnij } from "./uzupelnij.ts";
 // the ZUS deadline exactly as the worker form, the card and Kontrola compute it (copies of the portal files; a test keeps them equal)
 import "./ksieg-terminy.js";
 import "./zus-termin.js";
@@ -280,8 +282,15 @@ async function run(dry: boolean) {
   let skany: unknown = null;
   try { skany = await skanyKrok({ db, wyslij: wyslijPrzypomnienie, teraz: () => new Date() }, rows, dzis, dry); }
   catch (e) { console.error("skany:", String((e as Error)?.message ?? e).slice(0, 200)); skany = { blad: true }; }
+  // 0'. the gaps of the Rejestr that make this month's HR billing imprecise: one task per month (uzupelnij.ts); when the
+  // data cannot be read, an open task stays as it is
+  let uzup: Spec | null = null, uzupBlad = false;
+  try { uzup = await zadanieUzupelnij(pageAll, rows, dzis, cudzoziemiec); }
+  catch (e) { uzupBlad = true; console.error("uzupelnij:", String((e as Error)?.message ?? e).slice(0, 200)); }
   const want = desired(rows, dzis);
+  if (uzup) want.push(uzup);
   const wantKeys = new Set(want.map((s) => s.klucz));
+  if (uzupBlad) for (const z of all) if (z.klucz?.startsWith("uzupelnij:")) wantKeys.add(z.klucz);
   const byKey = new Map(all.filter((z) => z.klucz).map((z) => [z.klucz!, z]));
   let owner = set.kadry;
   if (!owner) owner = (await portalUsers()).find((u) => u.admin)?.email ?? "";
@@ -327,11 +336,12 @@ async function run(dry: boolean) {
       if (odrzucone) console.error("zadania insert: odrzucone wiersze:", odrzucone);
     }
   }
-  // 1b''. the scans task keeps its title up to date (number of reminders sent): only an open task, only when it changed
+  // 1b''. the scans task (number of reminders sent) and the Do uzupełnienia task (counts) keep their text up to date:
+  // only an open task, only when it changed
   let przemianowane = 0;
   for (const s of want) {
     const z = byKey.get(s.klucz);
-    if (!z || !/^skany:/.test(s.klucz) || !["nowe", "w_toku"].includes(z.status) || (z.tytul === s.tytul && z.opis === s.opis)) continue;
+    if (!z || !/^(skany|uzupelnij):/.test(s.klucz) || !["nowe", "w_toku"].includes(z.status) || (z.tytul === s.tytul && z.opis === s.opis)) continue;
     przemianowane++;
     if (!dry) await (await db(`portal_zadania?id=eq.${z.id}`, { method: "PATCH", body: JSON.stringify({ tytul: s.tytul, opis: s.opis }) })).body?.cancel();
   }

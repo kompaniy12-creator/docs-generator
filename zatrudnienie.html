@@ -111,6 +111,23 @@
   .send-box .warn{display:block;margin:4px 0}
   .btn-del{background:#fff;color:#b91c1c;border:1px solid #fecaca}
   .actions button:disabled{opacity:.5;cursor:default}
+  /* Kontrola automatyczna (shadow mode) — zatrudnienie-karta.js autokontrolaHTML */
+  .zb-ak{border-left:4px solid #94a3b8}
+  .zb-ak .ak-tryb{margin:0 0 8px;font-style:italic}
+  .ak-werdykt{margin:2px 0 8px;font-size:13px}
+  .ak-lista{list-style:none;margin:0;padding:0}
+  .ak-lista li{padding:6px 0;border-bottom:1px dashed #e6ebf2;font-size:13.5px;line-height:1.45;overflow-wrap:anywhere}
+  .ak-lista li:last-child{border-bottom:0}
+  .pill.ak-ok{display:inline-block;background:#dcfce7;color:#166534;border:1px solid #86efac;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:600;line-height:1.5}
+  .pill.ak-uw{display:inline-block;background:#e0f2fe;color:#075985;border:1px solid #7dd3fc;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:600;line-height:1.5}
+  .pill.ak-info{display:inline-block;background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:600;line-height:1.5}
+  .ak-link{background:none;border:0;padding:0;margin-left:4px;font:inherit;font-size:12.5px;color:var(--brand-navy);text-decoration:underline;cursor:pointer;text-align:left}
+  .ak-cel{outline:3px solid #f59e0b;outline-offset:2px;transition:outline-color .3s}
+  .ak-h4{margin:14px 0 4px;font-size:12.5px;font-weight:700;color:#5a6577}
+  #akStat{margin-top:28px;padding:14px 18px}
+  #akStat summary{cursor:pointer;font-weight:700;color:var(--brand-navy);font-size:14px}
+  #akStat .ak-stat{columns:1;margin-top:8px}
+  html.pt-clear body.ps main .ak-link{color:#93c5fd!important}
   .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#1b2434;color:#fff;padding:12px 20px;border-radius:10px;font-size:14px;display:none;z-index:50}
   .toast.show{display:block}
 </style>
@@ -135,6 +152,15 @@
 
   <div id="list" aria-live="polite"><div class="loading">Ładowanie zgłoszeń…</div></div>
   <div id="empty" class="empty" style="display:none"></div>
+
+  <!-- administrators only (zatrudnienie.js autokontrolaStatystyka; the database refuses anyone else) -->
+  <section id="akStat" class="card" hidden>
+    <details>
+      <summary>Kontrola automatyczna — skuteczność (tryb testowy, tylko administratorzy)</summary>
+      <p class="zb-uw">Portal sprawdza każde zgłoszenie sam i porównuje swój wynik z tym, co zrobił dział kadr przed wysłaniem kompletu. Niczego nie wysyła sam.</p>
+      <div data-ak-stat><p class="zb-uw">Wczytuję…</p></div>
+    </details>
+  </section>
 </main>
 <div id="toast" class="toast"></div>
 
@@ -142,7 +168,7 @@
 <script src="zatrudnienie-zapis.js?v=1"></script>
 <script src="ksieg-terminy.js?v=2"></script>
 <script src="zus-termin.js?v=1"></script>
-<script src="zatrudnienie-karta.js?v=6"></script>
-<script src="zatrudnienie.js?v=13"></script>
+<script src="zatrudnienie-karta.js?v=7"></script>
+<script src="zatrudnienie.js?v=14"></script>
 </body>
 </html>

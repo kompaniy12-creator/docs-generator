@@ -7,3 +7,4 @@ umowy-wzory/
 
 supabase/.temp/
 tools/.deps/
+__pycache__/

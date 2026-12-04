@@ -14,7 +14,10 @@
 import nodemailer from "npm:nodemailer@6.9.14";
 import { loadKlienci, okMail } from "../_shared/klienci.ts";
 import { zRejestrem } from "../_shared/maile.ts";
-import { blok, h, LOGO_ZALACZNIK, ukladMaila, RODO_TEKST } from "../_shared/mail_html.ts";
+import { LOGO_ZALACZNIK } from "../_shared/mail_html.ts";
+// the mail itself (subject, text, HTML) lives in mail.ts: maile/probki.ts builds its sample with the same code
+import { messageHtml, messageText, tematKompletu } from "./mail.ts";
+export { messageHtml, messageText };
 import { kluczAkcji, mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
 import { blokadaKlienta, komunikatBlokady } from "../windykacja/blokada.ts";
 
@@ -93,51 +96,6 @@ async function clientContact(nip: string): Promise<{ email: string; chat: string
     const k = (await loadKlienci()).get(nip);
     return { email: k?.email ?? "", chat: k?.chat ?? "" };
   } catch (e) { console.error("klienci", e); return { email: "", chat: "" }; }
-}
-
-// The request comes first: the client must send the signed scans back as a reply to THIS mail — the daily run of
-// `zadania` finds the reply in kadry@ by its In-Reply-To / References and reminds the client until it arrives.
-export function messageText(worker: string, firma: string, typ: string) {
-  const umowa = typ === "praca" ? "umowa o pracę" : "umowa zlecenie";
-  return `Dzień dobry,
-
-w załączniku przesyłamy komplet dokumentów do zatrudnienia: ${worker} (${umowa})${firma ? ", " + firma.replace(/\.$/, "") : ""}.
-
-PROSIMY O ODESŁANIE PODPISANYCH SKANÓW W ODPOWIEDZI NA TĘ WIADOMOŚĆ:
-1. Proszę wydrukować wszystkie dokumenty z załącznika.
-2. Dokumenty podpisuje pracownik oraz osoba reprezentująca firmę.
-3. Proszę zeskanować wszystkie strony (PDF albo czytelne zdjęcia).
-4. Proszę kliknąć „Odpowiedz” na tę wiadomość i dołączyć skany jako załączniki.
-
-Dlaczego to ważne: umowa musi być podpisana przed dopuszczeniem pracownika do pracy, a podpisane dokumenty pracodawca przechowuje w dokumentacji pracowniczej.
-
-Dopóki skany do nas nie wpłyną, będziemy co kilka dni przypominać o nich w tym wątku. Jeżeli dokumenty zostały już odesłane inną drogą, prosimy o krótką informację w odpowiedzi.
-
-Pozdrawiamy
-Dział kadr — TD Consulting Group
-
-${RODO_TEKST}`;
-}
-
-// The same mail as HTML (the text above stays its plain-text part and the registry's record): same wording, laid out.
-export function messageHtml(worker: string, firma: string, typ: string) {
-  const umowa = typ === "praca" ? "umowa o pracę" : "umowa zlecenie";
-  return ukladMaila({
-    tytul: `Dokumenty do podpisu — ${worker}`,
-    zajawka: "Komplet dokumentów do zatrudnienia w załączniku. Prosimy o odesłanie podpisanych skanów w odpowiedzi.",
-    tresc: h`${blok.akapit("Dzień dobry,")}
-${blok.akapit("w załączniku przesyłamy **komplet dokumentów do zatrudnienia**:")}
-${blok.dane([["Pracownik", worker], ["Rodzaj umowy", umowa], ["Firma", firma]])}
-${blok.kroki("Prosimy o odesłanie podpisanych skanów w odpowiedzi na tę wiadomość", [
-  "Proszę wydrukować wszystkie dokumenty z załącznika.",
-  "Dokumenty podpisuje **pracownik** oraz **osoba reprezentująca firmę**.",
-  "Proszę zeskanować wszystkie strony (PDF albo czytelne zdjęcia).",
-  "Proszę kliknąć **„Odpowiedz”** na tę wiadomość i dołączyć skany jako załączniki.",
-])}
-${blok.sekcja("Dlaczego to ważne", "Umowa musi być podpisana przed dopuszczeniem pracownika do pracy, a podpisane dokumenty pracodawca przechowuje w dokumentacji pracowniczej.")}
-${blok.notka("Dopóki skany do nas nie wpłyną, będziemy co kilka dni przypominać o nich w tym wątku. Jeżeli dokumenty zostały już odesłane inną drogą, prosimy o krótką informację w odpowiedzi.")}
-${blok.podpis()}`,
-  });
 }
 
 // The Telegram caption: replies to the bot never reach the portal (the shared bot is read by another program), so the
@@ -240,7 +198,7 @@ Deno.serve(async (req) => {
       else {
         try {
           const tr = nodemailer.createTransport({ host: SMTP_HOST, port: SMTP_PORT, secure: true, auth: { user: SMTP_USER, pass: SMTP_PASS } });
-          subject = `Dokumenty do podpisu — ${row.worker_name ?? ""}`;
+          subject = tematKompletu(row.worker_name ?? "");
           const info = await zRejestrem({
             funkcja: "wyslij-komplet", rodzaj: "komplet", dzial: "kadry.zgloszenia", od: MAIL_FROM, do: to, udw: SMTP_USER, temat: subject, tekst: text,
             zalaczniki: [{ nazwa: filename, typ: "application/pdf", bytes: pdf }],

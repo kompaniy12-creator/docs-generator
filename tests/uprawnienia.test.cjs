@@ -91,8 +91,9 @@ test('strony: klucz z adresu, także z ?s= i ?p=', () => {
 test('strona startowa osoby: pierwsza dozwolona strona menu — i nigdy taka, z której strażnik by zawrócił', () => {
   const k = (wyl) => M({ portal_sections: ['kadry'], portal_wylaczone: wyl });
   assert.equal(U.pierwszaStrona(k([])), 'kontrola.html');
-  assert.equal(U.pierwszaStrona(k(['kadry.kontrola'])), 'zatrudnienie.html');
-  assert.equal(U.pierwszaStrona(k(['kadry.kontrola', 'kadry.zgloszenia', 'kadry.komplet', 'kadry.dokumenty'])), 'rejestr.html');
+  assert.equal(U.pierwszaStrona(k(['kadry.kontrola'])), 'uzupelnij.html');
+  assert.equal(U.pierwszaStrona(k(['kadry.kontrola', 'kadry.uzupelnij'])), 'zatrudnienie.html');
+  assert.equal(U.pierwszaStrona(k(['kadry.kontrola', 'kadry.uzupelnij', 'kadry.zgloszenia', 'kadry.komplet', 'kadry.dokumenty'])), 'rejestr.html');
   assert.equal(U.pierwszaStrona(k(['kadry'])), 'zgloszenia-klientow.html', 'najpierw strony własnych modułów');
   assert.equal(U.pierwszaStrona(k(['kadry', 'klienci', 'poczta'])), 'zadania.html', 'potem zadania');
   assert.equal(U.pierwszaStrona(k(['kadry', 'klienci', 'poczta', 'ogolne'])), 'historia.html?s=spolka', 'na końcu cokolwiek zostało');
@@ -143,6 +144,7 @@ test('status blokady: „blokada na serwerze” tylko tam, gdzie funkcja albo ba
   assert.equal(st('kadry.kontrola'), 'serwer_czesc');
   assert.equal(st('klienci.sms.historia'), 'serwer');
   assert.equal(st('kadry.rejestr'), 'strona');
+  assert.equal(st('kadry.uzupelnij'), 'strona', 'strona bez własnych danych: dane chroni RLS kart i rozliczeń');
   assert.equal(st('kadry.akta'), 'serwer');
   assert.equal(st('kadry.akta.usun'), 'serwer');
   assert.equal(st('wspolne.krs'), 'serwer');

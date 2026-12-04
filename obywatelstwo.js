@@ -19,5 +19,9 @@
     // a citizenship is given and the rules for foreigners apply to it
     cudzoziemiec: function (t) { var o = norm(t); return !!o && !BEZ.test(o); },
     ukraina: function (t) { return /^(ukr|ua$)/.test(norm(t)); },
+    // the usual answers, as staff type them on a card (a pick list for Do uzupełnienia; any other text is still valid)
+    LISTA: ['ukraińskie', 'polskie', 'białoruskie', 'gruzińskie', 'mołdawskie', 'tadżyckie', 'uzbeckie', 'kazachskie', 'kirgiskie', 'azerbejdżańskie',
+      'armeńskie', 'rosyjskie', 'turkmeńskie', 'indyjskie', 'nepalskie', 'bangladeskie', 'filipińskie', 'indonezyjskie', 'kolumbijskie', 'wenezuelskie',
+      'litewskie', 'łotewskie', 'estońskie', 'czeskie', 'słowackie', 'rumuńskie', 'bułgarskie', 'niemieckie'],
   };
 })();

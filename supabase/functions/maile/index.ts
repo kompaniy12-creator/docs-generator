@@ -1,4 +1,5 @@
-// maile — the registry of e-mails sent by the portal (page maile.html). Nothing is sent from here.
+// maile — the registry of e-mails sent by the portal (page maile.html). Nothing is sent from here, except the
+// administrator’s own samples ("probki", probki.ts): only ever to the caller’s own address from the verified token.
 // Deployed with --no-verify-jwt: the function checks the caller itself.
 //
 // Portal (JWT; section Kadry or Księgowość and the key klienci.maile). Every row is judged here by its `dzial`
@@ -14,6 +15,9 @@
 //   { action: "wstrzymaj", id, powod }     the hold "nie usuwać — spór", also for a row of Poczta (id p<number>):
 //   { action: "zwolnij", id }              neither the retention nor "usun" touches a held mail (enforced in the database)
 //   { action: "dziennik", id? }            who opened, downloaded or deleted what
+//   { action: "probki_info" }              the address the samples would go to (the caller’s, from the token) and their list
+//   { action: "probki" }                   one sample of every portal mail, fictional data, ONLY to the caller’s own address;
+//                                          nothing else in the request is read; once per 10 minutes (maile_probki_zajmij)
 // Scheduler (x-cron-key):
 //   { action: "sprzataj" }                 retention (the send log of Poczta too) and files nobody uses any more; may be repeated
 //
@@ -25,6 +29,7 @@
 
 import { mozna, odmowa, wylaczone } from "../_shared/uprawnienia.ts";
 import { bezpiecznaNazwa, BUCKET, MAX_RAZEM } from "../_shared/maile.ts";
+import { ADRES, CO_ILE_MIN, nazwyProbek, poczta, wyslijProbki } from "./probki.ts";
 import {
   budujEml, type Czesc, DOMYSLNE, DZIALY, DZIAL_ROZSYLKI, dzialyOsoby, filtry, ID_POCZTY, type Ja, maskaAdresu, MAX_MIESIECY, NA_STRONE, type Okresy, okresy, pelneAdresy,
   poOkresie, POWOD_MAX, POWOD_MIN, powodWstrzymania, poZwolnieniu, SCIEZKA, UUID, wolno,
@@ -197,7 +202,7 @@ Deno.serve(async (req) => {
     if (!mozna(wyl, KLUCZ)) return json(odmowa(KLUCZ), 403, origin);
     const pobieranie = mozna(wyl, KLUCZ_POBIERANIE);
     if ((action === "zalacznik" || action === "eml") && !pobieranie) return json(odmowa(KLUCZ_POBIERANIE), 403, origin);
-    if ((["usun", "dziennik", "wstrzymaj", "zwolnij"].includes(action) || (action === "lista" && body.wstrzymane === true)) && !ja.admin) return blad("Tylko administrator.", 403);
+    if ((["usun", "dziennik", "wstrzymaj", "zwolnij", "probki", "probki_info"].includes(action) || (action === "lista" && body.wstrzymane === true)) && !ja.admin) return blad("Tylko administrator.", 403);
 
     if (action === "lista") {
       const q = filtry(body);
@@ -215,6 +220,18 @@ Deno.serve(async (req) => {
           : o && w.ma_tresc && poOkresie(w.czas, o.tresc) ? { ...w, ma_tresc: false, bez_tresci: "retencja" } : w), strona: q.strona, dalej: rows.length > NA_STRONE,
         dzialy: dzialy.map((d) => ({ id: d, nazwa: DZIALY[d] })), ja: { admin: ja.admin, pobieranie }, okresy: ust,
       }, 200, origin);
+    }
+    // samples: the address is the caller’s own, from the token checked by the auth server above; the body is not read
+    if (action === "probki_info") {
+      return json({ do: ADRES.test(ja.email) ? ja.email : null, probki: nazwyProbek(), co_ile_min: CO_ILE_MIN, poczta: poczta.skonfigurowana() }, 200, origin);
+    }
+    if (action === "probki") {
+      const adres = ja.email;
+      if (!ADRES.test(adres)) return blad("Twoje konto nie ma poprawnego adresu e-mail — próbek nie wysłano.", 409);
+      if (!poczta.skonfigurowana()) return blad("Poczta portalu nie jest skonfigurowana — próbek nie wysłano.", 503);
+      if ((await rpc<boolean>("maile_probki_zajmij", { p_kto: adres })) !== true) return blad(`Próbki można wysyłać raz na ${CO_ILE_MIN} minut — spróbuj później.`, 429);
+      const wyniki = await wyslijProbki(adres, adres);
+      return json({ ok: wyniki.every((w) => w.ok), do: adres, wyniki }, 200, origin);
     }
     if (action === "dziennik") {
       if (body.id !== undefined && !(typeof body.id === "string" && (UUID.test(body.id) || ID_POCZTY.test(body.id)))) return brak();

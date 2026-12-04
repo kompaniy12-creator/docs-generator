@@ -24,7 +24,10 @@ import { smsSkonfigurowane, ustawieniaSms, wyslijSms } from "../sms/wyslij.ts";
 import { kluczAkcji, mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
 import { zRejestrem } from "../_shared/maile.ts";
 import { zablokowani } from "../windykacja/blokada.ts";
-import { blok, h, LOGO_ZALACZNIK, RODO_TEKST, ukladMaila } from "../_shared/mail_html.ts";
+import { LOGO_ZALACZNIK } from "../_shared/mail_html.ts";
+// the reminder itself (subject, text, HTML) lives in mail.ts: maile/probki.ts builds its sample with the same code
+import { type Doc, type Item, mailFor, pl } from "./mail.ts";
+export { mailFor };
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -41,7 +44,6 @@ const TABLE = "zatrudnienie_zgloszenia";
 const STALE_DAYS = 7;   // expired longer ago than this: not sent to the client
 const MAX_FIRMS = 60;   // safety cap of e-mails per run
 
-type Doc = { k: string; label: string; progi: number[]; grupa: "pobyt" | "paszport" | "badania" | "umowa" };
 const DOCS: Doc[] = [
   { k: "p_karta_do", label: "karta pobytu", progi: [60, 30, 14, 7, 0], grupa: "pobyt" },
   { k: "p_zezwolenie_do", label: "zezwolenie na pracę / wiza / oświadczenie", progi: [60, 30, 14, 7, 0], grupa: "pobyt" },
@@ -49,17 +51,6 @@ const DOCS: Doc[] = [
   { k: "p_badania_do", label: "badania lekarskie (orzeczenie)", progi: [30, 14, 7, 0], grupa: "badania" },
   { k: "u_do", label: "umowa", progi: [30, 14, 7, 0], grupa: "umowa" },
 ];
-const CO_ZROBIC: Record<Doc["grupa"], string> = {
-  pobyt: "Dokument pobytowy lub zezwolenie: pracownik powinien złożyć wniosek o nowy dokument przed upływem ważności obecnego. " +
-    "Pracodawca przechowuje kopię ważnego dokumentu uprawniającego do pobytu przez cały okres wykonywania pracy " +
-    "(art. 4 ustawy z 20 marca 2025 r. o warunkach dopuszczalności powierzania pracy cudzoziemcom), a powierzenie pracy " +
-    "cudzoziemcowi bez podstawy pobytu lub wymaganego zezwolenia jest nielegalne (art. 2 pkt 2 i art. 84 tej ustawy). " +
-    "Prosimy o przesłanie skanu nowego dokumentu albo potwierdzenia złożenia wniosku.",
-  paszport: "Paszport: prosimy o przesłanie skanu nowego paszportu po jego wymianie.",
-  badania: "Badania lekarskie: pracownika nie wolno dopuścić do pracy bez aktualnego orzeczenia lekarskiego " +
-    "(art. 229 § 4 Kodeksu pracy). Prosimy o skierowanie pracownika na badania okresowe i przesłanie nowego orzeczenia.",
-  umowa: "Umowa: prosimy o informację, czy umowa będzie przedłużona (przygotujemy dokumenty), czy współpraca się kończy.",
-};
 
 // The portal's own pages may read how long each step took (Server-Timing: durations only, no data);
 // the preflight answer is remembered by the browser, so each call is one request instead of two.
@@ -114,12 +105,10 @@ function isCron(req: Request) {
 const today = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Warsaw" }).format(new Date());
 const isDate = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
 const days = (iso: string, from: string) => Math.round((Date.parse(iso + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 86400000);
-const pl = (iso: string) => iso.split("-").reverse().join(".");
 const digits = (s: unknown) => String(s ?? "").replace(/\D/g, "");
 
 // deno-lint-ignore no-explicit-any
 type Row = { id: string; worker_name: string | null; status: string; created_at: string; payload: any };
-type Item = { worker_id: string; worker: string; nip: string; firma: string; doc: Doc; date: string; d: number; prog: number };
 
 async function loadRows(): Promise<Row[]> {
   const all: Row[] = [];
@@ -171,47 +160,6 @@ async function sentKeys(): Promise<Set<string>> {
   return keys;
 }
 const key = (i: Item) => `${i.worker_id}|${i.doc.k}|${i.date}|${i.prog}`;
-
-function termText(d: number) { return d < 0 ? `po terminie ${-d} dni` : d === 0 ? "dzisiaj" : `za ${d} dni`; }
-// Subject, text and HTML of one firm's reminder. The text is the plain-text part and what the registry stores;
-// the HTML says the same, laid out (mail_html.ts). Worker and firm names come from what clients typed: escaped by h``.
-export function mailFor(firma: string, items: Item[]) {
-  const sorted = items.slice().sort((a, b) => a.d - b.d);
-  const lines = sorted
-    .map((i) => `• ${i.worker} — ${i.doc.label}: do ${pl(i.date)} (${termText(i.d)})`);
-  const groups = [...new Set(items.map((i) => i.doc.grupa))];
-  const text = `Dzień dobry,
-
-przypominamy o zbliżających się terminach dotyczących osób zatrudnionych w firmie ${firma || "Państwa firmie"}:
-
-${lines.join("\n")}
-
-Co należy zrobić:
-${groups.map((g) => "– " + CO_ZROBIC[g]).join("\n")}
-
-Nowe dokumenty i informacje prosimy przesłać w odpowiedzi na tę wiadomość.
-
-Wiadomość została wygenerowana automatycznie na podstawie danych przekazanych do biura. Jeżeli któryś termin jest nieaktualny (np. dokument został już wymieniony), prosimy o krótką informację — poprawimy dane.
-
-Pozdrawiamy
-Dział kadr — TD Consulting Group
-
-${RODO_TEKST}`;
-  const pilne = items.some((i) => i.d <= 7);
-  const subject = `${pilne ? "PILNE: " : ""}Kończące się terminy dokumentów pracowników — ${firma || "przypomnienie"}`;
-  const html = ukladMaila({
-    tytul: subject,
-    zajawka: `${pilne ? "Pilne: " : ""}przypomnienie o kończących się terminach dokumentów pracowników (${items.length}).`,
-    tresc: h`${blok.akapit("Dzień dobry,")}
-${blok.akapit(h`przypominamy o zbliżających się terminach dotyczących osób zatrudnionych w firmie <strong>${firma || "Państwa firmie"}</strong>:`)}
-${blok.pozycje(sorted.map((i) => ({ tytul: i.worker, opis: `${i.doc.label}: do ${pl(i.date)} (${termText(i.d)})`, pilne: i.d <= 7 })))}
-${blok.kroki("Co jest potrzebne przy tych dokumentach", groups.map((g) => CO_ZROBIC[g]))}
-${blok.akapit("Nowe dokumenty i informacje prosimy przesłać **w odpowiedzi na tę wiadomość**.")}
-${blok.notka("Wiadomość została wygenerowana automatycznie na podstawie danych przekazanych do biura. Jeżeli któryś termin jest nieaktualny (np. dokument został już wymieniony), prosimy o krótką informację — poprawimy dane.")}
-${blok.podpis()}`,
-  });
-  return { subject, text, html };
-}
 
 function transport() {
   return nodemailer.createTransport({ host: SMTP_HOST, port: SMTP_PORT, secure: true, auth: { user: SMTP_USER, pass: SMTP_PASS } });

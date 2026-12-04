@@ -48,10 +48,12 @@
   function render() {
     var d = dane, l = d.klienci;
     var swieze = d.swieze;
-    $('swiezosc').innerHTML = (!d.wfirma_skonfigurowane ? '<div class="errbox">Synchronizacja faktur z wFirma nie działa (brak klucza aplikacji wFirma). Kwoty poniżej są ze stanu na ' + esc(plCzas(d.ostatnia_sync)) +
+    var panel = d.zrodlo === 'panel';
+    $('swiezosc').innerHTML = (!panel && !d.wfirma_skonfigurowane ? '<div class="errbox">Brak aktualnych danych faktur z wFirma (zbieranie z panelu wFirma jeszcze nie wczytane, synchronizacja API bez klucza). Kwoty poniżej są ze stanu na ' + esc(plCzas(d.ostatnia_sync)) +
       ' — przed wezwaniem lub blokadą sprawdź płatności w wFirma; portal poprosi o potwierdzenie.</div>' : '') +
-      (d.wfirma_skonfigurowane && !swieze ? '<div class="warnbox">Dane faktur są nieaktualne: ostatnia synchronizacja z wFirma ' + esc(plCzas(d.ostatnia_sync)) + '. Automatyczne odblokowanie czeka na świeże dane.</div>' : '');
-    $('swiezoscP').innerHTML = 'Dane faktur z wFirma: stan na <b>' + esc(plCzas(d.ostatnia_sync)) + '</b> ' + (swieze ? pill('aktualne', 'p-ok') : pill('nieaktualne', 'p-red'));
+      ((panel || d.wfirma_skonfigurowane) && !swieze ? '<div class="warnbox">Dane faktur są nieaktualne: stan z wFirma na ' + esc(plCzas(d.ostatnia_sync)) + '. Wezwanie i blokada wymagają potwierdzenia, automatyczne odblokowanie czeka na świeże dane.</div>' : '');
+    $('swiezoscP').innerHTML = 'Dane faktur z wFirma (' + (panel ? 'zbieranie z panelu wFirma' : 'synchronizacja API') + '): stan na <b>' + esc(plCzas(d.ostatnia_sync)) + '</b> ' + (swieze ? pill('aktualne', 'p-ok') : pill('nieaktualne', 'p-red'));
+    kontrolaHtml(d.kontrola);
     var zal = l.filter(function (k) { return k.ile; }), suma = zal.reduce(function (a, k) { return a + (k.pln || 0); }, 0);
     var zab = l.filter(function (k) { return k.sprawa && k.sprawa.status === 'zablokowany'; }).length;
     var wez = l.filter(function (k) { return k.sprawa && k.sprawa.status === 'wezwanie_wyslane' && !k.sprawa.po_terminie; }).length;
@@ -92,6 +94,26 @@
     }).join('') + '</tbody>';
   }
 
+  // "Kontrola faktur": the last collection from the wFirma panel, the counts after it and what changed since the previous one
+  function kontrolaHtml(k) {
+    var el = $('kontrola'); if (!el) return;
+    var o = k && k.ostatni;
+    if (!o) { el.innerHTML = '<h2>Kontrola faktur</h2><p class="hint">Faktury sprzedaży biura nie były jeszcze zbierane z panelu wFirma. Do tego czasu Windykacja czyta dane synchronizacji API (stan na ' + esc(plCzas(k && k.invoices_ostatnia)) + ').</p>'; return; }
+    var l = o.liczby || {}, r = o.roznice || {}, lst = function (x) { return x && x.ile ? x.ile + (x.pln ? ' (' + zl(x.pln) + ')' : '') + '<small>' + esc((x.numery || []).slice(0, 12).join(', ')) + ((x.numery || []).length > 12 || x.ile > (x.numery || []).length ? ' …' : '') + '</small>' : '0'; };
+    el.innerHTML = '<h2>Kontrola faktur</h2>' +
+      (k.stare ? '<div class="warnbox">Ostatnie pełne zbieranie faktur z wFirma: ' + esc(plCzas(k.ostatni_pelny)) + (k.dni_robocze != null ? ' (' + k.dni_robocze + ' dni robocze temu)' : '') + '. Księgowość dostaje zadanie, by uruchomić zbieranie.</div>' : '') +
+      '<div class="stan">Ostatnie zbieranie: <b>' + esc(plCzas(o.pobrano_at)) + '</b> ' + (o.pelny ? pill('pełne', 'p-ok') : pill('niepełne — braków nie oznaczono', 'p-amber')) +
+      '<span class="sub">wczytane ' + esc(plCzas(o.at)) + ' · faktur w zbieraniu: ' + (o.wierszy || 0) + (k.ostatni_pelny && !o.pelny ? ' · ostatnie pełne: ' + esc(plCzas(k.ostatni_pelny)) : '') + '</span></div>' +
+      '<div class="tablewrap"><table class="in"><tbody>' +
+      '<tr><th>Opłacone</th><td class="num">' + (l.oplacone || 0) + '</td><th>Nieopłacone</th><td class="num">' + (l.nieoplacone || 0) + ' · ' + zl(l.nieoplacone_pln || 0) + '</td><th>Po terminie</th><td class="num">' + (l.po_terminie || 0) + ' · ' + zl(l.po_terminie_pln || 0) + '</td></tr>' +
+      '<tr><th>Bez stanu płatności</th><td class="num">' + (l.bez_stanu || 0) + '</td><th>Otwarte bez NIP nabywcy</th><td class="num">' + (l.bez_nip || 0) + '</td><th>Zniknęły z wFirma</th><td class="num">' + (l.nieznane || 0) + '</td></tr>' +
+      '</tbody></table></div>' +
+      '<h3 class="grp">Od poprzedniego zbierania</h3><div class="tablewrap"><table class="in"><tbody>' +
+      '<tr><th>Nowo opłacone</th><td>' + lst(r.nowo_oplacone) + '</td></tr><tr><th>Nowo po terminie</th><td>' + lst(r.nowo_po_terminie) + '</td></tr>' +
+      '<tr><th>Nowe faktury</th><td>' + (r.nowe || 0) + '</td></tr><tr><th>Zniknęły z wFirma (stan nieznany)</th><td>' + lst(r.nieznane) + '</td></tr></tbody></table></div>' +
+      ((o.uwagi || []).length ? '<p class="hint">Uwagi zbierania: ' + esc(o.uwagi.slice(0, 6).join('; ')) + '</p>' : '');
+  }
+
   function detHtml(o) {
     var s = o.sprawa || { status: 'brak' }, h = '';
     h += '<div class="stan">' + (s.status === 'zablokowany' ? pill('obsługa wstrzymana', 'p-red') + ' od ' + esc(plCzas(s.zablokowano_at)) + ' · ' + esc(s.zablokowal || '') + ' · ' + esc(zl(Math.round(Number(s.blokada_kwota) * 100)))
@@ -101,7 +123,7 @@
     h += '<h3 class="grp">Faktury</h3>';
     h += o.faktury.length ? '<table class="in"><thead><tr><th>Numer</th><th>Wystawiona</th><th>Termin</th><th>Do zapłaty</th><th>Stan</th><th>Dane</th></tr></thead><tbody>' + o.faktury.map(function (f) {
       return '<tr><td>' + esc(f.numer) + '</td><td>' + pl(f.data) + '</td><td>' + pl(f.termin) + '</td><td class="num">' + esc(zl(f.kwota, f.waluta)) + (f.kwota !== f.razem ? '<small>z ' + esc(zl(f.razem, f.waluta)) + '</small>' : '') + '</td>' +
-        '<td>' + (f.zaplacona ? pill('opłacona', 'p-ok') : f.po_terminie ? pill(f.dni + ' dni po terminie', 'p-red') : pill('w terminie', 'p-grey')) + '</td><td>' + (f.swieza ? pill('aktualne', 'p-ok') : pill(plCzas(f.synced), 'p-red')) + '</td></tr>';
+        '<td>' + (f.bez_stanu ? pill('bez stanu płatności', 'p-grey') : f.zaplacona ? pill('opłacona', 'p-ok') : f.po_terminie ? pill(f.dni + ' dni po terminie', 'p-red') : pill('w terminie', 'p-grey')) + '</td><td>' + (f.swieza ? pill('aktualne', 'p-ok') : pill(plCzas(f.synced), 'p-red')) + '</td></tr>';
     }).join('') + '</tbody></table>' : '<p class="hint">Brak otwartych faktur.</p>';
     var wy = (o.wyjatki || []).filter(function (w) { return w.aktywny; });
     if (wy.length) {

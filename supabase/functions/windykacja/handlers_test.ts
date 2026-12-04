@@ -68,7 +68,7 @@ function wybierz(r: Any, select: string | null) {
   for (const c of select.split(",")) o[c] = r[c] ?? null;
   return structuredClone(o);
 }
-const PK: Record<string, string> = { windykacja_sprawy: "klient", portal_zadania: "klucz", maile_wyslane: "id" };
+const PK: Record<string, string> = { windykacja_sprawy: "klient", portal_zadania: "klucz", maile_wyslane: "id", windykacja_faktury: "numer" };
 const DEF: Record<string, Any> = {
   windykacja_sprawy: { status: "brak", wezwanie_faktury: [], blokada_faktury: [] }, portal_zadania: { status: "nowe", komentarze: [] },
 };
@@ -93,6 +93,8 @@ globalThis.fetch = (async (input: Any, init: Any = {}) => {
   const prefer = h.get("Prefer") ?? "";
   if (metoda === "GET") {
     let out = tab.filter(pasuje);
+    const ord = url.searchParams.get("order");
+    if (ord) { const [c, kier] = ord.split(",")[0].split("."); out = [...out].sort((x, y) => String(x[c] ?? "").localeCompare(String(y[c] ?? "")) * (kier === "desc" ? -1 : 1)); }
     const lim = url.searchParams.get("limit"); if (lim) out = out.slice(0, Number(lim));
     const range = h.get("Range"); if (range) { const [a, b] = range.split("-").map(Number); out = out.slice(a, b + 1); }
     return J(out.map((r) => wybierz(r, url.searchParams.get("select"))));
@@ -101,7 +103,9 @@ globalThis.fetch = (async (input: Any, init: Any = {}) => {
     const rows = [].concat(JSON.parse(init.body)), pk = PK[nazwa] ?? "id", dodane: Any[] = [];
     for (const r0 of rows as Any[]) {
       const r = { id: crypto.randomUUID(), ...(DEF[nazwa] ?? {}), ...r0, ...(nazwa === "windykacja_historia" ? { at: new Date().toISOString() } : {}) };
-      if (tab.find((x) => x[pk] === r[pk])) { if (prefer.includes("ignore-duplicates")) continue; return J({ code: "23505" }, 409); }
+      const byl = tab.find((x) => x[pk] === r[pk]);
+      if (byl && prefer.includes("merge-duplicates")) { Object.assign(byl, r0); continue; }
+      if (byl) { if (prefer.includes("ignore-duplicates")) continue; return J({ code: "23505" }, 409); }
       tab.push(r); dodane.push(r);
     }
     return J(prefer.includes("return=representation") ? dodane : [], 201);
@@ -111,6 +115,11 @@ globalThis.fetch = (async (input: Any, init: Any = {}) => {
     const zm = JSON.parse(init.body), cel = tab.filter(pasuje);
     for (const r of cel) Object.assign(r, zm);
     return J(prefer.includes("return=representation") ? cel : [], 200);
+  }
+  if (metoda === "DELETE") {
+    if (nazwa === "windykacja_historia") return J({ code: "55000" }, 400);
+    T[nazwa] = tab.filter((r) => !pasuje(r));
+    return new Response(null, { status: 204 });
   }
   throw new Error(metoda + " " + nazwa);
 }) as typeof fetch;
@@ -299,4 +308,113 @@ Deno.test("żaden token bota ani sekret nie trafia do odpowiedzi", async () => {
   reset();
   const out = JSON.stringify([await wolaj("admin", { action: "przeglad" }), await wolaj("admin", { action: "klient", klient: A })]);
   for (const s of [TOK_SUB, TOK_GR, "haslo-testowe", "cron-testowy"]) assert(!out.includes(s), s);
+});
+
+// ---------------------------------------------------------------- the panel copy (windykacja_faktury)
+const fk = (numer: string, nip: string | null, o: Any = {}) => ({
+  numer, wfirma_id: null, data: "2026-11-02", termin: "2026-11-16", razem: "1000.00", zaplacono: "0.00", pozostalo: "1000.00", waluta: "PLN", stan: "unpaid",
+  nip, nabywca: nip ? "Nabywca " + nip : "Jan Testowy", nip_zrodlo: nip ? "faktura" : null, ...o,
+});
+const PANEL = () => [
+  fk("FV 10/11/2026", A), fk("FV 11/11/2026", A, { stan: "paid", zaplacono: "1000.00", pozostalo: "0.00" }),
+  fk("FV 12/11/2026", B, { termin: "2026-12-20" }), fk("FV 13/11/2026", null),
+];
+function resetPanel() { reset(); T.windykacja_faktury = []; T.windykacja_faktury_import = []; }
+const zaladuj = (faktury: Any[], o: Any = {}, dry = false) => wolaj(null, { action: "import_panel", ...(dry ? {} : { dry: false }), dane: {
+  firma: "767942", firma_ok: true, pelny: true, pobrano_at: new Date(TERAZ - 30 * 60000).toISOString(), od: "2024-12", do: "2026-12", faktury, ...o } }, true);
+
+Deno.test("import z panelu: tylko z kluczem crona; domyślnie na próbę; obca firma, stare i starsze dane odrzucone", async () => {
+  resetPanel();
+  TERAZ = Date.parse("2026-12-04T10:00:00Z");
+  assertEquals((await wolaj("admin", { action: "import_panel", dane: { firma: "767942", faktury: [] } })).status, 403);
+  const proba = await zaladuj(PANEL(), {}, true);
+  assertEquals([proba.status, proba.body.dry, proba.body.wierszy, proba.body.nowe, proba.body.liczby.po_terminie], [200, true, 4, 4, 2]);
+  assertEquals([T.windykacja_faktury.length, T.windykacja_faktury_import.length], [0, 0], "próba nic nie zapisuje");
+  assertEquals((await zaladuj(PANEL(), { firma: "123456" })).status, 400);
+  assertEquals((await zaladuj(PANEL(), { pobrano_at: "2026-11-28T08:00:00Z" })).status, 400, "ponad 4 dni");
+  const z = await zaladuj([...PANEL(), { numer: "FV 99", razem: "x", stan: "unpaid" }]);
+  assertEquals([z.status, z.body.dry, z.body.pelny, z.body.odrzucone, T.windykacja_faktury.length, T.windykacja_faktury_import.length], [200, false, false, 1, 4, 1], "odrzucony wiersz: zbieranie niepełne");
+  assert(!("odrzucone_przyklady" in z.body), "odpowiedź ładowarki: same liczby");
+  assertEquals(T.windykacja_faktury.find((x) => x.numer === "FV 10/11/2026").synced_at, new Date(TERAZ - 30 * 60000).toISOString());
+  const s = await zaladuj(PANEL());
+  assertEquals([s.status, s.body.kod], [409, "starsze"], "te same albo starsze dane drugi raz");
+  assertEquals(T.invoices.length, 5, "invoices nietknięte");
+});
+
+Deno.test("windykacja czyta kopię z panelu zamiast nieaktualnych invoices; kontrola faktur w przeglądzie", async () => {
+  resetPanel();
+  TERAZ = Date.parse("2026-12-04T10:00:00Z");
+  T.invoices.forEach((f) => (f.synced_at = "2026-10-14T11:52:57Z"));
+  assertEquals((await wolaj("ksieg", { action: "przeglad" })).body.zrodlo, "invoices", "przed pierwszym wczytaniem");
+  await zaladuj(PANEL());
+  const r = await wolaj("ksieg", { action: "przeglad" });
+  assertEquals([r.body.zrodlo, r.body.swieze, r.body.ostatnia_sync], ["panel", true, "2026-12-04T09:30:00.000Z"]);
+  assertEquals(r.body.klienci.map((k: Any) => [k.klient, k.ile, k.pln]), [[A, 1, 100000]], "B w terminie, faktury z invoices pominięte");
+  assertEquals(r.body.bez_nip, { ile: 1, pln: 100000 });
+  const k = r.body.kontrola;
+  assertEquals([k.ostatni.pelny, k.ostatni.liczby.po_terminie, k.ostatni.liczby.oplacone, k.ostatni.roznice.nowe, k.stare], [true, 2, 1, 4, false]);
+  const kl = await wolaj("ksieg", { action: "klient", klient: A });
+  assertEquals([kl.body.zrodlo, kl.body.faktury.map((f: Any) => f.numer)], ["panel", ["FV 10/11/2026"]]);
+  assert(!JSON.stringify(r.body.kontrola).includes("Nabywca"), "w kontroli bez nazw nabywców");
+});
+
+Deno.test("panel: wezwanie, zadanie po terminie, blokada; częściowe zbieranie nie oznacza braków; pełne oznacza i odblokowuje", async () => {
+  resetPanel(); tg.length = 0;
+  TERAZ = Date.parse("2026-12-04T10:00:00Z");
+  await zaladuj(PANEL());
+  const w = await wolaj("ksieg", { action: "wezwanie", klient: A, potwierdzam: true });
+  assertEquals([w.status, sprawa()!.wezwanie_faktury.map((p: Any) => p.numer)], [200, ["FV 10/11/2026"]]);
+  TERAZ = Date.parse("2026-12-12T09:00:00Z");
+  const z1 = await zaladuj(PANEL());
+  assertEquals([z1.body.pelny, z1.body.sprawdz.zadania], [true, 1], "pełne wczytanie od razu sprawdza terminy");
+  assertEquals((await wolaj("ksieg", { action: "blokuj", klient: A, potwierdzam: true })).status, 200);
+  // partial: FV 12 missing, nothing marked, no check
+  TERAZ = Date.parse("2026-12-12T10:00:00Z");
+  const z2 = await zaladuj(PANEL().filter((x) => x.numer !== "FV 12/11/2026"), { pelny: false });
+  assertEquals([z2.body.nieznane, z2.body.sprawdz], [0, null]);
+  assertEquals(T.windykacja_faktury.find((x) => x.numer === "FV 12/11/2026").stan, "unpaid");
+  // complete: FV 10 paid, FV 12 gone -> "nieznany"; the block lifts by itself
+  TERAZ = Date.parse("2026-12-12T11:00:00Z");
+  const z3 = await zaladuj(PANEL().filter((x) => x.numer !== "FV 12/11/2026").map((x) => x.numer === "FV 10/11/2026" ? { ...x, stan: "paid", zaplacono: "1000.00", pozostalo: "0.00" } : x));
+  assertEquals([z3.body.nieznane, z3.body.roznice.nowo_oplacone.numery, z3.body.sprawdz.odblokowane, z3.body.sprawdz.czeka], [1, ["FV 10/11/2026"], 1, 0]);
+  for (const nip of [A, B]) assert(!JSON.stringify(z3.body).includes(nip), "bez NIP-ów w odpowiedzi ładowarki");
+  const f12 = T.windykacja_faktury.find((x) => x.numer === "FV 12/11/2026");
+  assertEquals([f12.stan, f12.stan_wfirma, !!f12.brak_od], ["nieznany", "unpaid", true]);
+  assertEquals([sprawa()!.status, sprawa()!.odblokowal], ["brak", "system"]);
+  assertEquals(T.windykacja_faktury_import.map((x) => x.pelny), [true, true, false, true]);
+});
+
+Deno.test("dane z panelu starsze niż 2 dni robocze: zadanie dla księgowości raz; pełne wczytanie je zamyka", async () => {
+  resetPanel();
+  T.windykacja_faktury_import = [{ id: "i1", at: "2026-11-27T08:10:00Z", pobrano_at: "2026-11-27T08:00:00Z", pelny: true, wierszy: 4, liczby: {}, roznice: {} }];
+  TERAZ = Date.parse("2026-12-01T10:00:00Z");
+  assertEquals((await wolaj(null, { action: "sprawdz" }, true)).body.dane, { stare: false, zadanie: false, dni_robocze: 2 });
+  TERAZ = Date.parse("2026-12-02T10:00:00Z");
+  assertEquals((await wolaj(null, { action: "sprawdz" }, true)).body.dane, { stare: true, zadanie: true, dni_robocze: 3 });
+  assertEquals((await wolaj(null, { action: "sprawdz" }, true)).body.dane.zadanie, false, "raz");
+  const zad = T.portal_zadania.find((x) => x.klucz.startsWith("windykacja-faktury-stare:"));
+  assertEquals([zad.assignee, zad.status, zad.link], ["domyslna@example.test", "nowe", "windykacja.html"]);
+  assert(zad.opis.includes("27.11.2026"));
+  await zaladuj(PANEL());
+  assertEquals(zad.status, "zrobione");
+  assertEquals((await wolaj("ksieg", { action: "przeglad" })).body.kontrola.stare, false);
+});
+
+Deno.test("import z panelu: retencja — „nieznany” 24 miesiące po brak_od, nieopłacone z terminem sprzed 6 lat; odpowiedź bez NIP-ów", async () => {
+  resetPanel();
+  TERAZ = Date.parse("2026-12-04T10:00:00Z");
+  const wiersz = (numer: string, o: Any) => ({ numer, wfirma_id: null, ksef: null, typ: null, data_wystawienia: "2020-05-01", termin: "2020-05-15", razem: "100.00", zaplacono: "0.00", pozostalo: "100.00",
+    waluta: "PLN", nabywca: "Gamma Testowa", nabywca_nip: B, nip_zrodlo: "faktura", stan: "unpaid", stan_wfirma: "unpaid", synced_at: "2026-11-01T08:00:00Z",
+    pierwszy_raz: "2020-05-02T08:00:00Z", zmieniono_at: "2020-05-02T08:00:00Z", brak_od: null, ...o });
+  T.windykacja_faktury = [
+    wiersz("FV 1/05/2020", {}),                                                                       // due 2020-05-15: past 6 years -> deleted
+    wiersz("FV 2/05/2020", { data_wystawienia: "2020-12-10", termin: "2021-01-10" }),                 // due 2021: kept
+    wiersz("FV 3/05/2020", { stan: "nieznany", brak_od: "2024-11-30T08:00:00Z", data_wystawienia: "2024-10-01", termin: "2024-10-15" }), // gone 24+ months
+    wiersz("FV 4/05/2020", { stan: "nieznany", brak_od: "2025-06-01T08:00:00Z", data_wystawienia: "2025-05-01", termin: "2025-05-15" }), // gone 18 months: kept
+  ];
+  const z = await zaladuj(PANEL(), { pelny: false });
+  assertEquals([z.status, z.body.usuniete], [200, 2]);
+  assertEquals(T.windykacja_faktury.map((x) => x.numer).filter((n) => n.endsWith("2020")).sort(), ["FV 2/05/2020", "FV 4/05/2020"]);
+  assertEquals(T.windykacja_faktury_import[0].usuniete, 2);
+  for (const nip of [A, B]) assert(!JSON.stringify(z.body).includes(nip));
 });

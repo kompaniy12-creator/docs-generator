@@ -289,3 +289,43 @@ test('edycja bloku nigdy nie zapisuje potwierdzeń z formularza ani stanu skanó
     chronione.forEach((k) => assert.ok(!(k in z.po) && !(k in d.zmiany), b.id + ' zapisuje ' + k));
   });
 });
+
+// ---------------- Kontrola automatyczna (shadow mode) ----------------
+test('autokontrolaHTML: says it is a test mode, shows the verdict, links each problem to its block, escapes texts', () => {
+  const w = { at: '2026-12-07T08:00:00Z', werdykt: 'do_sprawdzenia', problemy: [
+    { kod: 'kod_pocztowy', waga: 'blad', pola: ['a_kod'], blok: 'adres', tekst: 'Kod pocztowy nie jest w formacie 00-000.' },
+    { kod: 'dokumenty_tresc', waga: 'reczne', pola: ['documents'], blok: 'dokumenty', tekst: 'Treść skanów <b>' },
+    { kod: 'x', waga: 'blad', pola: [], blok: 'constructor', tekst: 'zły blok' },
+    { kod: 'wzor_standardowy', waga: 'info', pola: ['u_stanowisko'], blok: 'umowa', tekst: 'Wzór standardowy.' }] };
+  const h = K.autokontrolaHTML(w, { wynik: 'przeoczenie', przeoczone: ['u_stanowisko'], falszywe: ['kod_pocztowy'] });
+  assert.match(h, /Tryb testowy — portal niczego nie wysyła sam/);
+  assert.match(h, /data-ak-werdykt="do_sprawdzenia"/);
+  assert.match(h, /data-ak-blok="adres"[^>]*>przejdź do pola: Kod pocztowy/);
+  assert.match(h, /data-ak-blok="dokumenty"/);
+  assert.doesNotMatch(h, /data-ak-blok="constructor"/, 'only the card\'s own blocks');
+  assert.match(h, /Treść skanów &lt;b&gt;/);
+  assert.match(h, /Wzór standardowy\./);             // info line, not in the list
+  assert.match(h, /data-ak-por="przeoczenie"/);
+  assert.match(h, /Stanowisko \/ zakres czynności/);   // the field's label, not its key
+  assert.match(h, /Kod pocztowy nie w formacie 00-000/); // the rule's label
+  assert.match(h, /data-ak="sprawdz" data-upr="kadry.zgloszenia"/);
+});
+test('autokontrolaHTML: not checked yet / loading / error / ready without problems', () => {
+  assert.match(K.autokontrolaHTML(null), /data-ak-stan="brak"/);
+  assert.match(K.autokontrolaHTML(null, null, 'laduje'), /data-ak-stan="laduje"/);
+  assert.match(K.autokontrolaHTML(null, null, 'blad'), /data-ak-stan="blad"/);
+  const h = K.autokontrolaHTML({ werdykt: 'gotowe', problemy: [] }, null);
+  assert.match(h, /gotowe — portal wysłałby komplet sam/);
+  assert.match(h, /Nie znaleziono problemów/);
+  assert.match(K.autokontrolaHTML({ werdykt: 'blokada', problemy: 'x' }), /blokada — komplet nie może wyjść/);
+});
+test('autokontrolaStatHTML: percentages, labels of fields and rules, counts only', () => {
+  const h = K.autokontrolaStatHTML({ procent: 87.5, zgodne: 7, decyzji: 8, gotowe_trafnie: 5, gotowe_bledne: 1, wg_wyniku: { zgodne: 7, przeoczenie: 1, w_toku: 3 },
+    biezace: { gotowe: 2, do_sprawdzenia: 4 }, przeoczenia: [{ pole: 'p_nfz', n: 1 }], falszywe: [{ kod: 'telefon', n: 2 }], problemy_biezace: [{ kod: 'brak_pola', n: 4 }] });
+  assert.match(h, /87,5 % \(7 z 8\)/);
+  assert.match(h, /Oddział NFZ — <b>1<\/b>/);
+  assert.match(h, /Telefon w nieznanym formacie — <b>2<\/b>/);
+  assert.match(h, /do sprawdzenia: 4/);
+  assert.match(K.autokontrolaStatHTML({ procent: null }), /brak decyzji do porównania/);
+  assert.match(K.autokontrolaStatHTML(null), /Brak danych/);
+});

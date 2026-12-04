@@ -93,6 +93,8 @@
   function detailHTML(r) {
     var p = r.payload || {};
     var html = r.status === 'sprawdzone' ? '<div class="przyp-wyslij" role="status">⚠ Zgłoszenie sprawdzone, ale <b>dokumenty nie zostały jeszcze wysłane</b> klientowi. ' + (p.komplet ? 'Komplet jest gotowy — wyślij go przyciskiem „Wyślij klientowi do podpisu”.' : 'Najpierw wygeneruj komplet, potem wyślij go klientowi do podpisu.') + '</div>' : '';
+    // the automatic check (shadow mode): filled when the card opens
+    html += '<div data-ak>' + K.autokontrolaHTML(null, null, 'laduje') + '</div>';
     html += '<div class="zb-lista" data-bloki>' + blokiHTML(r) + '</div>';
     var docs = Array.isArray(p.documents) && p.documents.length ? p.documents : (r.doc_paths || []);
     html += '<section class="zb subgroup" data-blok="dokumenty"><div class="zb-h"><h3>Dokumenty (' + docs.length + ')</h3></div><div class="docs" data-docs></div></section>';
@@ -271,13 +273,15 @@
         card.classList.toggle('open');
         var on = card.classList.contains('open');
         head.setAttribute('aria-expanded', on ? 'true' : 'false');
-        if (on) { otwarte[r.id] = 1; loadDocs(card, r); } else delete otwarte[r.id];
+        if (on) { otwarte[r.id] = 1; loadDocs(card, r); autokontrola(card, r); } else delete otwarte[r.id];
       };
       head.addEventListener('click', toggle);
       head.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
       card.querySelector('.detail').addEventListener('click', function (ev) {
         var b = ev.target.closest('[data-kact]'); if (b && !b.disabled) kompletOtworz(r, b.getAttribute('data-kact'), !!b.closest('.send-box'));
         var sb = ev.target.closest('[data-sact]'); if (sb && !sb.disabled) przypomnieniaStop(card, r, sb);
+        var ak = ev.target.closest('[data-ak-blok]'); if (ak) doBloku(card, ak.getAttribute('data-ak-blok'));
+        var aks = ev.target.closest('[data-ak="sprawdz"]'); if (aks && !aks.disabled) autokontrolaTeraz(card, r, aks);
       });
       card.querySelectorAll('[data-act]').forEach(function (btn) {
         btn.addEventListener('click', function (ev) {
@@ -307,6 +311,53 @@
         setTimeout(function () { card.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, 50);
       }
     });
+  }
+
+  // ---------------- Kontrola automatyczna (shadow mode: the portal checks, records and compares — it sends nothing) ----------------
+  // the newest result of the data as they are now, and the comparison with what HR did (tables autokontrola_*, RLS)
+  async function autokontrola(card, r) {
+    var box = card.querySelector('[data-ak]'); if (!box || !window.sb) return;
+    var w = null, c = null;
+    try {
+      var res = await Promise.all([
+        window.sb.from('autokontrola_wyniki').select('at, werdykt, problemy, wersja_regul').eq('zgloszenie_id', r.id).eq('rodzaj', 'biezacy').order('id', { ascending: false }).limit(1),
+        window.sb.from('autokontrola_porownania').select('wynik, przeoczone, falszywe').eq('zgloszenie_id', r.id).limit(1),
+      ]);
+      if (res[0].error) throw res[0].error;
+      w = (res[0].data || [])[0] || null; c = res[1].error ? null : (res[1].data || [])[0] || null;
+      box.innerHTML = K.autokontrolaHTML(w, c);
+    } catch (e) { box.innerHTML = K.autokontrolaHTML(null, null, 'blad'); }
+    if (window.PortalUpr && window.PortalUpr.zastosuj) window.PortalUpr.zastosuj(box);
+  }
+  var AK_FN = 'https://dpfxwkxpzqqjtmgqwozw.supabase.co/functions/v1/autokontrola';
+  async function autokontrolaTeraz(card, r, btn) {
+    if (!uprMoze('kadry.zgloszenia')) return toast(uprKom('kadry.zgloszenia'));
+    btn.disabled = true;
+    try {
+      var sess = await window.sb.auth.getSession(), token = sess && sess.data && sess.data.session ? sess.data.session.access_token : '';
+      var res = await fetch(AK_FN, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: window.sb.supabaseKey || '', Authorization: 'Bearer ' + token }, body: JSON.stringify({ action: 'sprawdz', id: r.id }) });
+      var out = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(out.error || ('Błąd ' + res.status));
+      await autokontrola(card, r);
+      toast('Sprawdzono.');
+    } catch (e) { btn.disabled = false; toast('Kontrola automatyczna: ' + e.message, 5000); }
+  }
+  // a problem's link: the block of the card where the field is fixed, brought into view and marked for a moment
+  function doBloku(card, id) {
+    var el = id === 'komplet' ? card.querySelector('[data-komplet]') : card.querySelector('[data-blok="' + id + '"]');
+    if (!el) return toast('Ten blok nie jest widoczny w tym zgłoszeniu.');
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    el.classList.add('ak-cel'); setTimeout(function () { el.classList.remove('ak-cel'); }, 2200);
+    var ed = el.querySelector('[data-bact="edytuj"]'); if (ed) ed.focus({ preventScroll: true });
+  }
+  // administrators: how often the check agreed with HR (autokontrola_statystyka refuses anyone else)
+  async function autokontrolaStatystyka() {
+    var sec = document.getElementById('akStat');
+    if (!sec || !window.sb || !(window.PortalAccess && window.PortalAccess.admin)) return;
+    sec.hidden = false;
+    var body = sec.querySelector('[data-ak-stat]');
+    var r = await window.sb.rpc('autokontrola_statystyka', {});
+    body.innerHTML = r.error ? '<p class="zb-uw">Nie udało się wczytać statystyki.</p>' : K.autokontrolaStatHTML(r.data);
   }
 
   // Uprawnienia szczegółowe (portal-shell.js: PortalUpr): buttons of a switched-off function carry data-upr and are
@@ -544,4 +595,5 @@
   }
 
   load();
+  autokontrolaStatystyka();
 })();

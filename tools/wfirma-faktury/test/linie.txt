@@ -1,0 +1,4 @@
+#META {"wersja":1,"firma":"767942","firma_ok":true,"pobrano_at":"2026-12-04T07:30:00.000Z","od":"2024-01","do":"2026-12","pelny":true,"miesiace":[{"m":"2026-11","n":3,"ok":true,"unpaid":2,"paid":1,"undefined":0}],"pola":["numer","wfirma_id","ksef","data","termin","razem","zaplacono","pozostalo","waluta","stan","nip","nabywca","typ","nip_zrodlo"],"uwagi":[],"bledy":[]}
+["FV 1/11/2026","910001","9990000020-20261103-0A1B2C-3D","2026-11-03","2026-11-17",1230,0,1230,"PLN","unpaid","9990000020","Alfa Testowa Sp. z o.o.",null,"kontrahent"]
+["FV 2/11/2026","910002",null,"2026-11-04","2026-11-18",615,200,415,"PLN","unpaid",null,"Jan Testowy Usługi",null,null]
+["FV 3/11/2026","910004",null,"2026-11-06","2026-11-20",500,500,0,"PLN","paid","1234567802","Beta Testowa S.A.",null,"faktura"]

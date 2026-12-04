@@ -1,0 +1,29 @@
+<!-- FICTIONAL fragment shaped like wFirma's sales list (POST /invoices/indexTable/all/...): a header table and a rows
+     table; the header has one more leading cell (the "select all" box) than each row. Every firm, person, NIP and amount
+     is made up. -->
+<div class="table-header">
+<table class="list"><thead><tr>
+  <th><input type="checkbox"></th><th>Nr dokumentu</th><th>Numer w KSeF</th><th>Kontrahent</th><th>Data wystawienia</th><th>Termin płatności</th>
+  <th>Razem</th><th>Zapłacono</th><th>Pozostało</th><th>Kwota netto</th><th>Kwota VAT</th>
+</tr></thead></table>
+</div>
+<div class="table-body">
+<table class="list"><tbody>
+  <tr id="row_910001">
+    <td><a href="/invoices/view/910001">FV 1/11/2026</a></td><td>9990000020-20261103-0A1B2C-3D</td>
+    <td><a href="/contractors/view/4001">Alfa Testowa Sp. z o.o.</a></td><td>2026-11-03</td><td>2026-11-17</td>
+    <td>1 230,00 PLN</td><td>0,00</td><td>1 230,00</td><td>1 000,00</td><td>230,00</td>
+  </tr>
+  <tr id="row_910002">
+    <td><a href="/invoices/view/910002">FV 2/11/2026</a></td><td>-</td>
+    <td><a href="/contractors/view/4002">Jan Testowy Usługi</a></td><td>04.11.2026</td><td>18.11.2026</td>
+    <td>615,00 zł</td><td>200,00 zł</td><td>415,00 zł</td><td>500,00</td><td>115,00</td>
+  </tr>
+  <tr id="row_910003">
+    <td><a href="/invoices/view/910003">FK 1/11/2026</a></td><td></td>
+    <td>Beta Testowa S.A.</td><td>2026-11-05</td><td>2026-11-19</td>
+    <td>−1.230,50 EUR</td><td>0,00</td><td>−1.230,50</td><td>−1 000,41</td><td>−230,09</td>
+  </tr>
+  <tr><td colspan="10">Suma na stronie: 614,50</td></tr>
+</tbody></table>
+</div>

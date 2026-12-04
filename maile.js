@@ -12,7 +12,10 @@
   function rozm(n) { return n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B'; }
   function ma(o, k) { return Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null; }
   var RODZAJ = { komplet: 'Komplet dokumentów do podpisu', termin: 'Przypomnienie o terminach', formularz_strony: 'Zapytanie ze strony td-group.pl', rozsylka: 'Rozsyłka', rozsylka_test: 'Rozsyłka — test',
-    logowanie_profil: 'Profil klienta — link logowania', zaproszenie_profil: 'Profil klienta — zaproszenie', poczta: 'Wiadomość z modułu Poczta' };
+    logowanie_profil: 'Profil klienta — link logowania', zaproszenie_profil: 'Profil klienta — zaproszenie', poczta: 'Wiadomość z modułu Poczta',
+    skany_przypomnienie: 'Przypomnienie o podpisanych skanach', raport: 'Raport rozliczenia usług kadrowych', wezwanie: 'Wezwanie do zapłaty' };
+  // the administrator's samples (maile/probki.ts): rodzaj probka_<kind>
+  var PROBKA = { komplet: 'komplet', skany: 'skany_przypomnienie', termin: 'termin', rozsylka: 'rozsylka', logowanie: 'logowanie_profil', zaproszenie: 'zaproszenie_profil', strona: 'formularz_strony', raport: 'raport', wezwanie: 'wezwanie' };
   var WYNIK = { ok: ['wysłano', 'p-ok'], blad: ['błąd wysyłki', 'p-red'], niepewny: ['niepewne', 'p-amber'] };
   var BEZ = {
     bezpieczenstwo: 'Treść nie jest przechowywana ze względów bezpieczeństwa — wiadomość zawierała link logowania.',
@@ -22,7 +25,11 @@
   };
   var AKCJA = { otwarcie: 'otwarcie wiadomości', zalacznik: 'pobranie załącznika', eml: 'pobranie kopii (.eml)', usuniecie: 'usunięcie z rejestru', retencja: 'usunięcie po okresie przechowywania',
     wstrzymanie: 'oznaczenie „nie usuwać — spór”', zwolnienie: 'zdjęcie oznaczenia „nie usuwać”' };
-  function rodzaj(w) { return ma(RODZAJ, w.rodzaj) || w.rodzaj; }
+  function rodzaj(w) {
+    var p = /^probka_([a-z_]+)$/.exec(w.rodzaj || '');
+    if (p) return 'Próbka — ' + (p[1] === 'spis' ? 'spis próbek' : ma(RODZAJ, ma(PROBKA, p[1]) || '') || p[1]);
+    return ma(RODZAJ, w.rodzaj) || w.rodzaj;
+  }
   function wynikPill(w) { var x = ma(WYNIK, w.wynik) || [w.wynik, 'p-grey']; return '<span class="pill ' + x[1] + '">' + esc(x[0]) + '</span>'; }
 
   var par = new URLSearchParams(location.search);
@@ -70,7 +77,7 @@
         dzialyGotowe = true;
         r.dzialy.forEach(function (d) { dzialy[d.id] = d.nazwa; $('dzial').add(new Option(d.nazwa, d.id)); });
         if (ja.admin) $('dzial').add(new Option('Pozostałe (tylko administrator)', 'inne'));
-        $('log').hidden = $('held').hidden = !ja.admin;
+        $('log').hidden = $('held').hidden = $('probki').hidden = !ja.admin;
       }
       $('info').textContent = r.okresy ? 'Od wysłania przechowujemy: treść — ' + r.okresy.tresc + ' mies., kopie załączników — ' + r.okresy.zalaczniki + ' mies., zapis o wysyłce (także z modułu Poczta) — ' + r.okresy.zapis + ' mies.; potem są usuwane automatycznie. Wiadomości w skrzynce pocztowej pozostają bez zmian.' : '';
       $('warn').hidden = !(ja.admin && !r.okresy);
@@ -173,6 +180,37 @@
     function () { return { action: 'zwolnij', id: w.id }; });
   }
 
+  // the administrator's samples: the server sends them only to the address of the signed-in account; the dialog says which
+  async function probki() {
+    var moje = ++okno;
+    pokaz('<p class="hint">Ładowanie…</p>');
+    var r;
+    try { r = await call({ action: 'probki_info' }); if (moje !== okno) return; }
+    catch (e) { if (moje === okno) pokaz('<p class="err">' + esc(e.message || e) + '</p><div class="row"><button type="button" class="mini" data-m="zamknij">Zamknij</button></div>'); return; }
+    if (!r.do) return pokaz('<h3>Próbki maili</h3><p class="err">Twoje konto nie ma poprawnego adresu e-mail — próbek nie można wysłać.</p><div class="row"><button type="button" class="mini ok" data-m="zamknij">Zamknij</button></div>');
+    var przycisk = 'Wyślij na ' + r.do;
+    pokaz('<form><h3>Wysłać próbki maili do siebie?</h3>' +
+      '<p>Portal wyśle <b>' + r.probki.length + ' próbek</b> (i na końcu ich spis) <b>wyłącznie na adres: ' + esc(r.do) + '</b> — adres Twojego konta. Nikt inny ich nie dostanie.</p>' +
+      '<ul class="hint">' + r.probki.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul>' +
+      '<p class="hint">Dane w próbkach są fikcyjne („Przykładowa Firma Testowa Sp. z o.o.”, „Jan Testowy”, kwoty typu 123,45 zł); linki logowania niczego nie otwierają. Każdy temat zaczyna się od „[PRÓBKA]”. Próbki trafią też do tego rejestru (widoczne tylko dla administratorów). Można je wysyłać raz na ' + esc(r.co_ile_min) + ' minut.</p>' +
+      (r.poczta ? '' : '<div class="warnbox mocne">Poczta portalu nie jest skonfigurowana — wysyłka się nie uda.</div>') +
+      '<p class="err" role="alert"></p><div class="row"><button type="submit" class="mini ok">' + esc(przycisk) + '</button><button type="button" class="mini" data-m="zamknij">Anuluj</button></div></form>');
+    var f = $('sheet').querySelector('form'), b = f.querySelector('[type=submit]');
+    f.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (b.disabled) return;
+      b.disabled = true; b.textContent = 'Wysyłanie…';
+      call({ action: 'probki' }).then(function (w) {
+        laduj();
+        if (moje !== okno) return;
+        var zle = w.wyniki.filter(function (x) { return !x.ok; });
+        pokaz('<h3>' + (zle.length ? 'Wysłano część próbek' : 'Próbki wysłane') + '</h3><p>Adres: <b>' + esc(w.do) + '</b></p><ul>' + w.wyniki.map(function (x) {
+          return '<li>' + esc(x.nazwa) + ' — ' + (x.ok ? 'wysłano' : '<b>błąd wysyłki</b>') + '</li>';
+        }).join('') + '</ul><div class="row"><button type="button" class="mini ok" data-m="zamknij">Zamknij</button></div>');
+      }, function (x) { if (moje === okno) { b.disabled = false; b.textContent = przycisk; bladOkna(x); } });
+    });
+  }
+
   // ---------------- events ----------------
   // any dialog closes with its button; the mail dialog sets its own handler when it opens
   function domyslne(e) { if (e.target.closest('[data-m="zamknij"]')) zamknij(); }
@@ -197,6 +235,7 @@
   ['od', 'do', 'dzial', 'wynik'].forEach(function (id) { $(id).addEventListener('change', odNowa); });
   $('reload').addEventListener('click', laduj);
   $('log').addEventListener('click', function () { dziennik(); });
+  $('probki').addEventListener('click', function () { probki(); });
   function wstrzymane(v) { tylkoWstrzymane = v; $('held').setAttribute('aria-pressed', String(v)); }
   $('held').addEventListener('click', function () { wstrzymane(!tylkoWstrzymane); odNowa(); });
   $('clear').addEventListener('click', function () { $('filters').reset(); wstrzymane(false); nip = zgl = ''; $('chip').hidden = true; history.replaceState(null, '', location.pathname); odNowa(); });

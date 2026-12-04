@@ -22,6 +22,15 @@
 //   { action: "sprawdz" }  every 3 hours after the wFirma sync: unblock on fresh data when every invoice of the block
 //                          is paid and nothing is newly overdue; a demand settled by payment closes; a deadline that
 //                          passed unpaid becomes the task "zablokować?" for the client's caretaker. Never blocks.
+//                          Also: the newest complete collection of the panel copy older than 2 working days -> a task
+//                          for the accounting person (once per collection).
+//   { action: "import_panel", dane, dry? }  the loader tools/wfirma-faktury/wczytaj.py (via pg_net, key from Vault):
+//                          the office's sales invoices read from the wFirma web panel -> windykacja_faktury (panel.ts
+//                          plans it). Dry unless dry: false. Missing rows of a COMPLETE collection become "nieznany";
+//                          after a complete load the check "sprawdz" runs at once (automatic unblock).
+//
+// The data: windykacja_faktury (the panel copy) when it is fresh or the newest, else `invoices` (only read; the
+// office's invoice bot reads it too, so the portal never writes there).
 //
 // Only this function writes the windykacja_* tables (service role). Every mail goes through zRejestrem (the registry of
 // sent mail) in the branded layout; Telegram messages are plain text (no parse_mode).
@@ -29,14 +38,18 @@
 import nodemailer from "npm:nodemailer@6.9.14";
 import { firstMail } from "../_shared/klienci.ts";
 import { zRejestrem } from "../_shared/maile.ts";
-import { blok, h, LOGO_ZALACZNIK, RODO_TEKST, ukladMaila } from "../_shared/mail_html.ts";
+import { LOGO_ZALACZNIK, RODO_TEKST } from "../_shared/mail_html.ts";
+import { mailWezwania } from "./mail.ts";
 import { mozna, odmowa, wylaczone, type Wyl } from "../_shared/uprawnienia.ts";
 import { botUrl, celeKlienta, doreczono, zablokowana } from "../komunikacja/cele.ts";
 import {
-  AKCJE_BLOKADY, type AkcjaBlokady, BIURO_KSIEGOWOSC, czasNaDecyzje, czysc, daneWf, dataPl, doZaplaty, type Faktura, grosze, kwotaTekst, mozeWezwac, mozeZablokowac,
+  AKCJE_BLOKADY, type AkcjaBlokady, BIURO_KSIEGOWOSC, czasNaDecyzje, czysc, daneWf, dataCzas, dataPl, doZaplaty, type Faktura, grosze, kwotaTekst, mozeWezwac, mozeZablokowac,
   NAZWY_AKCJI, nipFaktury, odblokowanie, type Odmowa, poTerminie, type Pozycja, pozycja, RODO_LINIA, type Sprawa, straznikSwiezosci, sumy, swieza, terminWezwania,
   tgBlokada, tgOdblokowanie, tgWezwanie, trescWezwania, wezwanieSplacone, zadanieBlokady, zadanieDecyzji, zespolBlokada, zespolOdblokowanie, zestawienie, zl,
 } from "./logic.ts";
+import {
+  BIURO_WFIRMA, kontrola, naFakture, normalizuj, okno, planImportu, RETENCJA_MIES, minusMiesiace, type WierszPanelu, wybierzZrodlo,
+} from "./panel.ts";
 import "../asystent/ksieg-terminy.js";
 
 // deno-lint-ignore no-explicit-any
@@ -114,21 +127,52 @@ const tekstPowod = (v: unknown, min = 5) => { const s = typeof v === "string" ? 
 
 // ---------------------------------------------------------------- reading the data
 const KOL_F = "wfirma_id,invoice_number,issue_date,due_date,amount,currency,status,paid_date,wfirma_data,synced_at,contractor_nip";
+const KOL_P = "numer,wfirma_id,ksef,typ,data_wystawienia,termin,razem,zaplacono,pozostalo,waluta,nabywca,nabywca_nip,nip_zrodlo,stan,stan_wfirma,synced_at,pierwszy_raz,zmieniono_at,brak_od";
+/** Where the invoices come from now (panel.ts wybierzZrodlo) and how fresh each source is. A table that cannot be read
+ *  (the panel copy before its migration) counts as empty. */
+type Zrodlo = { nazwa: "panel" | "invoices"; ostatnia: string | null; panel: string | null; invoices: string | null };
+async function najnowszy(path: string): Promise<string | null> {
+  try { return (await dbJson<Any[]>(path))?.[0]?.synced_at ?? null; } catch (e) { console.error("windykacja: nieczytelne", String((e as Error)?.message ?? e).slice(0, 120)); return null; }
+}
+async function zrodlo(): Promise<Zrodlo> {
+  const [p, i] = await Promise.all([najnowszy("windykacja_faktury?select=synced_at&order=synced_at.desc&limit=1"), najnowszy("invoices?select=synced_at&order=synced_at.desc.nullslast&limit=1")]);
+  const nazwa = wybierzZrodlo(p, i, zegar.teraz());
+  return { nazwa, ostatnia: nazwa === "panel" ? p : i, panel: p, invoices: i };
+}
 /** Every invoice that may still be owed (the stored status "paid" comes from wFirma itself). */
-const otwarte = () => pageAll<Faktura>(`invoices?select=${KOL_F}&status=not.in.(paid,proforma,offer)&order=due_date.asc`);
-/** The listed invoices whatever their status now (to see them paid). */
-async function poId(lista: Pozycja[]): Promise<Faktura[]> {
+const otwarte = async (z: Zrodlo): Promise<Faktura[]> => z.nazwa === "panel"
+  ? (await pageAll<WierszPanelu>(`windykacja_faktury?select=${KOL_P}&stan=eq.unpaid&order=termin.asc`)).map(naFakture)
+  : await pageAll<Faktura>(`invoices?select=${KOL_F}&status=not.in.(paid,proforma,offer)&order=due_date.asc`);
+/** A PostgREST in-list of texts ("FV 1/11/2026" has a space and slashes). */
+const wLiscie = (l: string[]) => q("(" + l.map((x) => '"' + x.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"').join(",") + ")");
+/** The listed invoices whatever their status now (to see them paid); in the panel copy by wFirma id and by number,
+ *  without the rows a complete collection no longer saw (they stay "brak danych", never paid). */
+async function poId(z: Zrodlo, lista: Pozycja[]): Promise<Faktura[]> {
   const ids = [...new Set(lista.map((p) => Number(p.wfirma_id)).filter((x) => Number.isInteger(x) && x > 0))];
   const out: Faktura[] = [];
-  for (let i = 0; i < ids.length; i += 100) out.push(...await pageAll<Faktura>(`invoices?select=${KOL_F}&wfirma_id=in.(${ids.slice(i, i + 100).join(",")})`));
-  return out;
+  if (z.nazwa === "invoices") {
+    for (let i = 0; i < ids.length; i += 100) out.push(...await pageAll<Faktura>(`invoices?select=${KOL_F}&wfirma_id=in.(${ids.slice(i, i + 100).join(",")})`));
+    return out;
+  }
+  const m = new Map<string, WierszPanelu>(), nr = [...new Set(lista.map((p) => String(p.numer ?? "")).filter(Boolean))];
+  for (let i = 0; i < ids.length; i += 100) for (const w of await pageAll<WierszPanelu>(`windykacja_faktury?select=${KOL_P}&stan=neq.nieznany&wfirma_id=in.(${ids.slice(i, i + 100).join(",")})`)) m.set(w.numer, w);
+  for (let i = 0; i < nr.length; i += 50) for (const w of await pageAll<WierszPanelu>(`windykacja_faktury?select=${KOL_P}&stan=neq.nieznany&numer=in.${wLiscie(nr.slice(i, i + 50))}`)) m.set(w.numer, w);
+  return [...m.values()].map(naFakture);
 }
-/** The client's rows: the open ones of this NIP plus the listed ones (deduplicated by wFirma id). */
-async function fakturyKlienta(nip: string, wszystkie: Faktura[], lista: Pozycja[] = []): Promise<Faktura[]> {
+/** The client's rows: the open ones of this NIP plus the listed ones (deduplicated by wFirma id, else number). */
+async function fakturyKlienta(z: Zrodlo, nip: string, wszystkie: Faktura[], lista: Pozycja[] = []): Promise<Faktura[]> {
   const m = new Map<string, Faktura>();
-  for (const f of wszystkie.filter((x) => nipFaktury(x) === nip)) m.set(String(f.wfirma_id ?? f.invoice_number), f);
-  for (const f of await poId(lista)) m.set(String(f.wfirma_id ?? f.invoice_number), f);
+  const klucz = (f: Faktura) => z.nazwa === "panel" ? String(f.invoice_number) : String(f.wfirma_id ?? f.invoice_number);
+  for (const f of wszystkie.filter((x) => nipFaktury(x) === nip)) m.set(klucz(f), f);
+  for (const f of await poId(z, lista)) m.set(klucz(f), f);
   return [...m.values()];
+}
+/** The loads of the panel copy, newest first (empty when the table cannot be read). */
+async function importy(): Promise<Any[]> {
+  try {
+    const l = await dbJson<Any[]>("windykacja_faktury_import?select=at,pobrano_at,pelny,wierszy,liczby,roznice,uwagi&order=pobrano_at.desc&limit=30");
+    return (l ?? []).sort((a, b) => String(b.pobrano_at).localeCompare(String(a.pobrano_at)));
+  } catch (e) { console.error("windykacja: importy nieczytelne", String((e as Error)?.message ?? e).slice(0, 120)); return []; }
 }
 const sprawy = () => pageAll<Sprawa & Any>("windykacja_sprawy?select=*");
 async function sprawa(nip: string): Promise<(Sprawa & Any) | null> { return (await dbJson<Any[]>(`windykacja_sprawy?select=*&klient=eq.${nip}`))[0] ?? null; }
@@ -228,12 +272,13 @@ async function zespol(): Promise<string[]> {
 // ---------------------------------------------------------------- the overview and one client
 async function przeglad(ja: Ja) {
   const teraz = zegar.teraz(), dzis = dzisWarszawa();
-  const [f, s] = await Promise.all([otwarte(), sprawy()]);
+  const zr = await zrodlo();
+  const [f, s, imp] = await Promise.all([otwarte(zr), sprawy(), importy()]);
   const z = zestawienie(f, dzis, teraz);
   const wSprawie = s.filter((x) => x.status !== "brak");
   const nipy = [...new Set([...z.klienci.map((k) => k.klient), ...wSprawie.map((x) => x.klient)])];
   const k = await kontakty(nipy, f);
-  const ost = (await dbJson<Any[]>("invoices?select=synced_at&order=synced_at.desc.nullslast&limit=1"))[0]?.synced_at ?? null;
+  const ost = zr.ostatnia;
   const spr = new Map(s.map((x) => [x.klient, x]));
   const wiersz = (nip: string) => {
     const w = z.klienci.find((x) => x.klient === nip), c = spr.get(nip), kk = k.get(nip)!;
@@ -245,6 +290,7 @@ async function przeglad(ja: Ja) {
   };
   return {
     dzis, ostatnia_sync: ost, swieze: swieza(ost, teraz), wfirma_skonfigurowane: !!(env("WFIRMA_ACCESS_KEY") && env("WFIRMA_SECRET_KEY") && env("WFIRMA_APP_KEY")),
+    zrodlo: zr.nazwa, kontrola: { ...kontrola(imp, dzis, KsiegTerminy?.czyWolny), panel_ostatnia: zr.panel, invoices_ostatnia: zr.invoices },
     klienci: nipy.map(wiersz).sort((a, b) => (b.sprawa?.status === "zablokowany" ? 1 : 0) - (a.sprawa?.status === "zablokowany" ? 1 : 0) || b.dni - a.dni || b.pln - a.pln),
     bez_nip: z.bez_nip, poczta_gotowa: !!env("SMTP_PASS"), admin: ja.admin,
     uprawnienia: { wezwanie: mozna(ja, "ksiegowosc.windykacja.wezwanie"), blokada: mozna(ja, "ksiegowosc.windykacja.blokada"), wyjatek: ja.admin },
@@ -252,8 +298,8 @@ async function przeglad(ja: Ja) {
 }
 async function klientWidok(nip: string, ja: Ja) {
   const teraz = zegar.teraz(), dzis = dzisWarszawa();
-  const s = await sprawa(nip);
-  const f = await fakturyKlienta(nip, await otwarte(), [...(s?.wezwanie_faktury ?? []), ...(s?.blokada_faktury ?? [])]);
+  const s = await sprawa(nip), zr = await zrodlo();
+  const f = await fakturyKlienta(zr, nip, await otwarte(zr), [...(s?.wezwanie_faktury ?? []), ...(s?.blokada_faktury ?? [])]);
   const k = (await kontakty([nip], f)).get(nip)!;
   const [hist, wyj, cele] = await Promise.all([
     dbJson<Any[]>(`windykacja_historia?select=at,zdarzenie,kto,kwota,faktury,powod,dane&klient=eq.${nip}&order=at.desc&limit=100`),
@@ -262,10 +308,10 @@ async function klientWidok(nip: string, ja: Ja) {
   ]);
   const kontakty_widoczne = mozna(ja, "klienci.baza.kontakty");
   const faktury = f.filter((x) => doZaplaty(x) !== 0 || (s?.status !== "brak" && [...(s?.wezwanie_faktury ?? []), ...(s?.blokada_faktury ?? [])].some((p: Pozycja) => p.wfirma_id === x.wfirma_id)))
-    .map((x) => ({ ...pozycja(x), po_terminie: poTerminie(x, dzis), dni: x.due_date && poTerminie(x, dzis) ? Math.round((Date.parse(dzis) - Date.parse(x.due_date)) / 86400000) : 0, swieza: swieza(x.synced_at, teraz), synced: x.synced_at, zaplacona: doZaplaty(x) <= 0 }))
+    .map((x) => ({ ...pozycja(x), po_terminie: poTerminie(x, dzis), dni: x.due_date && poTerminie(x, dzis) ? Math.round((Date.parse(dzis) - Date.parse(x.due_date)) / 86400000) : 0, swieza: swieza(x.synced_at, teraz), synced: x.synced_at, zaplacona: doZaplaty(x) <= 0 && x.status !== "undefined", bez_stanu: x.status === "undefined" }))
     .sort((a, b) => String(a.termin).localeCompare(String(b.termin)));
   return {
-    klient: nip, nazwa: k.nazwa, w_bazie: k.w_bazie, opiekun: k.opiekun || null, dzis, faktury,
+    klient: nip, nazwa: k.nazwa, w_bazie: k.w_bazie, opiekun: k.opiekun || null, dzis, faktury, zrodlo: zr.nazwa,
     sprawa: s, historia: hist, wyjatki: wyj.map((w) => ({ ...w, aktywny: !w.cofnieto_at && Date.parse(w.od) <= teraz && Date.parse(w.do_kiedy) > teraz })),
     kontakt: { email: k.email ? (kontakty_widoczne ? k.email : k.email.replace(/^(.)[^@]*/, "$1***")) : null, telegram: cele.length },
     akcje_blokady: AKCJE_BLOKADY.map((a) => ({ kod: a, nazwa: NAZWY_AKCJI[a] })),
@@ -273,27 +319,13 @@ async function klientWidok(nip: string, ja: Ja) {
   };
 }
 
-// ---------------------------------------------------------------- the demand
-function mailWezwania(t: ReturnType<typeof trescWezwania>, d: { termin: string; pozycje: Pozycja[] }) {
-  const html = ukladMaila({
-    tytul: "Wezwanie ostateczne do zapłaty", etykieta: "Dział księgowości",
-    zajawka: `Razem do zapłaty: ${t.razem}. Termin zapłaty: ${dataPl(d.termin)}.`,
-    tresc: h`${blok.akapit("Dzień dobry,")}
-${blok.akapit(t.akapity[0])}
-${blok.pozycje(d.pozycje.map((p) => ({ tytul: czysc(p.numer, 60), opis: `wystawiona ${dataPl(p.data)} · termin płatności ${dataPl(p.termin)} · do zapłaty ${zl(p.kwota, p.waluta)}${p.kwota !== p.razem ? ` (z ${zl(p.razem, p.waluta)})` : ""}`, pilne: true })))}
-${blok.dane([["Razem do zapłaty", t.razem], ["Termin zapłaty", dataPl(d.termin)]])}
-${t.akapity.slice(2).map((a) => a.startsWith("WZYWAMY") ? blok.akapit("**Wzywamy ostatecznie do zapłaty** powyższej kwoty w terminie do dnia **" + dataPl(d.termin) + "**. Wpłaty prosimy dokonać na rachunek bankowy wskazany na fakturze, podając w tytule przelewu numer faktury.")
-    : a.startsWith("Zgodnie z art.") ? blok.notka(a) : blok.akapit(a))}
-${blok.podpis("Z poważaniem", "Dział księgowości — TD Consulting Group")}`,
-  });
-  return html;
-}
+// ---------------------------------------------------------------- the demand (its HTML: mail.ts)
 async function wezwanie(b: Any, ja: Ja) {
   const nip = nipOk(b.klient);
   if (!nip) throw new Blad("Nieprawidłowy klient (NIP).");
   const teraz = zegar.teraz(), dzis = dzisWarszawa();
-  const s = await sprawa(nip);
-  const f = await fakturyKlienta(nip, await otwarte());
+  const s = await sprawa(nip), zr = await zrodlo();
+  const f = await fakturyKlienta(zr, nip, await otwarte(zr));
   const poTerm = f.filter((x) => poTerminie(x, dzis));
   const o = mozeWezwac(s, poTerm, dzis, b.ponow === true) ?? straznikSwiezosci(poTerm, teraz, b.stare_dane === true);
   if (o) throw zOdmowy(o);
@@ -347,8 +379,8 @@ async function blokuj(b: Any, ja: Ja) {
   if (!nip) throw new Blad("Nieprawidłowy klient (NIP).");
   if (b.potwierdzam !== true) throw new Blad("Potwierdź wstrzymanie obsługi.");
   const teraz = zegar.teraz(), dzis = dzisWarszawa(), iso = new Date(teraz).toISOString();
-  const s = await sprawa(nip);
-  const f = await fakturyKlienta(nip, await otwarte());
+  const s = await sprawa(nip), zr = await zrodlo();
+  const f = await fakturyKlienta(zr, nip, await otwarte(zr));
   const poTerm = f.filter((x) => poTerminie(x, dzis));
   const powod = tekstPowod(b.powod);
   const o = mozeZablokowac(s, poTerm, dzis, { admin: ja.admin, bezWezwania: b.bez_wezwania === true, powod }) ?? straznikSwiezosci(poTerm, teraz, b.stare_dane === true);
@@ -426,14 +458,16 @@ async function wyjatekCofnij(b: Any, ja: Ja) {
 // ---------------------------------------------------------------- the scheduled check
 export async function sprawdz() {
   const teraz = zegar.teraz(), dzis = dzisWarszawa();
-  const wynik = { odblokowane: 0, splacone: 0, zadania: 0, czeka: [] as { klient: string; powod: string }[] };
+  const wynik = { odblokowane: 0, splacone: 0, zadania: 0, czeka: [] as { klient: string; powod: string }[], dane: null as Any };
+  try { wynik.dane = await zadanieStareDane(dzis); } catch (e) { console.error("windykacja dane", String((e as Error)?.message ?? e).slice(0, 160)); }
   const aktywne = (await sprawy()).filter((s) => s.status !== "brak");
   if (!aktywne.length) return wynik;
-  const wszystkie = await otwarte();
+  const zr = await zrodlo();
+  const wszystkie = await otwarte(zr);
   for (const s of aktywne) {
     try {
       const lista: Pozycja[] = s.status === "zablokowany" ? s.blokada_faktury ?? [] : s.wezwanie_faktury ?? [];
-      const f = await fakturyKlienta(s.klient, wszystkie, lista);
+      const f = await fakturyKlienta(zr, s.klient, wszystkie, lista);
       if (s.status === "zablokowany") {
         const o = odblokowanie(s, f, dzis, teraz);
         if (o.tak) { if (await odblokujKlienta(s.klient, "system", "wFirma: opłacone wszystkie faktury blokady", true, s)) wynik.odblokowane++; }
@@ -462,6 +496,89 @@ export async function sprawdz() {
   return wynik;
 }
 
+// ---------------------------------------------------------------- the panel copy: the loader and the staleness task
+const KTO_IMPORT = "system: zbieranie faktur z panelu wFirma";
+/** The newest complete collection is older than 2 working days: one task for the accounting person per collection
+ *  (closed by the next complete load). Nothing before the first load. */
+async function zadanieStareDane(dzis: string) {
+  const k = kontrola(await importy(), dzis, KsiegTerminy?.czyWolny);
+  if (!k.ostatni || !k.stare) return { stare: false, zadanie: false, dni_robocze: k.dni_robocze };
+  const kto = await opiekunKlienta("");
+  if (!kto) { console.error("windykacja: brak osoby do zadania o danych"); return { stare: true, zadanie: false, dni_robocze: k.dni_robocze }; }
+  const t = {
+    tytul: "Faktury z wFirma nieaktualne — uruchom zbieranie faktur (Windykacja)",
+    opis: [
+      k.ostatni_pelny ? `Ostatnie pełne zbieranie faktur sprzedaży biura z wFirma: ${dataCzas(k.ostatni_pelny)} (${k.dni_robocze} dni robocze temu).` : "Żadne zbieranie faktur z wFirma nie było jeszcze pełne.",
+      "Do czasu nowych danych Windykacja pokazuje kwoty z tamtego dnia: wezwanie i blokada wymagają potwierdzenia, że zaległości sprawdzono w wFirma, a automatyczne odblokowanie czeka.",
+      "Co zrobić: uruchomić zbieranie (tools/wfirma-faktury/README.md — zbierz.js w przeglądarce zalogowanej do wFirma, potem wczytaj.py --real) albo sprawdzić, czemu codzienne zadanie się nie wykonało. Zadanie zamknie się samo po pełnym wczytaniu.",
+    ].join("\n\n"),
+  };
+  const nowe = await zadanie(`windykacja-faktury-stare:${String(k.ostatni_pelny ?? "brak").slice(0, 19)}`, kto, t, dzis, false);
+  return { stare: true, zadanie: nowe, dni_robocze: k.dni_robocze };
+}
+/** The loader: validate, plan (panel.ts), and — unless dry — write, log, close the staleness task and, after a
+ *  complete collection, run the check at once. */
+export async function importPanelu(b: Any) {
+  const d = b?.dane ?? {}, teraz = zegar.teraz(), terazIso = new Date(teraz).toISOString(), dzis = dzisWarszawa(), dry = b?.dry !== false;
+  if (String(d.firma ?? "") !== BIURO_WFIRMA) throw new Blad(`Dane nie pochodzą z firmy biura w wFirma (${BIURO_WFIRMA}).`);
+  const pobMs = Date.parse(String(d.pobrano_at ?? ""));
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(String(d.pobrano_at ?? "")) || isNaN(pobMs) || pobMs > teraz + 600000 || pobMs < teraz - 4 * 86400000) throw new Blad("Nieprawidłowy czas zbierania (pobrano_at): najwyżej 4 dni wstecz.");
+  if (!Array.isArray(d.faktury) || d.faktury.length > 20000) throw new Blad("Brak listy faktur (albo ponad 20 000 wierszy).");
+  const pobIso = new Date(pobMs).toISOString();
+  const uwagi: string[] = (Array.isArray(d.uwagi) ? d.uwagi : []).slice(0, 30).map((x: unknown) => czysc(x, 200));
+  const odrzucone: string[] = [], m = new Map<string, WierszPanelu>();
+  let duplikaty = 0;
+  for (const x of d.faktury) {
+    const r = normalizuj(x, pobIso);
+    if ("blad" in r) { odrzucone.push(czysc(r.blad, 100)); continue; }
+    if (m.has(r.w.numer)) duplikaty++;
+    m.set(r.w.numer, r.w);
+  }
+  const ok = okno(d.od, d.do);
+  let pelny = d.pelny === true && d.firma_ok === true && !!ok && !odrzucone.length;
+  if (d.pelny === true && !pelny) uwagi.push("zbieranie niepełne dla portalu: " + [!ok && "brak okna od–do", d.firma_ok !== true && "firma niepotwierdzona", odrzucone.length && `odrzucone wiersze: ${odrzucone.length}`].filter(Boolean).join(", "));
+  const poprz = (await dbJson<Any[]>("windykacja_faktury_import?select=pobrano_at&order=pobrano_at.desc&limit=1")) ?? [];
+  const ostatni = poprz.map((x) => String(x.pobrano_at)).sort().pop();
+  if (ostatni && Date.parse(ostatni) >= pobMs) throw new Blad(`Te dane są starsze niż ostatnio wczytane (${dataCzas(ostatni)}) — nic nie zapisano.`, 409, { kod: "starsze" });
+  const stare = await pageAll<WierszPanelu>(`windykacja_faktury?select=${KOL_P}`);
+  if (pelny && ok) {
+    // a "complete" collection that is much smaller than what the table holds for the same months marks nothing missing
+    const wOknie = stare.filter((w) => w.stan !== "nieznany" && w.data_wystawienia && w.data_wystawienia >= ok.od && w.data_wystawienia <= ok.doDnia).length;
+    if (wOknie >= 20 && m.size < wOknie / 2) { pelny = false; uwagi.push(`podejrzanie mało faktur (${m.size} wobec ${wOknie} w tabeli) — braków nie oznaczono`); }
+  }
+  const plan = planImportu(stare, [...m.values()], { pelny, od: ok?.od ?? null, doDnia: ok?.doDnia ?? null, terazIso, dzis });
+  const usuniete = plan.usun.length + plan.usun_nieznane.length + plan.usun_przedawnione.length;
+  // the answer goes to the loader's terminal: counts only (no NIPs, no rejected lines); `sprawdz` is reduced below
+  const wynik = {
+    dry, pelny, pobrano_at: pobIso, od: ok?.od ?? null, do: ok?.doDnia ?? null, wierszy: m.size, odrzucone: odrzucone.length, duplikaty,
+    nowe: plan.roznice.nowe, zmienione: plan.roznice.zmienione, nieznane: plan.nieznane.length, usuniete: usuniete, pominiete_retencja: plan.pominiete_retencja,
+    liczby: plan.liczby, roznice: plan.roznice, uwagi, sprawdz: null as Any,
+  };
+  if (dry) return wynik;
+  for (let i = 0; i < plan.upsert.length; i += 500) {
+    await dbJson("windykacja_faktury?on_conflict=numer", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(plan.upsert.slice(i, i + 500)) });
+  }
+  for (let i = 0; i < plan.nieznane.length; i += 50) {
+    await dbJson(`windykacja_faktury?numer=in.${wLiscie(plan.nieznane.slice(i, i + 50))}&stan=neq.nieznany`, { method: "PATCH", body: JSON.stringify({ stan: "nieznany", brak_od: terazIso }) });
+  }
+  // retention (panel.ts): each list deleted with the state it was planned for, so nothing else can go
+  for (const [lista, stan] of [[plan.usun, "eq.paid"], [plan.usun_nieznane, "eq.nieznany"], [plan.usun_przedawnione, "in.(unpaid,undefined)"]] as const) {
+    for (let i = 0; i < lista.length; i += 50) await dbJson(`windykacja_faktury?numer=in.${wLiscie(lista.slice(i, i + 50))}&stan=${stan}`, { method: "DELETE" });
+  }
+  await dbJson("windykacja_faktury_import", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({
+    pobrano_at: pobIso, pelny, od: ok?.od ?? null, do_dnia: ok?.doDnia ?? null, wierszy: m.size, nowe: plan.roznice.nowe, zmienione: plan.roznice.zmienione,
+    nieznane: plan.nieznane.length, odrzucone: odrzucone.length, usuniete, liczby: plan.liczby, roznice: plan.roznice, uwagi: uwagi.length ? uwagi : null, kto: KTO_IMPORT,
+  }) });
+  // the load log keeps 24 months as well
+  await dbJson(`windykacja_faktury_import?at=lt.${q(minusMiesiace(dzis, RETENCJA_MIES) + "T00:00:00Z")}`, { method: "DELETE" }).catch((e) => console.error("windykacja: retencja logu", String(e).slice(0, 120)));
+  if (pelny) {
+    await zamknijZadania("windykacja-faktury-stare:", "Wczytano pełne dane faktur z wFirma.").catch(() => undefined);
+    const sp = await sprawdz();
+    wynik.sprawdz = { odblokowane: sp.odblokowane, splacone: sp.splacone, zadania: sp.zadania, czeka: sp.czeka.length, dane: sp.dane };
+  }
+  return wynik;
+}
+
 // ---------------------------------------------------------------- the handler
 export async function obsluz(req: Request): Promise<Response> {
   const origin = req.headers.get("Origin");
@@ -473,6 +590,10 @@ export async function obsluz(req: Request): Promise<Response> {
     if (b?.action === "sprawdz") {
       if (!isCron(req)) return json({ error: "Brak dostępu." }, 403, origin);
       return json({ ok: true, ...(await sprawdz()) }, 200, origin);
+    }
+    if (b?.action === "import_panel") {
+      if (!isCron(req)) return json({ error: "Brak dostępu." }, 403, origin);
+      return json({ ok: true, ...(await importPanelu(b)) }, 200, origin);
     }
     const ja = await portalKsiegowosc(req);
     if (!ja) return json({ error: "Brak dostępu do sekcji Księgowość." }, 403, origin);

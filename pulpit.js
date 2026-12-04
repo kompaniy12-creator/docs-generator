@@ -170,9 +170,93 @@
     } },
   };
 
+  // ---------------- the owner's panels: one RPC, pulpit_wlasciciel() (pulpit_dashboard.sql), kept in d.wl ----------------
+  var P = window.PulpitWl;
+  var wlOkres = 'mies'; // services and top clients: this month or the whole 7-month window
+  function wl(d) { return d.wl && !d.wl.blad ? d.wl : null; }
+  function wlBrak(d) { return !d.wl ? '<div class="empty">Ładowanie…</div>' : '<div class="empty">' + esc(d.wl.blad) + '</div>'; }
+  function kpi(t, v, sub) { return '<div class="wl-kpi"><span>' + t + '</span><b>' + v + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'; }
+  function pillN(n, zly) { return '<span class="pill ' + (n ? zly : 'p-ok') + '">' + (n || 0) + '</span>'; }
+  function barsZl(list, n) {
+    var l = list.slice(0, n), max = Math.max.apply(null, l.map(function (x) { return Number(x.netto) || 0; }).concat([1]));
+    return l.length ? l.map(function (x) {
+      return '<div class="line"><span class="n" title="' + esc(x.nazwa) + '">' + esc(x.nazwa) + '</span><span class="bar"><i style="width:' + Math.round((Number(x.netto) || 0) / max * 100) + '%"></i></span><b class="wl-num">' + P.zl(x.netto) + '</b></div>';
+    }).join('') : '<div class="empty">Brak pozycji.</div>';
+  }
+  Object.assign(TILES, {
+    r_netto: { m: 'Właściciel', t: 'netto rozliczeń kadr w tym miesiącu', c: 'green', h: 'rozliczenia-kadr.html', v: function (d) { var w = wl(d); return w ? Number(w.rozliczenia.miesiace[w.rozliczenia.miesiace.length - 1].netto) || 0 : null; }, f: function (n) { return P.krotko(n); } },
+    w_zal: { m: 'Właściciel', t: 'zaległości klientów po terminie', c: 'red', h: 'windykacja.html', v: function (d) { var w = wl(d); return w ? Number(w.windykacja.zalegle_pln) || 0 : null; }, f: function (n) { return P.krotko(n); } },
+    w_blok: { m: 'Właściciel', t: 'klientów zablokowanych za długi', c: 'red', h: 'windykacja.html', v: function (d) { var w = wl(d); return w ? w.windykacja.zablokowani : null; } },
+    g_zus: { m: 'Właściciel', t: 'zgłoszeń do ZUS po terminie', c: 'red', h: 'kontrola.html', v: function (d) { var w = wl(d); return w && window.ZusTermin ? P.zus(w.zgloszenia.zus_od, w.dzis, window.ZusTermin.termin).po_terminie : null; } },
+    g_rej: { m: 'Właściciel', t: 'braków danych w rejestrze', c: 'amber', h: 'uzupelnij.html', v: function (d) { var w = wl(d); return w ? P.REJESTR.reduce(function (a, x) { return a + (w.rejestr[x.k] || 0); }, 0) : null; } },
+  });
+  Object.assign(WIDGETS, {
+    wl_rozliczenia: { m: 'Właściciel', t: 'Rozliczenia kadr — netto', link: ['rozliczenia-kadr.html', 'rozliczenia'], hint: 'Netto z rozliczeń kadrowych: ostatnie 6 miesięcy i bieżący (do dziś). Miesiąc zatwierdzony liczy się kwotą zamrożoną przy zatwierdzeniu.', r: function (d, n) {
+      var w = wl(d); if (!w) return wlBrak(d);
+      var r = w.rozliczenia, m = r.miesiace, cur = m[m.length - 1], prev = m[m.length - 2];
+      var zamkn = function (x) { return (x.zatwierdzony || 0) + (x.zafakturowany || 0); }, wszystkie = function (x) { return (x.draft || 0) + zamkn(x); };
+      var okno = wlOkres === 'okno', sw = function (k, t) { return '<button type="button" data-wl-okres="' + k + '" class="' + (wlOkres === k ? 'on' : '') + '" aria-pressed="' + (wlOkres === k) + '">' + t + '</button>'; };
+      return '<div class="wl-kpis">' +
+          kpi('Netto — ' + esc(P.miesiac(cur.m)) + ' (do dziś)', P.zl(cur.netto), cur.klientow + ' ' + P.odmiana(cur.klientow, 'klient', 'klientów', 'klientów')) +
+          kpi('Netto — ' + esc(P.miesiac(prev.m)), P.zl(prev.netto), prev.klientow + ' ' + P.odmiana(prev.klientow, 'klient', 'klientów', 'klientów')) +
+          kpi('Udział partnera — ' + esc(P.miesiac(cur.m, true)) + ' / ' + esc(P.miesiac(prev.m, true)), P.zl(cur.partner) + ' <small>/ ' + P.zl(prev.partner) + '</small>', r.partner_ustawien ? 'według ustawień klientów' : 'domyślnie 50% netto (brak własnych ustawień)') +
+          kpi('Zamknięte — ' + esc(P.miesiac(prev.m)), zamkn(prev) + ' <small>z ' + wszystkie(prev) + '</small>', 'zatwierdzone ' + (prev.zatwierdzony || 0) + ' · zafakturowane ' + (prev.zafakturowany || 0) + P.statusy(prev)) +
+        '</div>' +
+        P.wykres(m, w.miesiac) +
+        '<p class="hint wl-foot">* miesiąc w toku. Zamknięte w bieżącym: ' + zamkn(cur) + ' z ' + wszystkie(cur) + '.</p>' +
+        '<details class="wl-det"><summary>Tabela miesięcy</summary>' + P.tabela(m, true) + '</details>' +
+        '<div class="wl-two"><div><h3 class="wl-h3">Według usług <span class="wl-sw">' + sw('mies', 'ten miesiąc') + sw('okno', '7 miesięcy') + '</span></h3>' + barsZl((okno ? r.uslugi_okno : r.uslugi_mies) || [], n) + '</div>' +
+        '<div><h3 class="wl-h3">Najwięksi klienci</h3>' + barsZl((okno ? r.top_okno : r.top_mies) || [], n) + '</div></div>';
+    } },
+    wl_windykacja: { m: 'Właściciel', t: 'Należności po terminie', link: ['windykacja.html', 'windykacja'], hint: 'Faktury biura z wFirma, nieopłacone po terminie (PLN; otwarte korekty obniżają dług).', r: function (d) {
+      var w = wl(d); if (!w) return wlBrak(d);
+      var x = w.windykacja, s = P.swiezosc(x.ostatnia_sync, Date.now());
+      return (s.ok ? '' : '<p class="wl-warn">Dane faktur z wFirma są nieaktualne — kwoty mogą nie uwzględniać ostatnich wpłat.</p>') +
+        '<div class="wl-big"><b>' + P.zl(x.zalegle_pln) + '</b><span>' + x.faktur + ' ' + P.odmiana(x.faktur, 'faktura', 'faktury', 'faktur') + ' · ' + x.klientow + ' ' + P.odmiana(x.klientow, 'klient', 'klientów', 'klientów') +
+          (x.najstarsza_dni ? ' · najstarsza ' + x.najstarsza_dni + ' dni po terminie' : '') + '</span></div>' +
+        line('Wezwanie wysłane', pillN(x.wezwania, 'p-amber') + (x.wezwania_po_terminie ? '<span class="pill p-red">termin minął: ' + x.wezwania_po_terminie + '</span>' : '')) +
+        line('Zablokowani klienci', pillN(x.zablokowani, 'p-red') + (x.zablokowani ? '<b class="wl-num">' + P.zl(x.zablokowani_pln) + '</b>' : '')) +
+        line('Dane z wFirma<br><small>' + (x.zrodlo === 'panel' ? 'kopia z panelu wFirma · ' : '') + (x.ostatnia_sync ? 'stan na ' + when(x.ostatnia_sync) : 'brak synchronizacji') + '</small>', '<span class="pill ' + (s.ok ? 'p-ok' : 'p-red') + '">' + esc(s.tekst) + '</span>') +
+        (x.bez_nip ? line('Faktury po terminie bez NIP klienta<br><small>nieprzypisane, poza sumą powyżej</small>', '<span class="pill p-grey">' + x.bez_nip + ' · ' + P.krotko(x.bez_nip_pln) + '</span>') : '') +
+        (x.inne_waluty ? line('Faktury w innej walucie po terminie', '<span class="pill p-grey">' + x.inne_waluty + '</span>') : '');
+    } },
+    wl_zgloszenia: { m: 'Właściciel', t: 'Zgłoszenia pracowników — obieg', link: ['zatrudnienie.html', 'zgłoszenia'], hint: 'Gdzie są teraz zgłoszenia, od formularza do zatrudnienia, i terminy zgłoszenia do ZUS.', r: function (d) {
+      var w = wl(d); if (!w) return wlBrak(d);
+      var z = w.zgloszenia, t = window.ZusTermin ? P.zus(z.zus_od, w.dzis, window.ZusTermin.termin) : null;
+      return '<div class="wl-flow">' + P.etapy(z).map(function (e) {
+          return '<a class="wl-step ' + (e.n ? e.c : 'zero') + '" href="zatrudnienie.html"><b>' + e.n + '</b><span>' + esc(e.t) + '</span></a>';
+        }).join('') + '</div>' +
+        (t ? line('<a href="kontrola.html">Zgłoszenie do ZUS po terminie</a>', pillN(t.po_terminie, 'p-red')) +
+          line('<a href="kontrola.html">Termin ZUS do niedzieli ' + P.plData(P.niedziela(w.dzis)) + '</a>', pillN(t.ten_tydzien, 'p-amber')) +
+          line('Termin ZUS później (bez zgłoszenia)', '<b>' + t.pozniej + '</b>')
+          : '<div class="empty">Brak kalendarza terminów (zus-termin.js).</div>');
+    } },
+    wl_rejestr: { m: 'Właściciel', t: 'Rejestr — braki danych', link: ['uzupelnij.html', 'uzupełnij'], hint: 'Otwarte braki danych w Rejestrze — te same reguły co na stronie „Do uzupełnienia”.', r: function (d) {
+      var w = wl(d); if (!w) return wlBrak(d);
+      var r = w.rejestr;
+      return line('Karty w Rejestrze', '<b>' + r.pracownicy + '</b>') +
+        P.REJESTR.map(function (x) { return line(esc(x.t), pillN(r[x.k], 'p-amber') + (x.f ? '<small class="wl-z">firm</small>' : '<small class="wl-z">z ' + r.pracownicy + '</small>')); }).join('') +
+        '<p class="wl-cta"><a href="uzupelnij.html">Uzupełnij brakujące dane →</a></p>';
+    } },
+    wl_klienci: { m: 'Właściciel', t: 'Klienci — formy i ruch', link: ['klienci.html', 'baza klientów'], hint: 'Klienci obsługiwani (bez firm wewnętrznych) i zmiany w tym miesiącu.', r: function (d, n) {
+      var w = wl(d); if (!w) return wlBrak(d);
+      var k = w.klienci;
+      return '<div class="wl-big"><b>' + k.aktywni + '</b><span>' + P.odmiana(k.aktywni, 'aktywny klient', 'aktywnych klientów', 'aktywnych klientów') + '</span></div>' +
+        bars(k.formy.slice(0, n).map(function (x) { return { nazwa: x.forma, ile: x.ile }; })) +
+        line('Nowi w tym miesiącu', pillN(k.nowi_mies, 'p-ok')) + line('Zakończeni w tym miesiącu', pillN(k.zakonczeni_mies, 'p-amber')) + line('Wstrzymani', '<b>' + k.wstrzymani + '</b>');
+    } },
+    wl_maile: { m: 'Właściciel', t: 'Poczta portalu w tym miesiącu', link: ['maile.html', 'wysłane'], hint: 'E-maile wysłane przez portal od 1. dnia miesiąca (rejestr wysłanych).', r: function (d, n) {
+      var w = wl(d); if (!w) return wlBrak(d);
+      var m = P.maile(w.maile);
+      return line('Komplety dokumentów do podpisu', '<b>' + m.komplet + '</b>') + line('Przypomnienia (terminy, skany)', '<b>' + m.przypomnienia + '</b>') +
+        line('Błędy wysyłki', pillN(m.bledy, 'p-red')) + (m.lista.length ? '<p class="hint wl-sub">Wszystkie rodzaje — razem ' + m.wszystkie + '</p>' + bars(m.lista.slice(0, n)) : '<div class="empty">Brak wysłanych e-maili w tym miesiącu.</div>');
+    } },
+  });
+  var WL_WIDGETS = [['wl_rozliczenia', 4, 6], ['wl_windykacja', 2, 6], ['wl_zgloszenia', 2, 6], ['wl_rejestr', 1, 6], ['wl_klienci', 1, 6], ['wl_maile', 1, 6]];
+
   var DEFAULT = {
-    tiles: ['k_nowe', 'z_po', 'k_dokpo', 'o_po', 'k_term30', 'z_otw', 'k_prac', 'c_firmy', 'm_prop', 'pd_wer'],
-    widgets: [['decyzje', 1, 6], ['zespol', 1, 6], ['terminy', 1, 6], ['zgloszenia', 1, 6], ['onboarding', 1, 8], ['klienci_stan', 1, 8], ['nowe_moduly', 1, 8], ['opiekunowie', 1, 6], ['strona_zapytania', 1, 6], ['strona_ruch', 1, 6], ['automaty', 1, 6], ['aktywnosc', 1, 8]],
+    tiles: ['r_netto', 'w_zal', 'k_nowe', 'z_po', 'k_dokpo', 'o_po', 'k_term30', 'z_otw', 'k_prac', 'c_firmy', 'm_prop', 'pd_wer'],
+    widgets: WL_WIDGETS.concat([['decyzje', 1, 6], ['zespol', 1, 6], ['terminy', 1, 6], ['zgloszenia', 1, 6], ['onboarding', 1, 8], ['klienci_stan', 1, 8], ['nowe_moduly', 1, 8], ['opiekunowie', 1, 6], ['strona_zapytania', 1, 6], ['strona_ruch', 1, 6], ['automaty', 1, 6], ['aktywnosc', 1, 8]]),
     refresh: 0, dense: false,
   };
   function load() {
@@ -180,6 +264,8 @@
     s = s && Array.isArray(s.tiles) && Array.isArray(s.widgets) ? s : JSON.parse(JSON.stringify(DEFAULT));
     // panels added to the portal later appear once in a layout saved before them
     if (!s.strona) { s.strona = 1; ['strona_zapytania', 'strona_ruch'].forEach(function (id) { if (!s.widgets.some(function (w) { return w[0] === id; })) s.widgets.push([id, 1, 6]); }); }
+    // the owner's panels go on top of a layout saved before them, once
+    if (!s.wl) { s.wl = 1; s.widgets = WL_WIDGETS.filter(function (x) { return !s.widgets.some(function (w) { return w[0] === x[0]; }); }).map(function (x) { return x.slice(); }).concat(s.widgets); }
     s.tiles = s.tiles.filter(function (id) { return TILES[id]; });
     s.widgets = s.widgets.filter(function (w) { return WIDGETS[w[0]]; });
     return s;
@@ -194,7 +280,7 @@
     $('pdEdit').textContent = edit ? '✓ Gotowe' : '⚙ Dostosuj pulpit';
     if (!data) return;
     $('tiles').innerHTML = cfg.tiles.map(function (id) {
-      var t = TILES[id], n = t.v(data), txt = t.f ? t.f(n) : n;
+      var t = TILES[id], n = t.v(data), txt = n == null ? '—' : t.f ? t.f(n) : n; // null: no data yet
       return '<a class="tile ' + (n ? t.c : 'zero') + '" href="' + (edit ? '#' : t.h) + '" data-tile="' + id + '" draggable="' + edit + '"><b>' + txt + '</b><span>' + esc(t.t) + '</span>' +
         (edit ? '<em class="pd-mod">' + esc(t.m) + '</em><button type="button" class="pd-x" data-rm-tile="' + id + '" title="Ukryj">×</button>' : '') + '</a>';
     }).join('') || (edit ? '' : '<div class="empty">Brak kafelków — dodaj je w „Dostosuj pulpit”.</div>');
@@ -289,15 +375,45 @@
   });
   document.addEventListener('dragend', function () { drag = null; var d = document.querySelector('.pd-drag'); if (d) d.classList.remove('pd-drag'); });
 
+  // the owner's panels: period switch, and one tooltip for the chart columns (mouse and keyboard)
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-wl-okres]');
+    if (!b) return;
+    wlOkres = b.getAttribute('data-wl-okres'); draw();
+  });
+  var tip = null;
+  function showTip(el) {
+    if (!tip) { tip = document.createElement('div'); tip.id = 'wlTip'; tip.setAttribute('role', 'tooltip'); document.body.appendChild(tip); }
+    tip.textContent = el.getAttribute('data-tip');
+    tip.hidden = false;
+    var r = el.getBoundingClientRect(), t = tip.getBoundingClientRect();
+    tip.style.left = Math.max(8, Math.min(window.innerWidth - t.width - 8, r.left + r.width / 2 - t.width / 2)) + 'px';
+    tip.style.top = Math.max(8, r.top - t.height - 8) + 'px';
+  }
+  function hideTip() { if (tip) tip.hidden = true; }
+  ['mouseover', 'focusin'].forEach(function (ev) { document.addEventListener(ev, function (e) { var c = e.target.closest && e.target.closest('.wl-col'); if (c) showTip(c); else if (ev === 'focusin') hideTip(); }); });
+  document.addEventListener('mouseout', function (e) { if (e.target.closest && e.target.closest('.wl-col') && !(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.wl-col'))) hideTip(); });
+  window.addEventListener('scroll', hideTip, { passive: true });
+
   // ---------------- data ----------------
   async function fetchData() {
     if (!window.sb) return;
     try {
       var sess = await window.sb.auth.getSession();
       var token = sess && sess.data && sess.data.session ? sess.data.session.access_token : '';
-      var res = await fetch(FN, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: window.sb.supabaseKey || '', Authorization: 'Bearer ' + token }, body: '{}' });
+      var both = await Promise.all([
+        fetch(FN, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: window.sb.supabaseKey || '', Authorization: 'Bearer ' + token }, body: '{}' }),
+        // the owner's numbers: a failure here leaves the rest of the page working
+        window.sb.rpc('pulpit_wlasciciel').then(function (r) {
+          if (!r.error && r.data) return r.data;
+          var e = r.error || {}, brak = e.code === 'PGRST202' || /pulpit_wlasciciel/.test(e.message || '') && /not find|does not exist/i.test(e.message || '');
+          return { blad: brak ? 'Liczby właściciela nie są jeszcze dostępne (migracja pulpit_dashboard.sql nie jest wdrożona).' : 'Nie udało się pobrać liczb właściciela: ' + (e.message || 'błąd') };
+        }, function (e) { return { blad: 'Nie udało się pobrać liczb właściciela: ' + ((e && e.message) || 'błąd') }; }),
+      ]);
+      var res = both[0];
       var out = await res.json().catch(function () { return {}; });
       if (!res.ok) throw new Error(out.error || ('Błąd ' + res.status));
+      out.wl = both[1];
       data = out;
       if (!edit) draw(); // never redraw under the user's hands while arranging
     } catch (e) {

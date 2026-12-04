@@ -234,6 +234,6 @@ Deno.test("każda funkcja wysyłająca e-mail używa układu (ukladMaila + logo 
     }
   }
   nadawcy.sort();
-  assertEquals(nadawcy, ["klient/index.ts", "komunikacja/core.ts", "poczta/index.ts", "rozliczenia/index.ts", "strona/index.ts", "terminy/index.ts", "windykacja/index.ts", "wyslij-komplet/index.ts", "zadania/index.ts"]);
+  assertEquals(nadawcy, ["klient/index.ts", "komunikacja/core.ts", "maile/probki.ts", "poczta/index.ts", "rozliczenia/index.ts", "strona/index.ts", "terminy/index.ts", "windykacja/index.ts", "wyslij-komplet/index.ts", "zadania/index.ts"]);
   for (const k of Object.keys(BEZ_UKLADU)) assert(nadawcy.includes(k), "nieaktualny wyjątek: " + k);
 });

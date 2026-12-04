@@ -26,6 +26,7 @@
   .box{background:#fff;border:1px solid #e5e9ef;border-radius:12px;padding:6px 16px 14px}
   .box h2{font-size:15px;margin:14px 0 4px;color:var(--brand-navy)}
   .box+.box{margin-top:18px}
+  table.in th{text-align:left;font-weight:600}
   .hint{color:#7a8699;font-size:12.5px;margin:0 0 10px}
   .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
   .bar input,.bar select{padding:8px 10px;border:1px solid #d4dbe6;border-radius:9px;font:inherit;font-size:14px;background:#fff;color:#1b2434;color-scheme:light}
@@ -93,6 +94,8 @@
   <p class="hint" id="swiezoscP"></p>
   <div class="tiles" id="tiles"><div class="empty">Ładowanie…</div></div>
 
+  <div class="box" id="kontrola"></div>
+
   <div class="box">
     <div class="bar">
       <input type="search" id="q" placeholder="Szukaj: firma, NIP…" aria-label="Szukaj" />
@@ -117,6 +120,6 @@
   </div>
 </div>
 <div class="toast" id="msg" hidden role="status"></div>
-<script src="windykacja.js?v=2"></script>
+<script src="windykacja.js?v=3"></script>
 </body>
 </html>

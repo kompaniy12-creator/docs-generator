@@ -38,6 +38,7 @@
     ['kadry', 'Kadry', { s: 'kadry', m: 'kadry' }],
     ['kadry.kontrola', 'Kontrola', { p: 'kontrola.html', e: 'G1 F1', c: KADRY_WSPOLNE }],
     ['kadry.kontrola.przypomnienia', 'Wysyłanie przypomnień do klienta', { e: 'F1' }],
+    ['kadry.uzupelnij', 'Do uzupełnienia — braki w Rejestrze dla rozliczeń (poprawki: Zmiana danych pracowników)', { p: 'uzupelnij.html', e: 'G3' }],
     ['kadry.zgloszenia', 'Zgłoszenia pracowników', { p: 'zatrudnienie.html', e: 'G1 F1', c: KADRY_WSPOLNE }],
     ['kadry.zgloszenia.pliki', 'Podgląd załączonych dokumentów', { e: 'R3' }],
     ['kadry.zgloszenia.wyslij', 'Wysyłka kompletu do pracodawcy', { e: 'F1' }],

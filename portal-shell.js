@@ -101,6 +101,7 @@
   var NAV = [
     { label: 'Kadry', ico: '👥', sec: 'kadry', items: [
       { href: 'kontrola.html', ico: '🚦', text: 'Kontrola', short: 'Kontrola', wide: true },
+      { href: 'uzupelnij.html', ico: '🧩', text: 'Do uzupełnienia', short: 'Uzupełnij', wide: true, notab: true },
       { href: 'zatrudnienie.html', ico: '📥', text: 'Zgłoszenia pracowników', short: 'Zgłoszenia', badge: true, wide: true },
       { href: 'umowa-zlecenie.html', ico: '🧾', text: 'Komplet dokumentów', short: 'Komplet' },
       { href: 'dokumenty.html', ico: '📝', text: 'Generator dokumentów', short: 'Dokumenty', wide: true },
@@ -457,7 +458,8 @@
 
   var tabs = document.createElement('div');
   tabs.id = 'psTabs';
-  tabs.innerHTML = items.slice(0, 3).map(function (it) { return link(it, 'ps-tab'); }).join('') +
+  // notab: a page reached from the menu only, so the phone's bottom bar keeps its usual three
+  tabs.innerHTML = items.filter(function (it) { return !it.notab; }).slice(0, 3).map(function (it) { return link(it, 'ps-tab'); }).join('') +
     '<button type="button" id="psMore"><span class="i">☰</span>Menu</button>';
 
   function mount() {
