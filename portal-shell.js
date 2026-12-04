@@ -476,6 +476,45 @@
     loadTasks(true);
     firstMail();
     blokadyLaduj();
+    spekulacje();
+  }
+
+  // ---------------- faster page switches (Chrome / Edge; other browsers ignore it) ----------------
+  // Speculation rules for the pages of this menu (only the ones this account sees, never the current one):
+  //  - prefetch on hover (eagerness "moderate"): only the HTML of the page, from GitHub Pages — no script runs;
+  //  - prerender when the click starts (pointerdown, "conservative"): the page the user is opening anyway is built
+  //    ~100 ms earlier, with exactly the requests the click itself would make;
+  //  - prerender on hover for the list pages in PRE_HOVER: their opening only reads (lists, counters), so a page
+  //    built but never opened costs a few reads and nothing else. A page opened more than 30 s after it was built is
+  //    loaded again (auth-guard.js), so nobody sees an old list.
+  // Never: login, the form/import pages (they take over drafts from localStorage when they open: NO_PRE), links with
+  // a hash (the start page's panels). Access is not touched: the prerendered page goes through auth-guard.js as usual.
+  var NO_PRE = ['login.html', 'umowa-zlecenie.html', 'poczta.html', 'onboarding.html', 'import.html', 'dokumenty.html', 'zalacznik-pobyt.html'];
+  var PRE_HOVER = ['index.html', 'kontrola.html', 'zatrudnienie.html', 'rejestr.html', 'klienci.html', 'zadania.html', 'ksiegowosc.html', 'terminy-ksiegowe.html', 'wiedza.html', 'historia.html'];
+  function spekulacje() {
+    try {
+      if (!window.HTMLScriptElement || !HTMLScriptElement.supports || !HTMLScriptElement.supports('speculationrules')) return;
+      if (document.getElementById('psSpec')) return;
+      var tu = page + location.search, all = [], pre = [], hover = [];
+      items.forEach(function (it) {
+        var h = it.href;
+        if (h.indexOf('#') !== -1 || h === tu || all.indexOf(h) !== -1) return;
+        var plik = h.split('?')[0];
+        all.push(h);
+        if (NO_PRE.indexOf(plik) !== -1) return;
+        pre.push(h);
+        if (PRE_HOVER.indexOf(plik) !== -1) hover.push(h);
+      });
+      if (page !== 'index.html' && all.indexOf('index.html') === -1) { all.push('index.html'); pre.push('index.html'); hover.push('index.html'); }
+      var cons = pre.filter(function (h) { return hover.indexOf(h) === -1; });
+      var rules = { prefetch: [{ source: 'list', urls: all, eagerness: 'moderate' }], prerender: [] };
+      if (hover.length) rules.prerender.push({ source: 'list', urls: hover, eagerness: 'moderate' });
+      if (cons.length) rules.prerender.push({ source: 'list', urls: cons, eagerness: 'conservative' });
+      var s = document.createElement('script');
+      s.type = 'speculationrules'; s.id = 'psSpec';
+      s.textContent = JSON.stringify(rules);
+      document.head.appendChild(s);
+    } catch (e) { /* no speculation: links work as plain links */ }
   }
 
   var FOLD_KEY = 'tdcg_menu_open';

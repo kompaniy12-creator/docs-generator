@@ -24,9 +24,13 @@
 
   // Speed only, no effect on access: open the connection to the backend and fetch the two shell scripts while the
   // session is being checked. They are still EXECUTED only after the check below, in the same order as before.
-  var SHELL_V = '11';
+  var SHELL_V = '12';
+  // An account with switched-off functions (the session saved in this browser says so) also needs the catalogue
+  // (uprawnienia.js) before its page may open: fetched now as well instead of after the check.
   try {
-    [['preconnect', 'https://dpfxwkxpzqqjtmgqwozw.supabase.co', ''], ['preload', 'portal-theme.js?v=' + SHELL_V, 'script'], ['preload', 'portal-shell.js?v=' + SHELL_V, 'script']].forEach(function (x) {
+    var wstepne = [['preconnect', 'https://dpfxwkxpzqqjtmgqwozw.supabase.co', ''], ['preload', 'portal-theme.js?v=' + SHELL_V, 'script'], ['preload', 'portal-shell.js?v=' + SHELL_V, 'script']];
+    try { var zs = window.sb && zapisanaSesja(); if (zs && isRestricted(zs.user)) wstepne.push(['preload', 'uprawnienia.js?v=' + SHELL_V, 'script']); } catch (e) {}
+    wstepne.forEach(function (x) {
       var l = document.createElement('link');
       l.rel = x[0]; l.href = x[1];
       if (x[2]) l.as = x[2]; else l.crossOrigin = 'anonymous';
@@ -299,7 +303,17 @@
     awariaPokaz();
     if (!wszedl) dalej(z, true);
   }
-  var czekaj = setTimeout(function () { if (!rozstrzygniete && !wszedl) bezSerwera(); }, 20000);
+  // A page prerendered by the menu's speculation rules (portal-shell.js) runs this before it is shown; the browser
+  // holds some of its work (the session lock) until the user actually opens it, so the 20 s count starts then.
+  var czekaj = null;
+  function liczCzas() { czekaj = setTimeout(function () { if (!rozstrzygniete && !wszedl) bezSerwera(); }, 20000); }
+  if (document.prerendering) document.addEventListener('prerenderingchange', liczCzas, { once: true }); else liczCzas();
+  // … and a prerendered page opened more than 30 s after it was built is loaded again: no old list on the screen
+  if (document.prerendering) document.addEventListener('prerenderingchange', function () {
+    var n = null;
+    try { n = performance.getEntriesByType('navigation')[0]; } catch (e) {}
+    if (n && n.activationStart > 30000) { rootEl.style.visibility = 'hidden'; location.reload(); }
+  }, { once: true });
 
   window.sb.auth.getSession().then(function (res) {
     rozstrzygniete = true; clearTimeout(czekaj);
