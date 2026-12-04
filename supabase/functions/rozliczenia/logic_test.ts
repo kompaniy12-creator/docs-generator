@@ -212,6 +212,7 @@ Deno.test("wFirma: faktura robocza (normal_draft), bez wysyłki, pozycje zgrupow
   const poz = Object.values(inv.invoicecontents as Record<string, any>).map((x) => x.invoicecontent);
   assertEquals(poz.map((p) => [p.count, p.price, p.vat]), [["2.00", "50.00", "23"], ["1.00", "80.00", "23"], ["2.00", "30.00", "23"]]);
   assert(poz[2].name.startsWith("Szkolenie BHP"));
+  assertEquals((b.invoices["0"].invoice as Record<string, unknown>).paymentdate, "2026-12-11"); // 7 days from 04.12
   assertThrows(() => fakturaWfirma({ miesiac: "zly", kontrahentId: "1", dzis: "2026-12-04", idZewn: "x", linie: [] }));
 });
 

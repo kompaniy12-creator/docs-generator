@@ -299,6 +299,10 @@ export function czytajCene(v: unknown): string | null {
 // ---------------------------------------------------------------- wFirma
 /** The draft invoice (wFirma "Faktura robocza VAT", type normal_draft — nothing is numbered, booked, mailed or
  *  sent to KSeF until a person issues it in wFirma). Lines are grouped by service, price and VAT rate. */
+// payment term on the draft invoice, in days from the issue date (owner, 2026-12-04)
+export const TERMIN_PLATNOSCI_DNI = 7;
+const plusDni = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+
 export function fakturaWfirma(o: { miesiac: string; kontrahentId: string; linie: { usluga: string; ilosc: unknown; cena_netto: unknown; vat_stawka: number; opis?: string | null; wylaczona?: boolean }[]; dzis: string; idZewn: string; uwagi?: string | null }) {
   const M = miesiac(o.miesiac);
   if (!M) throw new Error("miesiąc");
@@ -317,7 +321,7 @@ export function fakturaWfirma(o: { miesiac: string; kontrahentId: string; linie:
   return {
     invoices: { "0": { invoice: {
       type: "normal_draft", auto_send: 0, price_type: "netto", paymentmethod: "transfer",
-      date: o.dzis, disposaldate: M.do, disposaldate_format: "month",
+      date: o.dzis, paymentdate: plusDni(o.dzis, TERMIN_PLATNOSCI_DNI), disposaldate: M.do, disposaldate_format: "month",
       description: [`Usługi kadrowe za ${okresTxt}.`, o.uwagi ?? ""].filter(Boolean).join(" ").slice(0, 500),
       id_external: o.idZewn, contractor: { id: o.kontrahentId }, invoicecontents: contents,
     } } },
