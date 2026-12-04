@@ -99,6 +99,10 @@
   .status{margin-top:16px;padding:12px 14px;border-radius:8px;font-size:14px;display:none}
   .status.error{display:block;background:#fef2f2;color:#991b1b;border:1px solid #fecaca}
   .status.success{display:block;background:#f0fdf4;color:#166534;border:1px solid #bbf7d0}
+  .status.info{display:block;background:#eff6ff;color:#1e3a8a;border:1px solid #bfdbfe}
+  #kolejkaInfo{margin:0 0 14px;line-height:1.45}
+  .done .uwaga{margin:14px 0 0;font-size:13px;color:#5b6779}
+  .done .proba{margin:14px 0 0;font-size:14px;color:#1e3a8a}
 
   .done{display:none;text-align:center;padding:40px 20px;background:#fff;border:1px solid #e5e9ef;border-radius:12px}
   .done.show{display:block}
@@ -208,6 +212,8 @@
     <div class="postep-txt" aria-live="polite"><b id="postepNazwa">Firma</b><span id="postepNr">Krok 1 z 7</span></div>
     <div class="postep-tor" aria-hidden="true"><i id="postepTor"></i></div>
   </div>
+
+  <div id="kolejkaInfo" class="status" role="status" aria-live="polite"></div>
 
   <form id="form" novalidate class="no-typ">
 
@@ -592,7 +598,7 @@
       <p class="opis">Jeśli coś się nie zgadza, kliknij „Zmień” przy tej części.</p>
       
       <div id="podsumowanie"></div>
-      <p class="hint" style="margin:14px 0 0">Dane pracownika przetwarzamy w imieniu pracodawcy, w celu przygotowania dokumentów zatrudnienia i zgłoszeń do urzędów. <a href="rodo.html" target="_blank" rel="noopener">Informacja o przetwarzaniu danych (klauzula 3)</a>.</p>
+      <p class="hint" style="margin:14px 0 0">Dane pracownika przetwarzamy w imieniu pracodawcy, w celu przygotowania dokumentów zatrudnienia i zgłoszeń do urzędów. <a href="rodo.html" target="_blank" rel="noopener">Informacja o przetwarzaniu danych (klauzula 3)</a>. Jeśli serwer biura nie odpowie, zgłoszenie z dokumentami zostanie zapisane tylko w tej przeglądarce i wysłane automatycznie, gdy połączenie wróci; usuniemy je z urządzenia zaraz po wysłaniu, a najpóźniej po 7 dniach.</p>
       <div class="potw-box">
         <p><b>Co dalej:</b> komplet dokumentów do podpisu wyślemy na adres e-mail firmy (<span id="potwMail">podany w kroku „Firma”</span>). Wydrukuj go, podpisz razem z pracownikiem i <b>odeślij skany wszystkich podpisanych stron w odpowiedzi na tę wiadomość</b>. Do czasu otrzymania skanów będziemy przypominać.</p>
         <label class="check-row"><input type="checkbox" id="potw_skany" /> <span>Rozumiem — po otrzymaniu dokumentów podpiszę je i odeślę skany w odpowiedzi na e-mail z biura.</span></label>
@@ -614,6 +620,15 @@
     <button type="button" class="lacze" id="odNowa">Zgłoś kolejnego pracownika</button>
   </div>
 
+  <div class="done" id="zapisane" role="status" aria-live="polite">
+    <div class="ic">📱</div>
+    <h2>Zgłoszenie zapisane na tym urządzeniu</h2>
+    <p>Serwer biura chwilowo nie odpowiada, ale nic nie przepadło. Zgłoszenie razem z dokumentami czeka w tej przeglądarce i wyślemy je automatycznie, gdy połączenie wróci. Możesz zostawić tę stronę otwartą. Jeśli ją zamkniesz, wyślemy zgłoszenie przy następnym otwarciu formularza na tym urządzeniu, w tej samej przeglądarce.</p>
+    <p class="proba" id="zapisaneProba"></p>
+    <button type="button" class="lacze" id="sprobujTeraz">Spróbuj wysłać teraz</button>
+    <p class="uwaga">Zapisane zgłoszenie usuniemy z urządzenia zaraz po wysłaniu, a najpóźniej po 7 dniach.</p>
+  </div>
+
   <footer class="site-footer" style="color:#5b6779">
     TD CONSULTING GROUP sp. z o.o. · ul. Stanisława Taczaka 24/301, 61-819 Poznań · KRS 0001136960 · NIP 7831916366<br>
     Kontakt: <a href="mailto:kadry@td-group.pl" style="color:inherit">kadry@td-group.pl</a> · <a href="rodo.html" style="color:inherit">Informacja o przetwarzaniu danych (RODO)</a>
@@ -625,7 +640,8 @@
 <script src="obywatelstwo.js?v=1"></script>
 <script src="ksieg-terminy.js?v=2"></script>
 <script src="zus-termin.js?v=1"></script>
-<script src="formularz-pracownika.js?v=15"></script>
+<script src="formularz-kolejka.js?v=1"></script>
+<script src="formularz-pracownika.js?v=16"></script>
 <script src="formularz-kroki.js?v=2"></script>
 </body>
 </html>

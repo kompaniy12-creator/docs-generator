@@ -1,6 +1,7 @@
 /* Public client-facing worker intake form (shown step by step by formularz-kroki.js).
    Uploads documents -> AI extraction (edge function) -> prefilled fields ->
-   client completes & validates -> stored as an employment request in Supabase. */
+   client completes & validates -> stored as an employment request in Supabase (sending, and keeping the submission
+   on this device while the server does not answer: formularz-kolejka.js). */
 (function () {
   'use strict';
 
@@ -10,8 +11,6 @@
   var EXTRACT_FN = SUPABASE_URL + '/functions/v1/extract-worker';
   var KLIENT_FN = SUPABASE_URL + '/functions/v1/klient-by-nip';
 
-  var BUCKET = 'zatrudnienie-dokumenty';
-  var TABLE = 'zatrudnienie_zgloszenia';
   var form = document.getElementById('form');
   var $ = function (id) { return document.getElementById(id); };
 
@@ -890,6 +889,69 @@
   }
   form.addEventListener('change', potwMail);
   ['potw_skany', 'potw_rodo'].forEach(function (id) { $(id).addEventListener('change', function () { if ($(id).checked) clearErr($(id)); }); });
+
+  // ---------------- Kept on this device while the server does not answer ----------------
+  var K = window.FormKolejka, kluczWysylki = null, naEkranie = null; // naEkranie: the key the "zapisane" screen shows
+  // anything changed after an unanswered try is another submission
+  ['input', 'change', 'pliki'].forEach(function (ev) { form.addEventListener(ev, function (e) { if (e.isTrusted !== false || ev === 'pliki') kluczWysylki = null; }); });
+  function bezSzkicu() {
+    window.removeEventListener('pagehide', szkicZapisz); clearTimeout(szkicT);
+    try { sessionStorage.removeItem(SZKIC); } catch (e) { /* ignore */ }
+  }
+  function pokazKoniec(el) {
+    form.style.display = 'none';
+    $('zapisane').classList.remove('show'); $('done').classList.remove('show');
+    el.classList.add('show');
+    form.dispatchEvent(new Event('koniec'));
+    window.scrollTo({ top: 0 });
+  }
+  function godz(ms) { var d = new Date(ms); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+  function pokazZapisane(rec) {
+    naEkranie = rec.klucz;
+    $('zapisaneProba').textContent = 'Zapisano o ' + godz(rec.utworzono) + '. Kolejna próba wysłania za około minutę.';
+    pokazKoniec($('zapisane'));
+  }
+  function kto(rec) { var n = rec && rec.data ? ((rec.data.p_imiona || '') + ' ' + (rec.data.p_nazwisko || '')).trim() : ''; return n ? ' (' + n + ')' : ''; }
+  function info(t, typ) { var el = $('kolejkaInfo'); el.textContent = t; el.className = 'status ' + typ; }
+  var kolejka = K.Kolejka({
+    onWyslane: function (rec) {
+      mailZapamietaj(String(rec.data.z_nip || '').replace(/\D/g, ''), rec.data.z_email);
+      if (rec.klucz === naEkranie) { naEkranie = null; pokazKoniec($('done')); return; }
+      info('Zgłoszenie zapisane wcześniej na tym urządzeniu' + kto(rec) + ' zostało wysłane do biura. Dziękujemy.', 'success');
+    },
+    onProba: function (rec) {
+      if (rec.klucz === naEkranie) $('zapisaneProba').textContent = 'Serwer biura nadal nie odpowiada (ostatnia próba o ' + godz(rec.ostatnia) + '). Spróbujemy ponownie automatycznie.';
+      else info('Na tym urządzeniu czeka zapisane zgłoszenie' + kto(rec) + '. Wyślemy je automatycznie, gdy serwer biura znów będzie dostępny — nie trzeba go wypełniać ponownie.', 'info');
+    },
+    onOdrzucone: function (rec, err) {
+      var powod = err && err.hint === 'td_obsluga_wstrzymana' ? WSTRZYMANE : (err && err.message) || 'błąd danych';
+      if (rec.klucz === naEkranie) {
+        // still on this page: the form with what was typed and the files is here — back to it, as after any refusal
+        naEkranie = null;
+        $('zapisane').classList.remove('show'); form.style.display = ''; $('postep').hidden = false;
+        submitBtn.disabled = false; submitBtn.textContent = 'Wyślij zgłoszenie'; wysylanie = false;
+        showStatus(err && err.hint === 'td_obsluga_wstrzymana' ? WSTRZYMANE : 'Nie udało się wysłać zgłoszenia: ' + powod, 'error');
+        return;
+      }
+      info('Biuro nie przyjęło zgłoszenia zapisanego na tym urządzeniu' + kto(rec) + ': ' + powod + ' Zgłoszenie zostało usunięte z urządzenia.', 'error');
+    },
+    onWygasle: function (rec) {
+      info('Zgłoszenie zapisane na tym urządzeniu' + kto(rec) + ' nie zostało wysłane w ciągu 7 dni i zostało z niego usunięte. Wypełnij formularz ponownie albo napisz do nas: kadry@td-group.pl.', 'error');
+    },
+  });
+  $('sprobujTeraz').addEventListener('click', function () {
+    var p = $('zapisaneProba');
+    p.textContent = 'Wysyłanie…';
+    kolejka.ponow(true).then(function () { if (naEkranie && p.textContent === 'Wysyłanie…') p.textContent = 'Serwer biura nadal nie odpowiada. Spróbujemy ponownie automatycznie.'; });
+  });
+  // on opening the page: what is waiting goes out now; then on "online", on coming back to the page, every 60 s
+  kolejka.start(window).then(function () {
+    return kolejka.lista();
+  }).then(function (l) {
+    if (l && l.length && !naEkranie) info(l.length === 1 ? 'Na tym urządzeniu czeka zapisane zgłoszenie' + kto(l[0]) + '. Wyślemy je automatycznie, gdy serwer biura znów będzie dostępny — nie trzeba go wypełniać ponownie.'
+      : 'Na tym urządzeniu czekają zapisane zgłoszenia (' + l.length + '). Wyślemy je automatycznie, gdy serwer biura znów będzie dostępny.', 'info');
+  }).catch(function () { /* no IndexedDB: nothing can be waiting */ });
+
   form.addEventListener('submit', async function (e) {
     e.preventDefault();
     if (!window.FormKroki.ostatni()) { window.FormKroki.dalej(); return; } // Enter in a field = "Dalej"
@@ -921,63 +983,30 @@
     var orig = submitBtn.textContent;
     submitBtn.textContent = 'Wysyłanie…';
     try {
-      if (!window.sb) throw new Error('Brak połączenia z serwerem.');
       var data = collect();
       // the employer's NIP is the key the client profile and the registry group by — digits only
       if (data.z_nip) data.z_nip = String(data.z_nip).replace(/[^0-9]/g, '');
-
-      // 1) upload documents to a per-submission folder, grouped by category
-      var folder = (crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
-      var allFiles = allDocs();
-      var docPaths = [];
-      var documents = []; // [{cat, label, path, name}]
-      for (var i = 0; i < allFiles.length; i++) {
-        var d = allFiles[i];
-        var ext = (d.file.name.split('.').pop() || 'jpg').toLowerCase();
-        var path = folder + '/' + d.cat + '/' + (i + 1) + '.' + ext;
-        // the bucket takes images and PDF only; some phones give no type for HEIC photos
-        var ctype = d.file.type || ({ pdf: 'application/pdf', heic: 'image/heic', heif: 'image/heif', png: 'image/png', webp: 'image/webp' }[ext] || 'image/jpeg');
-        // a file object's own type is what gets sent (the option is ignored for it): a file without one is re-wrapped
-        var body = d.file.type ? d.file : d.file.slice(0, d.file.size, ctype);
-        var up = await window.sb.storage.from(BUCKET).upload(path, body, { contentType: ctype, upsert: false });
-        if (up.error) {
-          if (/mime|size|exceeded|too large/i.test(up.error.message || '')) throw new Error('Plik „' + d.file.name + '” nie został przyjęty — dozwolone są zdjęcia i PDF do 20 MB.');
-          throw up.error;
+      // one key per submission: the row id and the files' folder, kept for every retry (formularz-kolejka.js)
+      if (!kluczWysylki) kluczWysylki = K.nowyKlucz();
+      var rec = K.rekord(kluczWysylki, data, allDocs(), new Date());
+      var w = navigator.onLine === false ? { stan: 'ponow', przyczyna: 'offline' } : await K.wyslij(rec, {});
+      if (w.stan === 'blad') { kluczWysylki = null; throw w.blad; } // refused: a corrected submission is a new one
+      if (w.stan === 'ponow') {
+        // the server does not answer: the submission waits in this browser and goes out by itself
+        rec.data.zapisano_na_urzadzeniu = new Date(rec.utworzono).toISOString();
+        try { await kolejka.zapisz(rec); } catch (e4) {
+          console.error(e4); // private mode / no space: the same key is used when the person tries again
+          throw new Error('serwer biura teraz nie odpowiada, a ta przeglądarka nie pozwoliła zapisać zgłoszenia na urządzeniu. Nie zamykaj strony i spróbuj ponownie za kilka minut.');
         }
-        docPaths.push(path);
-        documents.push({ cat: d.cat, label: d.label, path: path, name: d.file.name });
+        kluczWysylki = null;
+        bezSzkicu();
+        pokazZapisane(rec);
+        return;
       }
-      data.documents = documents;
-
-      // 2) insert the request row
-      // our own id, so the HR team can be notified about exactly this submission
-      var zid = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : null;
-      var ins = await window.sb.from(TABLE).insert({
-        id: zid || undefined,
-        status: 'nowe',
-        worker_name: (data.p_imiona + ' ' + data.p_nazwisko).trim(),
-        payload: data,
-        doc_paths: docPaths,
-      });
-      if (ins.error) throw ins.error;
-      // Telegram notice to the HR team (best effort — never blocks the confirmation)
-      if (zid) {
-        try {
-          fetch(SUPABASE_URL + '/functions/v1/powiadom', {
-            method: 'POST', keepalive: true,
-            headers: { 'Content-Type': 'application/json', apikey: SUPABASE_ANON, Authorization: 'Bearer ' + SUPABASE_ANON },
-            body: JSON.stringify({ action: 'nowe', id: zid }),
-          }).catch(function () {});
-        } catch (e) { /* ignore */ }
-      }
-
-      window.removeEventListener('pagehide', szkicZapisz); clearTimeout(szkicT);
-      try { sessionStorage.removeItem(SZKIC); } catch (e3) { /* ignore */ }
+      kluczWysylki = null;
+      bezSzkicu();
       mailZapamietaj(String(data.z_nip || '').replace(/\D/g, ''), data.z_email);
-      form.style.display = 'none';
-      $('done').classList.add('show');
-      form.dispatchEvent(new Event('koniec'));
-      window.scrollTo({ top: 0 });
+      pokazKoniec($('done'));
     } catch (err) {
       console.error(err);
       showStatus(err && err.hint === 'td_obsluga_wstrzymana' ? WSTRZYMANE : 'Nie udało się wysłać zgłoszenia: ' + (err.message || err), 'error');
