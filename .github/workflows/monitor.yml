@@ -1,20 +1,29 @@
 # External health check of the portal's backend (Supabase): runs outside Supabase, so it still works when the
-# database is down. On failure the owner gets a Telegram message through the `alarm` function (which uses no
-# database); a repeat goes out at most every 30 minutes, and one message when the portal is back.
+# database is down. GitHub's cron is not reliable (from 2026-12-01 it fired about once a day, and the 6-hour outage
+# of 2026-12-04 went unnoticed), so one run now keeps watching for ~5h40m, checking every minute, and then starts
+# its successor itself; the schedule below only restarts the chain if it ever breaks.
+#
+# On failure the owner gets a Telegram message through the `alarm` function (which uses no database): first after
+# ~2 minutes without an answer, repeated at most every 30 minutes, and one message when the portal is back.
+# Restart: after 8 minutes the function restarts the project if Supabase reports the database unhealthy; after
+# 15 minutes it restarts even if Supabase still says "healthy"; at most one restart per 20 minutes.
+# While everything works, a heartbeat goes to `alarm` every 10 minutes; the database checks it and tells the owner if
+# this monitor itself goes silent.
 name: monitor
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "7,37 * * * *"
   workflow_dispatch:
 permissions:
   contents: read
+  actions: write
 concurrency:
   group: monitor
   cancel-in-progress: false
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,45 +35,75 @@ jobs:
           path: .monitor-state
           key: monitor-state-${{ github.run_id }}
           restore-keys: monitor-state-
-      - name: Check
-        id: check
+      - name: Watch
         env:
           ALARM_KEY: ${{ secrets.ALARM_KEY }}
+          MINUT: "340"
         run: |
           B=https://dpfxwkxpzqqjtmgqwozw.supabase.co
           K=$(grep -o -E "['\"][A-Za-z0-9_.-]{40,}['\"]" supabase-config.js | head -1 | tr -d "'\"")
-          probe() {
+          S=.monitor-state; mkdir -p $S
+          get() { cat "$S/$1" 2>/dev/null || echo "$2"; }
+          put() { echo "$2" > "$S/$1"; }
+          db=""; auth=""
+          probe1() {
             db=$(curl -s -o /dev/null -m 12 -w '%{http_code}' -H "apikey: $K" "$B/rest/v1/portal_stawki?select=*&limit=1" || true)
             auth=$(curl -s -o /dev/null -m 12 -w '%{http_code}' -H "apikey: $K" "$B/auth/v1/settings" || true)
             [ "$db" = "200" ] && [ "$auth" = "200" ]
           }
-          ok=0
-          for i in 1 2 3; do if probe; then ok=1; break; fi; sleep 20; done
-          mkdir -p .monitor-state
-          was=$(cat .monitor-state/stan 2>/dev/null || echo ok)
-          last=$(cat .monitor-state/alarm_at 2>/dev/null || echo 0)
-          now=$(date +%s)
-          send() { curl -s -o /dev/null -m 20 -X POST -H "content-type: application/json" -H "x-alarm-key: $ALARM_KEY" -d "$1" "$B/functions/v1/alarm" || true; }
-          if [ "$ok" = "1" ]; then
-            if [ "$was" != "ok" ]; then send '{"stan":"ok"}'; fi
-            echo ok > .monitor-state/stan
-          else
-            # a restart is asked for at most once per 20 minutes; the function restarts only if Supabase itself reports the database unhealthy
-            rlast=$(cat .monitor-state/restart_at 2>/dev/null || echo 0)
-            if [ $((now - rlast)) -ge 1200 ]; then
-              send "{\"stan\":\"awaria\",\"restart\":true,\"szczegoly\":\"rest=$db auth=$auth\"}"
-              echo "$now" > .monitor-state/restart_at
-              echo "$now" > .monitor-state/alarm_at
-            elif [ "$was" = "ok" ] || [ $((now - last)) -ge 1800 ]; then
-              send "{\"stan\":\"awaria\",\"szczegoly\":\"rest=$db auth=$auth\"}"
-              echo "$now" > .monitor-state/alarm_at
+          probe() { probe1 && return 0; sleep 10; probe1; }
+          send() { curl -s -m 90 -X POST -H "content-type: application/json" -H "x-alarm-key: $ALARM_KEY" -d "$1" "$B/functions/v1/alarm" || true; }
+          end=$(( $(date +%s) + MINUT * 60 ))
+          fails=0; puls_at=0
+          while [ "$(date +%s)" -lt "$end" ]; do
+            now=$(date +%s)
+            stan=$(get stan ok)
+            if probe; then
+              fails=0
+              if [ "$stan" != "ok" ]; then
+                since=$(get down_since "$now")
+                send "{\"stan\":\"ok\",\"szczegoly\":\"простой около $(( (now - since + 59) / 60 )) мин\"}" > /dev/null
+                put stan ok; echo "$(date -u +%H:%M) back"
+              fi
+              if [ $((now - puls_at)) -ge 600 ]; then send '{"puls":true}' > /dev/null; puls_at=$now; fi
+            else
+              fails=$((fails + 1))
+              echo "$(date -u +%H:%M) fail $fails rest=$db auth=$auth"
+              if [ "$fails" -ge 2 ]; then
+                if [ "$stan" = "ok" ]; then
+                  put stan awaria; put down_since "$now"; put alarm_at "$now"
+                  send "{\"stan\":\"awaria\",\"szczegoly\":\"rest=$db auth=$auth\"}" > /dev/null
+                else
+                  since=$(get down_since "$now"); down=$((now - since))
+                  rlast=$(get restart_at 0); last=$(get alarm_at 0); a1=$(get proba_at 0); fa=$(get wymus_at 0)
+                  if [ "$down" -ge 480 ] && [ "$a1" -lt "$since" ] && [ $((now - rlast)) -ge 1200 ]; then
+                    # first try: restart only if Supabase itself sees the database unhealthy
+                    out=$(send "{\"stan\":\"awaria\",\"restart\":true,\"szczegoly\":\"нет ответа $((down / 60)) мин; rest=$db auth=$auth\"}")
+                    put proba_at "$now"; put alarm_at "$now"
+                    if echo "$out" | grep -q '"restart":true'; then put restart_at "$now"; fi
+                  elif [ "$down" -ge 900 ] && [ $((now - rlast)) -ge 1200 ] && [ $((now - fa)) -ge 1200 ]; then
+                    # 15+ minutes without an answer: restart even if Supabase still reports "healthy"
+                    out=$(send "{\"stan\":\"awaria\",\"restart\":true,\"wymus\":true,\"szczegoly\":\"нет ответа $((down / 60)) мин; rest=$db auth=$auth\"}")
+                    put wymus_at "$now"; put alarm_at "$now"
+                    if echo "$out" | grep -q '"restart":true'; then put restart_at "$now"; fi
+                  elif [ $((now - last)) -ge 1800 ]; then
+                    send "{\"stan\":\"awaria\",\"szczegoly\":\"нет ответа $((down / 60)) мин; rest=$db auth=$auth\"}" > /dev/null
+                    put alarm_at "$now"
+                  fi
+                fi
+              fi
             fi
-            echo awaria > .monitor-state/stan
-          fi
-          echo "ok=$ok db=$db auth=$auth was=$was"
+            sleep 50
+          done
+          echo "window over, state: $(get stan ok)"
       - name: Save state
         if: always()
         uses: actions/cache/save@v4
         with:
           path: .monitor-state
           key: monitor-state-${{ github.run_id }}
+      - name: Start the next watch
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run monitor.yml --repo "$GITHUB_REPOSITORY" --ref main
