@@ -24,7 +24,7 @@
 
   // Speed only, no effect on access: open the connection to the backend and fetch the two shell scripts while the
   // session is being checked. They are still EXECUTED only after the check below, in the same order as before.
-  var SHELL_V = '9';
+  var SHELL_V = '10';
   try {
     [['preconnect', 'https://dpfxwkxpzqqjtmgqwozw.supabase.co', ''], ['preload', 'portal-theme.js?v=' + SHELL_V, 'script'], ['preload', 'portal-shell.js?v=' + SHELL_V, 'script']].forEach(function (x) {
       var l = document.createElement('link');
@@ -34,20 +34,180 @@
     });
   } catch (e) {}
 
-  // Routing hint only: the portal's edge functions run in the region of the database (eu-west-1) instead of the
-  // one nearest to the browser, so each of their own calls to the database and the auth server is a short hop
-  // (measured: ~85 ms less per call). Same URL, same headers, same body; to switch it off, delete this block.
+  // ---------------- the backend does not answer ----------------
+  // Supabase can stop answering (a hung database once kept every page loading for hours). Then the portal shows a
+  // calm notice instead of an endless spinner, never signs anybody out and checks again by itself every 30 s.
+  // Signals: a request to the backend that fails at the network level, answers 5xx or hangs for 10 s. A signal only
+  // makes the guard ASK (sprawdz): GoTrue's /auth/v1/health and one read-only call into the database
+  // (rpc portal_moze — granted to anon, it only returns false), 10 s each; the notice appears when that fails too.
+  // When the check passes again the page reloads (if nothing was typed on it) or offers a button to do it.
+  // PortalSerwer.awaria() / .sprawdz() and the event 'portal:serwer' ({ ok }) are there for pages that want them.
+  var SB_BASE = 'https://dpfxwkxpzqqjtmgqwozw.supabase.co', nativeFetch = window.fetch;
+  var srv = { awaria: false, odStartu: false, sonda: null, ost: 0, timer: null, wpisano: false, el: null };
+  var POWROT_KEY = 'tdcg_awaria_powrot';
+  try { document.addEventListener('input', function () { srv.wpisano = true; }, true); } catch (e) {}
+  function ping(url) {
+    return new Promise(function (done) {
+      var ac = window.AbortController ? new AbortController() : null;
+      var t = setTimeout(function () { if (ac) ac.abort(); done(false); }, 10000);
+      var key = '';
+      try { key = (window.sb && window.sb.supabaseKey) || ''; } catch (e) {}
+      nativeFetch.call(window, url, { headers: { apikey: key }, cache: 'no-store', signal: ac ? ac.signal : undefined })
+        .then(function (r) { clearTimeout(t); done(r.status < 500); }, function () { clearTimeout(t); done(false); });
+    });
+  }
+  function sprawdz() {
+    if (srv.sonda) return srv.sonda;
+    srv.ost = Date.now();
+    if (srv.el) srv.el.classList.add('ps-sv-czeka');
+    srv.sonda = Promise.all([ping(SB_BASE + '/auth/v1/health'), ping(SB_BASE + '/rest/v1/rpc/portal_moze?k=ping')]).then(function (r) {
+      srv.sonda = null;
+      if (srv.el) srv.el.classList.remove('ps-sv-czeka');
+      var ok = r[0] && r[1];
+      if (!ok) awariaPokaz(); else if (srv.awaria) awariaKoniec();
+      return ok;
+    });
+    return srv.sonda;
+  }
+  // a signal from a request: ask, at most once every 20 s while all is well
+  function sygnal() { if (srv.awaria || srv.sonda || Date.now() - srv.ost < 20000) return; sprawdz(); }
+  function zdarzenie(ok) { try { document.dispatchEvent(new CustomEvent('portal:serwer', { detail: { ok: ok } })); } catch (e) {} }
+  function awariaPokaz() {
+    var nowa = !srv.awaria;
+    srv.awaria = true;
+    rysuj('awaria');
+    if (!srv.timer) srv.timer = setInterval(sprawdz, 30000);
+    if (nowa) zdarzenie(false);
+  }
+  function awariaKoniec() {
+    srv.awaria = false;
+    clearInterval(srv.timer); srv.timer = null;
+    zdarzenie(true);
+    // the page opened during the outage (no data on it) or nothing was typed on it: load it again. A reload that
+    // happened less than 2 minutes ago and ran into the outage again is not repeated by itself (no reload loop).
+    var niedawno = false;
+    try { niedawno = Date.now() - Number(sessionStorage.getItem(POWROT_KEY) || 0) < 120000; } catch (e) {}
+    if ((srv.odStartu || !srv.wpisano) && !niedawno) {
+      try { sessionStorage.setItem(POWROT_KEY, String(Date.now())); } catch (e) {}
+      location.reload();
+      return;
+    }
+    rysuj('wrocil');
+  }
+  // the late answer about the session came after all: the page's requests waited for it and go on by themselves
+  function awariaCicho() {
+    srv.odStartu = false;
+    if (!srv.awaria) return;
+    srv.awaria = false;
+    clearInterval(srv.timer); srv.timer = null;
+    if (srv.el) srv.el.hidden = true;
+    zdarzenie(true);
+  }
+  window.PortalSerwer = { awaria: function () { return srv.awaria; }, sprawdz: sprawdz };
+  try { window.addEventListener('online', function () { if (srv.awaria) sprawdz(); }); } catch (e) {}
+
+  // the notice: frosted card at the bottom, light on light themes, dark glass on dark ones (html.pt-dark)
+  var SV_CSS = [
+    '#psSerwer{position:fixed;z-index:10000;left:50%;bottom:20px;transform:translateX(-50%);width:min(600px,calc(100vw - 32px));box-sizing:border-box;display:flex;gap:14px;align-items:flex-start;padding:14px 16px;border-radius:16px;',
+    'background:rgba(255,255,255,.9);backdrop-filter:blur(20px) saturate(1.1);-webkit-backdrop-filter:blur(20px) saturate(1.1);border:1px solid rgba(15,23,42,.08);box-shadow:0 14px 40px rgba(15,23,42,.18);',
+    'color:#1f2937;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;text-align:left}',
+    '#psSerwer[hidden]{display:none}',
+    '#psSerwer *{text-shadow:none!important;box-sizing:border-box}',
+    '#psSerwer .ps-sv-ico{flex:none;width:38px;height:38px;border-radius:11px;display:flex;align-items:center;justify-content:center;background:var(--pt-tint,#eef2f9);color:var(--pt-accent,#1B3F7F)}',
+    '#psSerwer .ps-sv-ico svg{width:21px;height:21px}',
+    '#psSerwer .ps-sv-txt{flex:1;min-width:0}',
+    '#psSerwer strong{display:block;font-weight:650;font-size:14.5px;margin:0 0 2px;color:inherit}',
+    '#psSerwer p{margin:0;color:#4b5563}',
+    '#psSerwer .ps-sv-act{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:10px}',
+    '#psSerwer button{border:0;border-radius:999px;padding:7px 15px;font:600 13px/1.3 inherit;font-family:inherit;background:var(--pt-accent,#1B3F7F);color:#fff;cursor:pointer}',
+    '#psSerwer button:disabled{opacity:.6;cursor:default}',
+    '#psSerwer button.ps-sv-zamknij{background:transparent;color:#4b5563;padding:7px 6px}',
+    '#psSerwer button[hidden]{display:none}',
+    '#psSerwer button:focus-visible{outline:2px solid var(--pt-accent,#1B3F7F);outline-offset:2px}',
+    '#psSerwer .ps-sv-st{font-size:12.5px;color:#6b7280}',
+    '#psSerwer.ps-sv-ok .ps-sv-ico{background:#dcfce7;color:#15803d}',
+    'html.pt-dark #psSerwer{background:rgba(17,22,38,.84);border-color:rgba(255,255,255,.16);color:#fff;box-shadow:0 18px 44px rgba(0,0,0,.45)}',
+    'html.pt-dark #psSerwer p{color:rgba(255,255,255,.84)}',
+    'html.pt-dark #psSerwer .ps-sv-st{color:rgba(255,255,255,.66)}',
+    'html.pt-dark #psSerwer .ps-sv-ico{background:rgba(255,255,255,.12);color:#fff}',
+    'html.pt-dark #psSerwer.ps-sv-ok .ps-sv-ico{background:rgba(134,239,172,.18);color:#86efac}',
+    'html.pt-dark #psSerwer button{background:#fff;color:#111827}',
+    'html.pt-dark #psSerwer button.ps-sv-zamknij{background:transparent;color:rgba(255,255,255,.84)}',
+    'html.pt-dark #psSerwer button:focus-visible{outline-color:#fff}',
+    // narrow windows: full width above the theme button (#ptFab, bottom right)
+    '@media (max-width:760px){#psSerwer{left:16px;right:16px;width:auto;transform:none;bottom:74px}}',
+    '@media print{#psSerwer{display:none}}',
+  ].join('');
+  var SV_IKONA = {
+    awaria: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 18.5h9.2a4.3 4.3 0 0 0 .9-8.5 6 6 0 0 0-10.4-2"/><path d="M5.3 9.6A4.5 4.5 0 0 0 7.5 18.5"/><path d="M3 3l18 18"/></svg>',
+    wrocil: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18.5h10a4.3 4.3 0 0 0 .7-8.5 6 6 0 0 0-11.6 1.6A3.5 3.5 0 0 0 7 18.5z"/><path d="M9.5 13.8l1.8 1.8 3.4-3.6"/></svg>',
+  };
+  function rysuj(stan) {
+    function build() {
+      if (!srv.el) {
+        var st = document.createElement('style');
+        st.id = 'psSerwerCss'; st.textContent = SV_CSS;
+        document.head.appendChild(st);
+        var el = document.createElement('div');
+        el.id = 'psSerwer'; el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite');
+        el.innerHTML = '<div class="ps-sv-ico"></div><div class="ps-sv-txt"><strong></strong><p></p><div class="ps-sv-act"><button type="button"></button><button type="button" class="ps-sv-zamknij">Zamknij</button><span class="ps-sv-st"></span></div></div>';
+        el.querySelector('.ps-sv-zamknij').addEventListener('click', function () { el.hidden = true; });
+        el.querySelector('button').addEventListener('click', function () {
+          if (el.getAttribute('data-stan') === 'wrocil') { location.reload(); return; }
+          var b = this;
+          b.disabled = true; b.textContent = 'Sprawdzam…';
+          sprawdz().then(function (ok) { if (!ok && el.getAttribute('data-stan') === 'awaria') { b.disabled = false; b.textContent = 'Spróbuj ponownie'; el.querySelector('.ps-sv-st').textContent = 'Nadal brak odpowiedzi — sprawdzamy co 30 s.'; } });
+        });
+        document.body.appendChild(el);
+        srv.el = el;
+      }
+      var e = srv.el, offline = stan === 'awaria' && navigator.onLine === false;
+      e.hidden = false;
+      e.setAttribute('data-stan', stan);
+      e.classList.toggle('ps-sv-ok', stan === 'wrocil');
+      e.querySelector('.ps-sv-zamknij').hidden = stan !== 'wrocil';
+      e.querySelector('.ps-sv-ico').innerHTML = SV_IKONA[stan];
+      e.querySelector('strong').textContent = stan === 'wrocil' ? 'Serwer portalu znów odpowiada'
+        : offline ? 'Brak połączenia z internetem' : 'Serwer portalu chwilowo nie odpowiada';
+      e.querySelector('p').textContent = stan === 'wrocil' ? 'Zapisz to, co wpisujesz, i odśwież stronę, aby zobaczyć aktualne dane.'
+        : offline ? 'Sprawdź połączenie tego komputera. Dane w portalu są bezpieczne — sprawdzamy automatycznie.'
+        : 'Dane są bezpieczne — spróbuj ponownie za kilka minut. Sprawdzamy automatycznie.';
+      var b = e.querySelector('button');
+      if (!srv.sonda) { b.disabled = false; b.textContent = stan === 'wrocil' ? 'Odśwież stronę' : 'Spróbuj ponownie'; }
+      e.querySelector('.ps-sv-st').textContent = stan === 'wrocil' ? '' : 'Ostatnia próba: ' + new Date(srv.ost || Date.now()).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+    }
+    if (document.body) build(); else document.addEventListener('DOMContentLoaded', build);
+  }
+
+  // Routing hint: the portal's edge functions run in the region of the database (eu-west-1) instead of the one
+  // nearest to the browser, so each of their own calls to the database and the auth server is a short hop
+  // (measured: ~85 ms less per call). Same URL, same headers, same body. The same wrapper watches requests to the
+  // backend for the outage signals above, and gives auth calls (session refresh) a 15 s limit: without one a hung
+  // server kept getSession() — and so the whole page — waiting for ever. supabase-js counts an aborted call as
+  // "retryable" and keeps the session (it signs out only on a real refusal such as an invalid refresh token).
   try {
-    var FN_BASE = 'https://dpfxwkxpzqqjtmgqwozw.supabase.co/functions/v1/', nativeFetch = window.fetch;
+    var FN_BASE = SB_BASE + '/functions/v1/', AUTH_BASE = SB_BASE + '/auth/v1/';
     if (nativeFetch && !nativeFetch.tdRegion) {
-      var regionFetch = function (input, init) {
+      var portalFetch = function (input, init) {
+        var url = typeof input === 'string' ? input : (input && input.url) || '';
+        if (url.indexOf(SB_BASE) !== 0) return nativeFetch.call(window, input, init);
         if (typeof input === 'string' && input.indexOf(FN_BASE) === 0 && input.indexOf('forceFunctionRegion=') === -1) {
           input += (input.indexOf('?') === -1 ? '?' : '&') + 'forceFunctionRegion=eu-west-1';
         }
-        return nativeFetch.call(window, input, init);
+        var limit = null, nasz = false;
+        if (url.indexOf(AUTH_BASE) === 0 && window.AbortController && !(init && init.signal)) {
+          var ac = new AbortController();
+          init = Object.assign({}, init || {}, { signal: ac.signal });
+          limit = setTimeout(function () { nasz = true; ac.abort(); }, 15000);
+        }
+        var wisi = setTimeout(sygnal, 10000);
+        var p = nativeFetch.call(window, input, init);
+        p.then(function (r) { clearTimeout(wisi); clearTimeout(limit); if (r.status >= 500) sygnal(); },
+          function (e) { clearTimeout(wisi); clearTimeout(limit); if (nasz || !(e && e.name === 'AbortError')) sygnal(); });
+        return p;
       };
-      regionFetch.tdRegion = true;
-      window.fetch = regionFetch;
+      portalFetch.tdRegion = true;
+      window.fetch = portalFetch;
     }
   } catch (e) {}
 
@@ -110,10 +270,52 @@
     return;
   }
 
+  // The session saved in this browser (supabase-js keeps it in localStorage). During an outage getSession() cannot
+  // refresh an expired token and answers "no session" with a retryable error, while the saved session stays: that
+  // is "the server does not answer", not "signed out", and must not send anybody to the login page.
+  function zapisanaSesja() {
+    try {
+      var k = (window.sb.auth && window.sb.auth.storageKey) || 'sb-dpfxwkxpzqqjtmgqwozw-auth-token';
+      var s = JSON.parse(localStorage.getItem(k) || 'null');
+      if (s && !s.user) { var u = JSON.parse(localStorage.getItem(k + '-user') || 'null'); if (u && u.user) s.user = u.user; }
+      return s && s.access_token && s.refresh_token && s.user ? s : null;
+    } catch (e) { return null; }
+  }
+
+  // Startup: the answer about the session is awaited at most 10 s. Without it — or with an error while the saved
+  // session is still there — the page opens on the saved session (the checks below read its app_metadata exactly
+  // as they would read a fresh one; the server still checks every request) with the outage notice. If the answer
+  // comes later after all, the notice goes away and the page's waiting requests simply continue.
+  var wszedl = false, rozstrzygniete = false;
+  function bezSerwera() {
+    var z = zapisanaSesja();
+    if (!z) { gotoLogin(); return; }
+    srv.odStartu = true;
+    awariaPokaz();
+    if (!wszedl) dalej(z, true);
+  }
+  var czekaj = setTimeout(function () { if (!rozstrzygniete && !wszedl) bezSerwera(); }, 10000);
+
   window.sb.auth.getSession().then(function (res) {
+    rozstrzygniete = true; clearTimeout(czekaj);
     var session = res && res.data ? res.data.session : null;
-    if (!session) { gotoLogin(); return; }
+    if (session) {
+      if (wszedl) { awariaCicho(); return; }
+      dalej(session, false);
+      return;
+    }
+    if (res && res.error && zapisanaSesja()) { bezSerwera(); return; }
+    gotoLogin();
+  }).catch(function () {
+    rozstrzygniete = true; clearTimeout(czekaj);
+    if (zapisanaSesja()) bezSerwera(); else gotoLogin();
+  });
+
+  function dalej(session, offline) {
+    wszedl = true;
     if (!hasPortalAccess(session.user)) {
+      // without the server the saved session is only left behind; signing out needs the server anyway
+      if (offline) { gotoLogin('denied=1'); return; }
       // Authenticated but not authorized for this portal — drop the session.
       window.sb.auth.signOut().then(function () { gotoLogin('denied=1'); });
       return;
@@ -131,9 +333,7 @@
       if (!wolno) { location.replace('index.html?brak=1'); return; }
       try { enter(session, true, U); } catch (e) { gotoLogin(); }
     });
-  }).catch(function () {
-    gotoLogin();
-  });
+  }
 
   function enter(session, restricted, U) {
     var meta = (session.user && session.user.app_metadata) || {};
@@ -184,9 +384,12 @@
     setTimeout(function () { show(!document.getElementById('psSide')); }, 2500);
   }
 
-  // Redirect to login if the user signs out in another tab.
+  // Redirect to login if the user signs out in another tab. A missing session while the saved one is still in
+  // storage is an outage (supabase-js reports INITIAL_SESSION null when it cannot refresh), not a sign-out.
   window.sb.auth.onAuthStateChange(function (event, session) {
-    if (!session) { try { sessionStorage.removeItem('tdcg_klienci'); } catch (e) {} gotoLogin(); }
+    if (session || (event !== 'SIGNED_OUT' && zapisanaSesja())) return;
+    try { sessionStorage.removeItem('tdcg_klienci'); } catch (e) {}
+    gotoLogin();
   });
 
   function injectLogoutBar(email) {
