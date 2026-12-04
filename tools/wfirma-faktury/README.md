@@ -37,6 +37,14 @@ collection (`pelny`: every month of the window read without error, firm confirme
 A partial collection only refreshes what it saw. A file older than the last load is refused, and so is a file collected
 more than 4 days ago.
 
+## When the browser cannot download
+
+The built-in browser of the desktop app does not save a script download, and it blocks `fetch` from wfirma.pl to
+loopback. Then run `uv run python -I tools/wfirma-faktury/odbior.py <scratch dir>` and set
+`window.__fkOpts = { ..., przerwa: 0, odbior: http://127.0.0.1:8799/zapisz }`: at the end the collector submits a hidden
+form (a navigation, allowed) and the receiver writes the file. `przerwa: 0` avoids timers, which a hidden tab throttles
+to about one a minute. Afterwards open `https://wfirma.pl/invoices/index/all` again and stop the receiver.
+
 ## Constant control
 
 - Every working day, one run as above (the orchestrator's local scheduled task: collector in the browser, then the

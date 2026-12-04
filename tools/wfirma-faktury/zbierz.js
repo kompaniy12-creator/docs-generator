@@ -119,7 +119,8 @@
     return { nip: all.size === 1 ? [...all][0] : '', biuro, inne: all.size };
   }
   /** A list fragment that says there is nothing to show (and is not a login form). */
-  const pusta = (doc) => !doc.querySelector('input[type=password]') && !faktury(doc) && /brak (danych|dokument|faktur|wynik|pozycji)|nie znaleziono|no (records|results)/i.test(tekst(doc.body || doc));
+  // wFirma marks an empty list with the class "no-results" (no message text in the fragment)
+  const pusta = (doc) => !doc.querySelector('input[type=password]') && !faktury(doc) && (!!doc.querySelector('.no-results') || /brak (danych|dokument|faktur|wynik|pozycji)|nie znaleziono|no (records|results)/i.test(tekst(doc.body || doc)));
   /** One output line (JSON array in the order of POLA). */
   const linia = (f) => JSON.stringify(POLA.map((k) => f[k] === undefined || f[k] === '' ? null : f[k]));
   /** The download's name in local time: wfirma-faktury-YYYYMMDD-HHMM.txt */
@@ -128,11 +129,20 @@
   if (TEST) return { faktury, kontrahenci, nipZWidoku, kwota, data, nipOk, linia, pusta, nazwaPliku, POLA };
 
   // ---------------------------------------------------------------- the run
-  const opts = Object.assign({ miesiecy: 36, od: '', widokow: 400, przerwa: 150 }, window.__fkOpts || {});
+  const opts = Object.assign({ miesiecy: 36, od: '', widokow: 400, przerwa: 150, odbior: '' }, window.__fkOpts || {});
   const fk = window.__fk = { krok: 'start', done: 0, all: 0, faktur: 0, linii: 0, pelny: false, plik: '', bledy: [], uwagi: [], fin: false, start: new Date().toISOString() };
   let linie = [];  // never on window: see the note at the top
   /** Saves the lines straight to disk (an <a download> click on an object URL, revoked afterwards). */
   function zapisz(nazwa) {
+    // opts.odbior: a receiver on this computer's loopback (e.g. http://127.0.0.1:8799/zapisz). A plain form post is a
+    // navigation, so it works where a script download or fetch is blocked; the tab then shows the receiver's page.
+    if (/^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(opts.odbior || '')) {
+      const f = document.createElement('form');
+      f.method = 'POST'; f.action = opts.odbior; f.enctype = 'text/plain'; f.style.display = 'none';
+      const t = document.createElement('textarea'); t.name = 'd'; t.value = linie.join('\n') + '\n';
+      f.appendChild(t); document.body.appendChild(f); f.submit();
+      return;
+    }
     const url = URL.createObjectURL(new Blob([linie.join('\n') + '\n'], { type: 'text/plain;charset=utf-8' }));
     try {
       const a = document.createElement('a');
@@ -140,7 +150,8 @@
       document.body.appendChild(a); a.click(); a.remove();
     } finally { setTimeout(() => URL.revokeObjectURL(url), 10000); }
   }
-  const czekaj = (ms) => new Promise((r) => setTimeout(r, ms));
+  // no timer at all for 0: a hidden tab throttles timers to about one a minute
+  const czekaj = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
   const parse = (h) => new DOMParser().parseFromString(h, 'text/html');
   async function post(body) {
     await czekaj(opts.przerwa);

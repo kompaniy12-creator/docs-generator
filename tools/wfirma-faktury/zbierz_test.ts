@@ -27,6 +27,7 @@ Deno.test("lista sprzedaży: komórki czytane po nagłówku z osobnej tabeli, pr
 Deno.test("lista: bez nagłówka faktur — null; pusta strona tylko z komunikatem wFirma, nie strona logowania", async () => {
   assertEquals(fk.faktury(await doc("kontrahenci.html")), null);
   assertEquals(fk.pusta(await doc("pusta.html")), true);
+  assertEquals(fk.pusta(await doc("pusta-no-results.html")), true);
   assertEquals(fk.pusta(await doc("logowanie.html")), false);
   assertEquals(fk.pusta(await doc("lista.html")), false);
 });
