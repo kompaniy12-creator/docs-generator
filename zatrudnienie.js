@@ -384,6 +384,23 @@
     a.target = '_blank'; a.rel = 'noopener';
     a.textContent = text;
     if (!urls[path]) a.title = 'Nie udało się przygotować linku — odśwież stronę';
+    // a link lives 5 minutes; a click on an older (or missing) one asks for a fresh link first, so files 2, 3, ...
+    // still open when the card has been open for a while (2026-12-04: "exp claim timestamp check failed")
+    var t = Date.now();
+    a.addEventListener('click', function (e) {
+      if (urls[path] && Date.now() - t < 240000) return;
+      e.preventDefault();
+      var w = window.open('', '_blank');
+      window.sb.storage.from(BUCKET).createSignedUrl(path, 300).then(function (s) {
+        var u = s && s.data && s.data.signedUrl;
+        if (!u) throw s && s.error || new Error('brak linku');
+        urls[path] = u; a.href = u; t = Date.now();
+        if (w) { try { w.opener = null; } catch (x) { /* ignore */ } w.location.href = u; } else window.open(u, '_blank', 'noopener');
+      }).catch(function () {
+        if (w) w.close();
+        alert('Nie udało się otworzyć pliku. Spróbuj ponownie za chwilę.');
+      });
+    });
     return a;
   }
 
